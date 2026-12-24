@@ -6,6 +6,13 @@ use std::ops::{Index, IndexMut};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct NodeId(u32);
 
+impl NodeId {
+    /// For lists that hold one thing for each node.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// Every tree starts with its document.
 pub const DOCUMENT: NodeId = NodeId(0);
 
@@ -54,7 +61,7 @@ pub struct Attr {
     pub value: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Ns {
     Html,
     Svg,
@@ -92,12 +99,20 @@ impl IndexMut<NodeId> for Tree {
 
 /// Reading.
 impl Tree {
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Every node, also those that stand nowhere.
+    pub fn all(&self) -> impl Iterator<Item = NodeId> + use<> {
+        (0..self.nodes.len() as u32).map(NodeId)
+    }
+
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self[id].first_child, |&child| self[child].next)
     }
 
     /// All nodes below this one, in the order of the page. What a template holds is not among them.
-    #[allow(dead_code)] // Style is the first to use this and the next three.
     pub fn descendants(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self[id].first_child, move |&node| {
             let up = |&node: &NodeId| self[node].parent.filter(|&parent| parent != id);
@@ -107,19 +122,16 @@ impl Tree {
     }
 
     /// The value of an attribute without a namespace: `tree.attr(node, names::HREF)`.
-    #[allow(dead_code)]
     pub fn attr(&self, id: NodeId, name: Name) -> Option<&str> {
         let mut attrs = self.element(id)?.attrs.iter();
         attrs.find(|attr| attr.name == name && attr.ns == AttrNs::None).map(|attr| attr.value.as_str())
     }
 
-    #[allow(dead_code)]
     pub fn classes(&self, id: NodeId) -> impl Iterator<Item = &str> {
         self.attr(id, n::CLASS).unwrap_or("").split_ascii_whitespace()
     }
 
     /// The text right inside an element, such as the source of a `style`.
-    #[allow(dead_code)]
     pub fn text(&self, id: NodeId) -> String {
         let text = |child| match &self[child].data {
             Data::Text(text) => Some(text.as_str()),
