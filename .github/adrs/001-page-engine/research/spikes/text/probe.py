@@ -2,7 +2,7 @@
 
 Usage: python probe.py PROBE OUTDIR   (after measure.py, which writes OUTDIR/widths.json)
 """
-import hashlib, json, math, pathlib, subprocess, sys
+import collections, hashlib, json, math, pathlib, subprocess, sys
 from playwright.sync_api import sync_playwright
 
 probe, out = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -65,6 +65,27 @@ def boxes(page, css_list, text):
     return r
 
 
+# Is adding up word widths enough, or must the whole line be shaped?
+breaks = [r for r in json.load(open(out / "breaks.json")) if r["css"] != "-apple-system"]
+name = {"system-ui": "system"}
+need = sorted({(name.get(r["css"], r["css"]), r["size"], w) for r in breaks for w in r["text"].split() + [" "]})
+wide = dict(zip(need, (o["width"] for o in ask([("m", *n) for n in need]))))
+same = collections.Counter()
+for r in breaks:
+    lines, room = [[]], 0
+    for w in r["text"].split():
+        own, gap = (wide[name.get(r["css"], r["css"]), r["size"], t] for t in (w, " "))
+        if lines[-1] and room + gap + own > r["width"]:
+            lines.append([]); room = 0
+        room += own + (gap if lines[-1] else 0)
+        lines[-1].append(w)
+    lines = [" ".join(l) for l in lines]
+    for k in ("chromium", "firefox"):
+        same[k] += lines == r[k]
+print("paragraphs broken the same when word widths are added up, of", len(breaks), dict(same))
+BOLD = [("Times", "Times-Bold", "bold"), ("Times", "Times-Italic", "normal;font-style:italic"), ("Helvetica", "Helvetica-Bold", "bold"), ("Helvetica", "Helvetica-Oblique", "normal;font-style:italic"),
+        ("Courier", "Courier-Bold", "bold"), ("Arial", "Arial-BoldMT", "bold"), ("Menlo", "Menlo-Bold", "bold"), ("Georgia", "Georgia-Bold", "bold"), ("Verdana", "Verdana-Bold", "bold")]
+
 with sync_playwright() as pw:
     for kind in ("chromium", "firefox"):
         b = getattr(pw, kind).launch()
@@ -92,6 +113,11 @@ with sync_playwright() as pw:
                 print("fallback from", f, "(character, chromium, core text) where different:", [("U+%04X" % ord(c), t, m) for c, t, m in zip(CHARS, theirs, mine) if t != m], "same:", sum(t == m for t, m in zip(theirs, mine)), "of", len(CHARS))
             for f in ("Times", "Helvetica", "Menlo", "system-ui"):
                 print("styles", f, dict(zip(STYLES, used('<div style="font-family:%s;%s">Hamburg</div>' % (f, s) for s in STYLES))))
+        page.set_content(doc + "".join('<div style="font-family:%s;font-weight:%s">The quick brown AVATAR</div><br>' % (f, s) for f, _, s in BOLD))
+        got = page.evaluate("[...document.querySelectorAll('div')].map(e=>[e.getBoundingClientRect().width,e.getBoundingClientRect().height])")
+        print("bold and italic at 20px (width browser, core text; line browser, rule):")
+        for (f, n, _), g, o in zip(BOLD, got, ask([("m", n, 20, "The quick brown AVATAR") for _, n, _ in BOLD])):
+            print("  %s %.2f %.2f; %.2f %.2f" % (n, g[0], o["width"], g[1], (chromium if kind == "chromium" else firefox)({"css": f, "size": 20, "core": o})[2]))
         page.set_content(doc + "".join("<div style='font-family:Times'>x%s</div><br>" % c for c in "a漢→😀Ж"))
         print("line height at Times 20 with a, CJK, arrow, emoji, Cyrillic:", page.evaluate("[...document.querySelectorAll('div')].map(e=>e.getBoundingClientRect().height)"))
         sizes = [13.3333, 13.337, 15.008, 17.123, 11.1]
