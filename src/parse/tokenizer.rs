@@ -309,6 +309,27 @@ impl<'a> Tokenizer<'a> {
         Some(Token::Comment(take(&mut self.comment)))
     }
 
+    fn emit_doctype(&mut self, force_quirks: bool) -> Option<Token> {
+        self.state = State::Data;
+        self.doctype.force_quirks |= force_quirks;
+        Some(Token::Doctype(take(&mut self.doctype)))
+    }
+
+    fn bogus_doctype(&mut self) {
+        self.doctype.force_quirks = true;
+        self.again(State::BogusDoctype);
+    }
+
+    fn public_id(&mut self, state: State) {
+        self.doctype.public = Some(String::new());
+        self.state = state;
+    }
+
+    fn system_id(&mut self, state: State) {
+        self.doctype.system = Some(String::new());
+        self.state = state;
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -542,6 +563,97 @@ impl<'a> Tokenizer<'a> {
                     self.comment.push_str("--!");
                     self.again(State::Comment);
                 }
+            },
+            State::Doctype => match c {
+                Some(space!()) => self.state = State::BeforeDoctypeName,
+                Some(_) => self.again(State::BeforeDoctypeName),
+                None => return self.emit_doctype(true),
+            },
+            State::BeforeDoctypeName => match c {
+                Some(space!()) => {}
+                Some('>') | None => return self.emit_doctype(true),
+                Some(_) => {
+                    self.doctype.name = Some(String::new());
+                    self.again(State::DoctypeName);
+                }
+            },
+            State::DoctypeName => match c {
+                Some(space!()) => self.state = State::AfterDoctypeName,
+                Some('>') => return self.emit_doctype(false),
+                Some(c) => {
+                    let c = if c == '\0' { REPLACEMENT } else { c.to_ascii_lowercase() };
+                    self.doctype.name.get_or_insert_default().push(c);
+                }
+                None => return self.emit_doctype(true),
+            },
+            State::AfterDoctypeName => match c {
+                Some(space!()) => {}
+                Some('>') => return self.emit_doctype(false),
+                None => return self.emit_doctype(true),
+                Some(_) => {
+                    self.pos = self.last;
+                    if self.eat("PUBLIC") {
+                        self.state = State::AfterDoctypePublicKeyword;
+                    } else if self.eat("SYSTEM") {
+                        self.state = State::AfterDoctypeSystemKeyword;
+                    } else {
+                        self.bogus_doctype();
+                    }
+                }
+            },
+            // The keyword may be followed by its identifier at once, or by white space first.
+            State::AfterDoctypePublicKeyword | State::BeforeDoctypePublicId => match c {
+                Some(space!()) => self.state = State::BeforeDoctypePublicId,
+                Some('"') => self.public_id(State::DoctypePublicIdDoubleQuoted),
+                Some('\'') => self.public_id(State::DoctypePublicIdSingleQuoted),
+                Some('>') | None => return self.emit_doctype(true),
+                Some(_) => self.bogus_doctype(),
+            },
+            State::DoctypePublicIdDoubleQuoted | State::DoctypePublicIdSingleQuoted => match c {
+                Some('"') if self.state == State::DoctypePublicIdDoubleQuoted => {
+                    self.state = State::AfterDoctypePublicId
+                }
+                Some('\'') if self.state == State::DoctypePublicIdSingleQuoted => {
+                    self.state = State::AfterDoctypePublicId
+                }
+                Some('>') | None => return self.emit_doctype(true),
+                Some(c) => self.doctype.public.get_or_insert_default().push(if c == '\0' { REPLACEMENT } else { c }),
+            },
+            State::AfterDoctypePublicId | State::BetweenDoctypePublicAndSystemIds => match c {
+                Some(space!()) => self.state = State::BetweenDoctypePublicAndSystemIds,
+                Some('>') => return self.emit_doctype(false),
+                Some('"') => self.system_id(State::DoctypeSystemIdDoubleQuoted),
+                Some('\'') => self.system_id(State::DoctypeSystemIdSingleQuoted),
+                Some(_) => self.bogus_doctype(),
+                None => return self.emit_doctype(true),
+            },
+            State::AfterDoctypeSystemKeyword | State::BeforeDoctypeSystemId => match c {
+                Some(space!()) => self.state = State::BeforeDoctypeSystemId,
+                Some('"') => self.system_id(State::DoctypeSystemIdDoubleQuoted),
+                Some('\'') => self.system_id(State::DoctypeSystemIdSingleQuoted),
+                Some('>') | None => return self.emit_doctype(true),
+                Some(_) => self.bogus_doctype(),
+            },
+            State::DoctypeSystemIdDoubleQuoted | State::DoctypeSystemIdSingleQuoted => match c {
+                Some('"') if self.state == State::DoctypeSystemIdDoubleQuoted => {
+                    self.state = State::AfterDoctypeSystemId
+                }
+                Some('\'') if self.state == State::DoctypeSystemIdSingleQuoted => {
+                    self.state = State::AfterDoctypeSystemId
+                }
+                Some('>') | None => return self.emit_doctype(true),
+                Some(c) => self.doctype.system.get_or_insert_default().push(if c == '\0' { REPLACEMENT } else { c }),
+            },
+            State::AfterDoctypeSystemId => match c {
+                Some(space!()) => {}
+                Some('>') => return self.emit_doctype(false),
+                // Only this mistake leaves the page out of quirks mode.
+                Some(_) => self.again(State::BogusDoctype),
+                None => return self.emit_doctype(true),
+            },
+            State::BogusDoctype => match c {
+                Some('>') | None => return self.emit_doctype(false),
+                Some(_) => {}
             },
             _ => todo!(),
         }
