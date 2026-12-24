@@ -114,7 +114,7 @@ def ask_command(command, kind, cases):
         except subprocess.TimeoutExpired:
             return "timeout"
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else f"exit {r.returncode}"
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(2) as pool:  # the machine is shared with other runs
         return list(pool.map(one, cases))
 
 
