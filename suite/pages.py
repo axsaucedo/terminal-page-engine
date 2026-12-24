@@ -171,6 +171,8 @@ def share(wrong, count):
 
 
 def text_lines(text):
+    # Our program leaves control characters out, because a page must not drive the terminal.
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
     lines = [re.sub(r"[ \t\xa0]+", " ", l).strip() for l in text.split("\n")]
     return [l for l in lines if l]
 
