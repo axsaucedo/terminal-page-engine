@@ -26,7 +26,7 @@ What turns a page into boxes and pixels.
 **Hostile pages.**
 
 - Safe Rust, tree depth capped at 512. Each page is laid out on its own thread with a large fixed stack, and a panic there is caught.
-- The work limit is a count of layout calls, never time, so a busy machine changes no result. At the limit the program says so and exits 2.
+- The work limit is a count of layout calls, never time, so a busy machine changes no result. At the limit the program says so and exits 2. `serve` answers such a page, or one that panics, with `{"error": "..."}` and goes on.
 - No scripts, cookies or forms.
-- `/usr/bin/curl` runs with `-q` first, so that the owner's `.curlrc` is never read. Only http and https, also after a redirect. Limits on time, size and redirects. The address stands after `--`.
+- `/usr/bin/curl` runs with `-q` first, so that the owner's `.curlrc` is never read. Only http and https, also after a redirect. Limits: 10 seconds and 20 MB for each file, 10 redirects. The address stands after `--`.
 - A page from the network never loads a local file. A local page may load from the network, as in a browser.

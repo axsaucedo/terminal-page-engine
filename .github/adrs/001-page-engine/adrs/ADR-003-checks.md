@@ -19,7 +19,9 @@ Status: accepted on 2026-12-24.
 
 **Pictures** are made by Chromium when the check runs and are not committed. A test passes only if the picture is also right with its colours exchanged.
 
-**Cost is checked by counting.** 40 nested flexboxes and 20 nested grids are laid out, and the check fails if the number of layout calls grows faster than the square of the depth.
+**Snapped lengths are checked by wrapping.** Three thirds in a row, and a shrink-to-fit box around its own text, at 200 widths against Chromium.
+
+**Cost is checked by counting.** 40 nested flexboxes, 20 nested grids and a mix of both are laid out, and the check fails if the number of layout calls grows faster than the square of the depth.
 
 ## The check for each intent
 
