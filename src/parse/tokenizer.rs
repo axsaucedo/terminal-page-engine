@@ -6,6 +6,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::mem::take;
 
+use super::entities::ENTITIES;
+
 macro_rules! states {
     ($($state:ident $name:literal,)*) => {
         #[derive(Clone, Copy, PartialEq, Debug)]
@@ -201,6 +203,23 @@ const WINDOWS_1252: [u16; 32] = [
     0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0, 0,
     0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
 ];
+
+/// The longest name of the table that the text starts with, and the characters it stands for.
+fn find_entity(text: &str) -> Option<(&'static str, &'static str)> {
+    let (mut range, mut found) = (ENTITIES, None);
+    for (i, &byte) in text.as_bytes().iter().enumerate() {
+        // A name that has ended sorts before all that go on.
+        let at = |name: &str| name.as_bytes().get(i).copied().unwrap_or(0);
+        range = &range[range.partition_point(|(name, _)| at(name) < byte)..];
+        range = &range[..range.partition_point(|(name, _)| at(name) == byte)];
+        match range.first() {
+            Some(first) if first.0.len() == i + 1 => found = Some(*first),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    found
+}
 
 impl<'a> Tokenizer<'a> {
     pub fn new(input: &'a str, state: State) -> Self {
@@ -992,7 +1011,31 @@ impl<'a> Tokenizer<'a> {
                 self.buffer = c.to_string();
                 self.end_reference(false);
             }
-            _ => todo!(),
+            State::NamedCharacterReference => {
+                self.pos = self.last;
+                let rest = &self.input[self.pos..];
+                if let Some((name, characters)) = find_entity(rest) {
+                    self.pos += name.len();
+                    let next = rest.as_bytes().get(name.len());
+                    let goes_on = next.is_some_and(|b| *b == b'=' || b.is_ascii_alphanumeric());
+                    // Old addresses such as ?a=1&copy=2 must stay as they are.
+                    if self.in_attribute() && !name.ends_with(';') && goes_on {
+                        self.buffer.push_str(name);
+                    } else {
+                        self.buffer = characters.to_string();
+                    }
+                    self.end_reference(false);
+                } else {
+                    self.end_reference(false);
+                    self.state = State::AmbiguousAmpersand;
+                }
+            }
+            State::AmbiguousAmpersand => match c {
+                Some(c) if c.is_ascii_alphanumeric() => {
+                    if self.in_attribute() { &mut self.attribute().1 } else { &mut self.text }.push(c);
+                }
+                _ => self.again(self.return_state),
+            },
         }
         None
     }
