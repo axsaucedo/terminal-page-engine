@@ -44,11 +44,17 @@ async def official(wpt, engine, paths, css="", same=False):
 async def main(wpt, out, engine, css="", same=""):
     expected = json.load(open(os.path.join(out, "expected.json")))
     theirs, version = await official(wpt, engine, expected, css, bool(same))
-    if same:
-        boxes = {e["page"]: theirs[path] and theirs[path].get("boxes") for path, e in expected.items()}
-    else:
-        boxes = await layout.boxes_from(engine, os.path.join(out, "pages"), [e["page"] for e in expected.values()], css)
     open_files = set(open(os.path.join(os.path.dirname(layout.__file__), "set-a.txt")).read().split())
+    boxes = await layout.boxes_from(engine, os.path.join(out, "pages"), [e["page"] for e in expected.values()], css)
+    if same:
+        before = {e["page"]: theirs[path] and theirs[path].get("boxes") for path, e in expected.items()}
+        moved = {p: [k for a, b in zip(before[p], boxes[p]) for k in a if a[k] != b[k]] or [len(before[p]), len(boxes[p])]
+                 for p in boxes if before[p] and before[p] != boxes[p]}
+        names = {e["page"]: path if path in open_files else "(held file)" for path, e in expected.items()}
+        print("pages with a box that differs before and after stripping:", len(moved))
+        for page, keys in list(moved.items())[:30]:
+            print(" ", names[page], collections.Counter(keys).most_common(4))
+        boxes = before
     count, broken = collections.Counter(), 0
     for path, want in expected.items():
         name = path if path in open_files else "(held file)"
