@@ -30,6 +30,8 @@ Status: accepted on 2026-12-24.
 | Empty file | an empty page, exit 0 |
 | Picture, PDF, archive or other binary type | exit 2 and name the type by a word such as `pdf` or `png` |
 | `text/plain`, Markdown, JSON, CSS and other text | shown as `pre` |
+| Type, name and content disagree | a clear signature such as PNG or PDF wins, then the header, then the ending, then the content |
+| A style sheet that a server does not call `text/css` | refused with a warning, except in quirks mode |
 | `page-engine text PAGE \| head` | ends quietly |
 | `--width N`, `--height N` | the viewport for `text` and `boxes`, default 1000 by 800; options may stand before or after PAGE |
 | Selector matches nothing | `[]` and exit 1 |
