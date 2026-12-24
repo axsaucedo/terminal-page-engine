@@ -12,7 +12,7 @@
 import argparse, asyncio, collections, hashlib, json, os, pathlib, shlex, subprocess, sys, time
 
 import layout, look, pages, parsing, pictures
-from engine import DATA, DEFAULT, HERE
+from engine import DATA, DEFAULT, HERE, MAIN
 
 SPEC, LIVE, OURS = "a published specification or its tests", "a real program run live", "our own rule"
 SETS = {"tokens": SPEC, "tree": SPEC, "url": SPEC, "layout": SPEC, "pages": LIVE, "style": LIVE, "text": LIVE, "boxes": LIVE, "pictures": LIVE}
@@ -80,6 +80,8 @@ def own_checks(o, sets):
     todo = {"no forbidden dependency": [here + "/forbidden.py", str(HERE)], "the look": [here + "/look.py", "check", py, here + "/look.py"]}
     if "layout" in sets:
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
+    if not o.sets:  # a minute and a half, so only in the full form
+        todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
     if "pages" in sets:
         page = str(o.data / "pages/report-plain/index.html")
         todo["compare names broken boxes"] = [here + "/compare.py", "check"]

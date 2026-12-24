@@ -14,7 +14,7 @@ per element in document order. The keys are those that BOXES makes below; pages.
 import argparse, asyncio, collections, hashlib, json, os, random, re, shutil, sys, tempfile
 
 import look
-from engine import BROWSERS, HERE, Program, in_browser, serve
+from engine import BROWSERS, HERE, Program, Quiet, Server, in_browser, serve  # cheat.py takes some of these from here
 
 SIZE = 800, 600
 TIMEOUT = 30  # seconds an engine gets for one page
