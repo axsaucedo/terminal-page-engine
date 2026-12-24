@@ -64,6 +64,7 @@ def real():
 # --- 2. phase 5a, one rule at a time, in the notation of blocks.py: [css|children] is a div, "$" stands for each value, "$1" and "$2" for its parts ---
 
 ARIAL = "body{font:16px/22px Arial}"
+FLAT = AHEM + "b{font-weight:400}"  # Ahem has no bold face, and what a made-up one does to widths is asked in cases of its own
 WS = "normal nowrap pre pre-wrap pre-line break-spaces".split()
 ALIGN = "baseline sub super top bottom middle text-top text-bottom 7px -5px 30% 1em".split()
 SQUARES = [
@@ -96,7 +97,7 @@ SQUARES = [
     ("inline blocks from the right", "[width:200px;direction:rtl;font-size:0|" + "".join(f"<i style='display:inline-block;width:{w}px;height:9px;margin:$'></i>" for w in (40, 55, 80, 30)) + "]", "0", "2px 9px 0 3px"),
     ("quirks: line height", "<!-- -->[|<img src=pic.png width=30 height=30>][font-size:40px|<b style='font-size:10px'>X</b>]"),
 ]
-SPACES = {"no-break": "&nbsp;", "em": "&emsp;", "thin": "&thinsp;", "zero width": "&#8203;", "ideographic": "&#12288;", "narrow no-break": "&#8239;", "figure": "&#8199;", "word joiner": "&#8288;", "hair": "&#8202;", "zero width no-break": "&#65279;", "line separator": "&#8232;", "zero width joiner": "&#8205;", "form feed": "&#12;"}
+SPACES = {"no-break": "&nbsp;", "em": "&emsp;", "thin": "&thinsp;", "zero width": "&#8203;", "ideographic": "&#12288;", "narrow no-break": "&#8239;", "figure": "&#8199;", "word joiner": "&#8288;", "hair": "&#8202;", "zero width no-break": "&#65279;", "line separator": "&#8232;", "zero width joiner": "&#8205;"}  # not form feed: the standard wants a visible sign for it and does not say how wide
 FONTS = """serif|sans-serif|monospace|system-ui|cursive|fantasy|Times|Helvetica|Arial|Courier|Courier New|Menlo|Monaco|Georgia|Verdana|Trebuchet MS|Palatino|Avenir|Futura|Gill Sans|Hoefler Text|Arial Black|-apple-system,Georgia|BlinkMacSystemFont,Georgia
 |ui-monospace,Menlo|Nowhere Sans,Verdana|'Times New Roman',serif|Helvetica Neue|Impact|Tahoma|TIMES|monospace,monospace""".replace("\n", "").split("|")
 LONG = "See https://www.example.org/a/very/long/path/with-hyphens/and_underscores/index.html?query=one&amp;other=two%20three#part-4 or mail first.last@example.org, state-of-the-art and/or 1,234,567.89-1.5 x86_64-apple-darwin (e.g.) \"quoted\" 50% - 3/4 -- end&hellip;"
@@ -157,13 +158,14 @@ FLOATS = [
     ("a float with a block inside", "[width:200px|[float:left;$|[float:left;width:30px;height:60px|]XX[margin:7px 0|XXX]]XXXX XX]", "", "width:50%", "position:relative;top:5px"),
     ("position and float", "[position:relative;width:200px;height:100px|XX [float:left;position:$;top:5px;left:6px|XXX]XXX]", "relative", "absolute", "fixed", "sticky"),
 ]
-LIST = "<li>One</li><li>Two words and some more to fill the line<ol><li>Inner</li></ol></li><li value=9>Nine</li>"
+# A marker is no element. Only what follows it on the line shows how wide it is, so each item has a bold word.
+LIST = "<li><b>One</b></li><li>Two <b>words</b> and some more to fill the line<ol><li>Inner</li></ol></li><li value=9>Nine</li>"
 CONTENT = "<style>.t::before{content:$1}.t::after{content:$2}</style>[width:200px|<span class=t title='a title' lang=en>words here</span> and <b class=t>more</b>]"
 LISTS = [
     ("list types", f"[width:240px|<ul style='list-style-type:$'>{LIST}</ul>]", *"disc circle square decimal decimal-leading-zero lower-alpha upper-roman lower-greek none '-' disclosure-open cjk-decimal".split()),
     ("markers inside", f"[width:240px|<ol style='list-style:$ inside'>{LIST}</ol>]", *"disc square decimal upper-roman lower-latin none hebrew '&gt;'".split()),
     ("a picture as marker", f"[width:240px;font-size:$1|<ul style='list-style:url(dot.png) $2'>{LIST}</ul>]", "16px~inside", "16px~outside", "40px~inside"),
-    ("numbers", "[width:200px|<ol $><li>a<li>b<li value=2>c</ol>]", "start=5", "reversed", "reversed start=3", "type=I", "type=a start=27", "style='list-style:inside decimal' start=99", "style='list-style:inside' reversed"),
+    ("numbers", "[width:200px|<ol $><li><b>a</b><li><b>b</b><li value=2><b>c</b></ol>]", "start=5", "reversed", "reversed start=3", "type=I", "type=a start=27", "style='list-style:inside decimal' start=99", "style='list-style:inside' reversed"),
     ("items without text", "[width:200px|<ul><li></li><li>[$|]</li><li><p>a</p></li><li><br></li><li style='line-height:40px'></li><li style='overflow:hidden'></li></ul>]", "", "height:20px", "display:none"),
     ("other boxes as items", "[display:list-item;$|text][display:list-item;list-style-position:inside;$|text]", "margin-left:30px", "margin-left:30px;font:30px Georgia", "margin-left:30px;list-style-type:lower-roman"),
     ("default lists", f"[width:300px|<ul>{LIST}</ul><dl><dt>Term<dd>Meaning</dl><menu><li>x</menu><dir><li>y</dir>]"),
@@ -373,9 +375,9 @@ def main():
     ap.add_argument("groups", nargs="*")
     args = ap.parse_args()
     real()
-    rules("5a", SQUARES, AHEM)
+    rules("5a", SQUARES, FLAT)
     rules("5a", GLYPHS, ARIAL)
-    rules("5b", FLOATS, AHEM)
+    rules("5b", FLOATS, FLAT)
     for listed in LISTS, PICTURES, WEB, FORMS:
         rules("5b", listed, ARIAL)
     generated(300)
