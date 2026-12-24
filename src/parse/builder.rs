@@ -977,6 +977,16 @@ impl<'a> Builder<'a> {
                 self.insert_html(tag);
                 self.tokens.state = State::Plaintext;
             }
+            n::FORM => {
+                let in_template = self.is_in_template();
+                if self.form.is_none() || in_template {
+                    self.close_p();
+                    let node = self.insert_html(tag);
+                    if !in_template {
+                        self.form = Some(node);
+                    }
+                }
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1032,6 +1042,20 @@ impl<'a> Builder<'a> {
             }
             name if HEADINGS.contains(&name) => {
                 self.end_in_scope(Scope::Default, HEADINGS, None);
+            }
+            n::FORM if self.is_in_template() => {
+                self.end_in_scope(Scope::Default, &[n::FORM], None);
+            }
+            n::FORM => {
+                if let Some(node) = self.form.take()
+                    && self.node_in_scope(node)
+                {
+                    self.generate_implied_end_tags(None);
+                    // Only the form goes. What is open inside it stays open.
+                    if let Some(index) = self.position(node) {
+                        self.remove_open(index);
+                    }
+                }
             }
             _ => self.any_other_end_tag(name),
         }
