@@ -22,7 +22,7 @@ names! {
     BGSOUND "bgsound", BIG "big", BLOCKQUOTE "blockquote", BODY "body", BORDER "border", BR "br", BUTTON "button",
     CANVAS "canvas", CAPTION "caption", CELLPADDING "cellpadding", CELLSPACING "cellspacing", CENTER "center",
     CHECKED "checked", CITE "cite", CLASS "class", CODE "code", COL "col", COLGROUP "colgroup", COLOR "color",
-    COLS "cols", COLSPAN "colspan", CONTENT "content", DD "dd", DEL "del", DESC "desc", DETAILS "details",
+    COLS "cols", COLSPAN "colspan", CONTENT "content", DATALIST "datalist", DD "dd", DEL "del", DESC "desc", DETAILS "details",
     DFN "dfn", DIALOG "dialog", DIR "dir", DISABLED "disabled", DIV "div", DL "dl", DT "dt", EM "em", EMBED "embed",
     ENCODING "encoding", FACE "face", FIELDSET "fieldset", FIGCAPTION "figcaption", FIGURE "figure", FONT "font",
     FOOTER "footer", FOR "for", FORM "form", FRAME "frame", FRAMESET "frameset", H1 "h1", H2 "h2", H3 "h3", H4 "h4",

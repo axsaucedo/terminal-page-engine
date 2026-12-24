@@ -322,6 +322,19 @@ fn encode_bytes(bytes: &[u8], out: &mut String) {
     }
 }
 
+/// The address of a file, from its whole path.
+pub fn from_path(path: &[u8]) -> Url {
+    let mut address = "file://".to_string();
+    for &byte in path {
+        if byte.is_ascii_alphanumeric() || b"/-_.~!$&'()*+,;=:@".contains(&byte) {
+            address.push(byte as char);
+        } else {
+            encode_bytes(&[byte], &mut address);
+        }
+    }
+    parse(&address, None).unwrap_or_default()
+}
+
 pub fn decode(text: &str) -> Vec<u8> {
     let (bytes, mut out, mut i) = (text.as_bytes(), Vec::new(), 0);
     let hex = |at: usize| bytes.get(at).and_then(|&b| (b as char).to_digit(16));

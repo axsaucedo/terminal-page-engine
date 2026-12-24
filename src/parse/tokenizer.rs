@@ -243,6 +243,11 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// How far it has read.
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
     pub fn next(&mut self) -> Token {
         if let Some(token) = self.queued.take() {
             return token;
