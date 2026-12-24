@@ -13,6 +13,7 @@ per element in document order. The keys are those that BOXES makes below; pages.
 """
 import argparse, asyncio, collections, hashlib, json, os, random, re, shutil, sys, tempfile
 
+import look
 from engine import BROWSERS, HERE, Program, in_browser, serve
 
 SIZE = 800, 600
@@ -67,8 +68,12 @@ PARSE = r"""([text, selectors]) => {
 }"""
 
 
-def resources(wpt, page, text, out):
-    """Copy the files a page names, so that the engine's folder never holds an original page."""
+def bare(path, text):
+    return strip(text) if path.endswith(".html") else re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+
+
+def resources(wpt, page, text, out, change=bare):
+    """Copy the files a page names, each page and style sheet changed, so that the engine's folder never holds an original page."""
     for url in re.findall(r"""(?:src|href|data|poster)\s*=\s*["']?([^"'\s>]+)|url\(\s*["']?([^"')]+)|@import\s+["']([^"']+)""", text):
         url = next(filter(None, url)).split("#")[0].split("?")[0]
         if not url or ":" in url:
@@ -78,13 +83,12 @@ def resources(wpt, page, text, out):
         if path.startswith("..") or not os.path.isfile(source) or os.path.exists(target):
             continue
         data = open(source, "rb").read()
-        if path.endswith((".html", ".css")):
-            text2 = data.decode("utf-8")
-            data = (strip(text2) if path.endswith(".html") else re.sub(r"/\*.*?\*/", " ", text2, flags=re.S)).encode()
+        if path.endswith((".html", ".xht", ".xhtml", ".css")):
+            data = change(path, data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         open(target, "wb").write(data)
-        if path.endswith((".html", ".css")):
-            resources(wpt, path, data.decode(), out)
+        if path.endswith((".html", ".xht", ".xhtml", ".css")):
+            resources(wpt, path, data.decode("utf-8", "surrogateescape"), out, change)
 
 
 async def prepare(wpt, lists, out):
@@ -199,7 +203,7 @@ async def boxes_from(engine, pages, names, css=""):
     return boxes
 
 
-async def run(engine, out, css, results):
+async def run(engine, out, css="", results=None):
     expected = json.load(open(os.path.join(out, "expected.json")))
     boxes = await boxes_from(engine, os.path.join(out, "pages"), [e["page"] for e in expected.values()], css)
     verdicts = {path: judge(e, boxes[e["page"]]) for path, e in expected.items()}
@@ -208,8 +212,7 @@ async def run(engine, out, css, results):
         for group in path.split("/")[1], "total":
             groups[group][0] += sum(v)
             groups[group][1] += len(v)
-    for group in sorted(groups, key=lambda g: (g == "total", g)):
-        print(f"{group:16} {groups[group][0]:6} / {groups[group][1]}")
+    print(look.table("layout", [(g, f"{groups[g][0]} / {groups[g][1]}") for g in sorted(groups, key=lambda g: (g == "total", g))]))
     if results:
         json.dump(verdicts, open(results, "w"))
     return verdicts
