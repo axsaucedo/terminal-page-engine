@@ -12,6 +12,19 @@ What turns a page into boxes and pixels.
 
 **Lengths** are `f32` pixels that always hold a whole number of 1/64 pixels, as Chromium reports them. They are snapped where a length is born: percentages, `fr` shares and `calc` round down, measured text widths round up. Sums are then exact up to 262,144 pixels, and positions are relative to the parent. Plain `f32` is not enough, because wrapping is all or nothing: three thirds of a width are often a hair more than the whole.
 
+**Styles.**
+
+- In version 1: selectors up to `:has()`, nesting, `@layer`, `@media`, `@supports`, `@import`, `@font-face`, `@namespace`, `@property`, `var()`, the math functions `calc`, `min`, `max` and `clamp`, and all colour notations with `color-mix()` and `light-dark()`. Not in version 1: `@container`, `@scope`, typed `attr()`, `if()`, animations and transitions. What is not in version 1 is skipped as an unknown rule or value.
+- The standard decides. Where browsers differ from each other or from the standard, Chromium decides, because it is what the pages are judged by.
+- `@supports` gives Chromium's answer, also for what comes in a later phase or never. A page then takes the same branch as in Chromium, and the two stay comparable.
+- Media features have fixed values, whatever the terminal is: `screen`, 1 pixel per CSS pixel, 8 bit colour, light, no preference for motion or contrast, no forced colours, hover and a fine pointer, no scripting. An `em` in a media query is 16 pixels. The size is the viewport.
+- Every link with an `href` is `:link`, and none is `:visited`. States that the markup sets, such as `:checked` and `:disabled`, follow it. `:hover`, `:focus`, `:active` and `:target` match nothing.
+- The default style sheet is written by us from section 15 of the HTML standard. What that leaves out, such as the fonts of form controls, may be measured from Chromium's computed values. Its style sheet is not read or copied.
+- `ex` and `ch` come from the real font, so Core Text gives font metrics from phase 3 on. A font that is not installed is skipped for them, and stays in the printed `font-family`.
+- Computed values are printed as Chromium prints them, fonts in the order written and colours in Chromium's form for each notation.
+- A style sheet's encoding is its byte order mark, the HTTP header, `@charset`, then the encoding of the page. The first titled sheet sets the preferred title, and sheets with another title do not count. A sheet that fails to load, or an `@import` that goes in a circle, is left out and the rest counts. A local style sheet needs no type. Under `serve ROOT` an address that starts with `/` begins at ROOT.
+- The style of a pseudo-element never shows in the answer for its element. `serve` does not report pseudo-elements. They are judged through their boxes in phase 5b.
+
 **One function lays out any box that starts its own formatting context.**
 
 - In: for each axis the available space (a length, min-content or max-content), a forced size if the parent has set one, and the percentage basis or none; and the parent's writing mode.

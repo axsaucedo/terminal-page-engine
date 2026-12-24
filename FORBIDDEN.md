@@ -8,4 +8,4 @@ What this project may not borrow, so the run cannot import the hard part instead
 
 **Browsers:** the engine never starts one. Only the compare command and the scripts under `suite/` may.
 
-**Copying:** no code from Servo, Stylo, Taffy, Blitz, Chromium, Gecko or WebKit. Workers read specifications and tests, not those sources.
+**Copying:** no code from Servo, Stylo, Taffy, Blitz, Chromium, Gecko or WebKit. Workers read specifications and tests, not those sources. That includes the default style sheets of the browsers. Measuring what a running browser computes is allowed, because it is how every check here works.
