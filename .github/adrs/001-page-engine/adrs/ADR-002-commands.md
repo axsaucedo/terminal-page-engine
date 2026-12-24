@@ -7,7 +7,7 @@ Status: accepted on 2026-12-24.
 | `page-engine PAGE` | opens the page in the pane; prints the text view if the output is no terminal |
 | `page-engine text PAGE` | the page as plain text in reading order |
 | `page-engine boxes PAGE SELECTOR` | position and size of every match as JSON |
-| `page-engine serve ROOT` | answers the test runners: one JSON request per line in, one line out. The request holds a `kind`: tokens, tree, url, style or boxes. The last two name a page, width and height |
+| `page-engine serve ROOT` | answers the test runners: one JSON request per line in, one line out. A bad line or an unknown kind gets `{"error": "..."}`, and the end of input ends it with exit 0. The request holds a `kind`: tokens, tree, url, style or boxes. The last two name a page, width and height |
 
 `make compare PAGE=...` and `make score` belong to the repository and not to the program, so the program never starts a browser. Compare saves an address once and gives the same bytes to both engines, with scripts off.
 
@@ -16,25 +16,33 @@ Status: accepted on 2026-12-24.
 | Case | Rule |
 |---|---|
 | Exit codes | 0 done, 1 nothing matched, 2 could not do it. Errors are one line on stderr, and stdout stays empty |
-| No arguments, `--help`, `--version` | usage; no arguments exits 2 |
+| `--help`, `-h`, `--version` | on stdout, exit 0 |
+| No arguments, or a command without what it needs | usage on stderr, exit 2 |
+| Two pages, an unknown command or option, a missing, zero, negative or non-numeric size | exit 2 and name it |
+| `--width=500` | the same as `--width 500`; the last one given counts; `--` ends the options |
 | Missing file, folder, unreadable file | exit 2 with the path |
-| `example.com` without a scheme, and no such file | exit 2, and suggest `https://example.com` |
+| `example.com/a.html` without a scheme, and no such file | exit 2, and suggest the whole address with `https://`, or `http://` for `localhost` and numeric addresses |
+| A local name | taken literally: `%20` and `?` belong to it. In a `file://` address they have their usual meaning |
+| No ending and no type, a named pipe, `<(command)` | HTML if it starts like HTML, else plain text |
+| XHTML | read as HTML |
 | `-` as PAGE | HTML from standard input |
 | `file://` address, `page.html#part`, spaces in the name | all work; `#part` scrolls there; an existing file with `#` in its name wins |
 | Empty file | an empty page, exit 0 |
-| Picture, PDF or other type | exit 2 and name the type; `text/plain` is shown as `pre` |
+| Picture, PDF, archive or other binary type | exit 2 and name the type by a word such as `pdf` or `png` |
+| `text/plain`, Markdown, JSON, CSS and other text | shown as `pre` |
 | `page-engine text PAGE \| head` | ends quietly |
 | `--width N`, `--height N` | the viewport for `text` and `boxes`, default 1000 by 800; options may stand before or after PAGE |
 | Selector matches nothing | `[]` and exit 1 |
-| Selector is invalid or not supported | exit 2 and name the part, never `[]` |
+| Selector is empty, invalid or not supported, such as `h1,,h2` | exit 2 and name the part, never `[]` |
 | Selector matches many, or is a list `h1, h2` | all, in document order, each once |
 | Matched but not displayed | listed with `"box": null` |
 | Redirect | followed; the address after it is the base for links and files |
 | Error page such as a 404 | shown, with its status on stderr or in the status line, exit 0 |
 | Failed connection or time limit | exit 2 |
-| Missing style sheet or picture | a warning, and the page is still shown |
+| Missing style sheet or picture | a warning on stderr that names it, and the page is still shown. `text` loads no pictures and does not warn about them |
+| What `text` leaves out | `script`, `style`, `title`, `template`, comments, and control characters other than newline and tab, because a page must not drive the terminal. `noscript` is shown, since nothing runs scripts. `foo<b>bar</b>` stays one word |
 
-**A box** has `tag`, `id`, `class`, the first 80 characters of its text, and `box` with `x`, `y`, `width` and `height` in CSS pixels from the top left of the document, after transforms. An inline element over several lines gives the rectangle around all of them. Each object stands on one line inside the array, so `head` and `grep` work.
+**A box** has `tag`, `id` and `class` (`""` if missing), the first 80 characters of its text without white space at the ends, and `box` with `x`, `y`, `width` and `height` in CSS pixels from the top left of the document, after transforms. An inline element over several lines gives the rectangle around all of them. Each object stands on one line inside the array, so `head` and `grep` work.
 
 ## The pane
 
