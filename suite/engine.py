@@ -30,6 +30,7 @@ def sandbox(words, root, writes):
 
 class Program:
     """Our engine. It is started again after a crash, a timeout or a line that is not JSON."""
+    mute = set()  # programs that never answered a whole set. The next set tries them once and not three times
 
     def __init__(self, command, root=None, writes=None):
         if root is None:  # the parsing sets need no pages
@@ -43,7 +44,7 @@ class Program:
 
     def given_up(self):
         """A program that never answers is not started thousands of times."""
-        return self.missing or self.failures >= (20 if self.answered else 3)
+        return self.missing or self.failures >= (20 if self.answered else 1 if tuple(self.words[:2]) in Program.mute else 3)
 
     def ask(self, request, timeout):
         """The answer, or None. A timeout on a busy machine is asked once more, of a fresh process, before it counts."""
@@ -91,7 +92,10 @@ class Program:
 
     def failed(self, what, why):
         self.failures += 1
-        print(f"no result: {what}: {why}" + (", and the rest is not asked" if self.given_up() else ""), file=sys.stderr)
+        over = self.given_up()
+        print(f"no result: {what}: {why}" + (", and the rest is not asked" if over else ""), file=sys.stderr)
+        if over and not self.answered:
+            Program.mute.add(tuple(self.words[:2]))
 
     def stop(self):
         if self.process:
