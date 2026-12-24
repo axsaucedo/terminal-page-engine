@@ -18,6 +18,8 @@ This repository is built by an autonomous run. The owner is not at the keyboard.
 - **Learnings.** Append what surprised you, broke, or would change a decision to the current phase's file under `.github/adrs/001-page-engine/learnings/`, one dated line each.
 - **phactory.** You run in a pane of ph, the owner's terminal multiplexer for agents. Run `ph skill` once and use ph to run long commands beside you and to start and wait for helpers where that fits. Whenever ph gets in your way, lacks something or surprises you, add a dated line to `PH-FEEDBACK.md`. That file is one of the things this run is for.
 - **Machine safety.** Temp files go in `./tmp` (gitignored). Never touch the owner's ph daemon or `~/.ph`, his tmux, terminal, shell rc, editor config, agent settings, other repositories, or any real account or live service. No sudo. Do not install system packages; a missing tool is recorded under "Waiting on the owner". Stop every process you start.
+- **No secrets on screen.** Never print or list environment variables, tokens, keychains or credential files. No `env`, `printenv`, `set` or `export -p`, and no dumping of variables by prefix. If you must know about one, test only whether it is set and never show its value.
+- **Check a name before starting it.** Never start a program by a bare name before checking with `type NAME` that it is not the owner's alias or function for a real account or profile. One run opened his real notes profile that way.
 - **Writing.** Short plain sentences, present tense, no em-dashes, straight quotes, no hard-wrapped Markdown. Code comments say why, not what.
 
 ## Commands
