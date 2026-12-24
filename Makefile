@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup test score accept compare lint count look
+.PHONY: help setup build test score accept compare lint count look
 
 # Every worktree shares the Python and the test data in the main checkout.
 MAIN := $(shell dirname "$$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -16,6 +16,9 @@ $(PY):
 	python3 -m venv $(MAIN)/tmp/venv
 	$(PY) -m pip install --quiet playwright==1.65.2 pillow==13.0.0 || { rm -rf $(MAIN)/tmp/venv; echo "the Python packages could not be installed, so there is no tmp/venv"; exit 1; }
 	$(PY) -m playwright install chromium firefox
+
+build: ## build the program
+	@cargo build --release -j 2
 
 test: ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
 	@$(PY) suite/score.py test $(OPTIONS)

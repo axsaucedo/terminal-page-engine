@@ -1,0 +1,7 @@
+[package]
+name = "page-engine"
+version = "0.1.0"
+edition = "2024"
+
+# No crates, ever: building the hard part is the point. See FORBIDDEN.md.
+[dependencies]

@@ -1,0 +1,8 @@
+# Phase 2a learnings
+
+- 2026-12-24. Chromium's limit of 512 counts open elements, not the depth of the tree. Past it, a new element or comment goes beside the current node, text still goes into it, and the stack goes on growing. The adoption agency does not count at all: 1,500 times `<a><div>` gives a tree 1,501 deep. ADR-001 says the depth is capped at 512, so code that walks down by recursion must expect 1,501 levels.
+- 2026-12-24. Running out of stack ends the whole program in Rust. `catch_unwind` does not see it. So a limit on depth is needed also with a thread for each request.
+- 2026-12-24. Chromium 159 leaves the standard in six more small places, where Firefox 159 and the standard agree: an `a` with an attribute named `is` is not closed by the next `a`; `<template><title></title><tr>` loses the `tr`; `</foreignObject>` does not close an HTML element of that name; white space after `</body>` does not reopen formatting elements; `input` in a `select` fragment is kept; an end tag at the top of a svg or math fragment is not ignored. For the last two only the standard was read, because Firefox was no help.
+- 2026-12-24. The published sets missed one bug that tag soup found within 3,000 cases: text right before `<![CDATA[` can change whether it opens a section.
+- 2026-12-24. `ask_browser` in suite/parsing.py waits 10 seconds for a page and then dumps what is there. A huge tree then looks like a difference.
+- 2026-12-24. A formatter that runs between two scripted edits makes the second edit fail. One such stop put three commits of the tokenizer into the history twice (63d47be, 4726200 and a2d2058 are repeated as bd9e848, 466fa00 and b99ba42). The code is the same.

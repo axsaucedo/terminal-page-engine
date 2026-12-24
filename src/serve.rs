@@ -1,0 +1,142 @@
+//! `page-engine serve ROOT`: one JSON request per line in, one line out. The test runners ask through it.
+
+use crate::json::Json;
+use crate::parse::builder::{parse, parse_fragment};
+use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
+use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
+use std::io::{self, BufRead, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// A hostile page may nest deep. This is only address space until a request uses it.
+const STACK: usize = 256 << 20;
+
+pub fn serve() -> io::Result<()> {
+    let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
+    let mut line = Vec::new();
+    while input.read_until(b'\n', &mut line)? > 0 {
+        let answer = answer(&line);
+        writeln!(out, "{answer}")?;
+        out.flush()?;
+        line.clear();
+    }
+    Ok(())
+}
+
+/// One request on a thread of its own, so that a page that breaks costs one answer and not the program.
+fn answer(line: &[u8]) -> Json {
+    let work = || match catch_unwind(AssertUnwindSafe(|| request(line))) {
+        Ok(result) => result,
+        Err(_) => Err("the engine panicked on this request".to_string()),
+    };
+    let result = std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work);
+        thread.map_err(|e| format!("no thread for this request: {e}"))?.join().unwrap_or(Err("the thread died".into()))
+    });
+    result.unwrap_or_else(|error| Json::Object(vec![("error".into(), Json::Text(error))]))
+}
+
+fn request(line: &[u8]) -> Result<Json, String> {
+    let text = std::str::from_utf8(line).map_err(|_| "the line is not UTF-8")?;
+    let request = Json::parse(text)?;
+    let kind = request.get("kind").and_then(Json::as_str).ok_or("the request has no kind")?;
+    let input = request.get("input").and_then(Json::as_str);
+    let input = || input.ok_or("the request has no input");
+    match kind {
+        "tokens" => tokens(input()?, &request),
+        "tree" => tree(input()?, &request),
+        _ => Err(format!("unknown kind: {kind}")),
+    }
+}
+
+/// The tokens of the input in the form of html5lib-tests.
+fn tokens(input: &str, request: &Json) -> Result<Json, String> {
+    let state = request.get("state").and_then(Json::as_str).unwrap_or("Data state");
+    let state = State::from_name(state).ok_or_else(|| format!("unknown state: {state}"))?;
+    let input = normalize(input);
+    let mut tokenizer = Tokenizer::new(&input, state);
+    if let Some(name) = request.get("last-start-tag").and_then(Json::as_str) {
+        tokenizer.last_start = name.to_string();
+    }
+    let text = |s: &str| Json::Text(s.to_string());
+    let or_null = |s: Option<String>| s.map_or(Json::Null, Json::Text);
+    let mut out = Vec::new();
+    loop {
+        out.push(Json::List(match tokenizer.next() {
+            Token::Doctype(d) => {
+                vec![
+                    text("DOCTYPE"),
+                    or_null(d.name),
+                    or_null(d.public),
+                    or_null(d.system),
+                    Json::Bool(!d.force_quirks),
+                ]
+            }
+            Token::Start(tag) => {
+                let attrs = tag.attrs.into_iter().map(|(name, value)| (name, Json::Text(value))).collect();
+                let mut token = vec![text("StartTag"), Json::Text(tag.name), Json::Object(attrs)];
+                token.extend(tag.self_closing.then_some(Json::Bool(true)));
+                token
+            }
+            Token::End(tag) => vec![text("EndTag"), Json::Text(tag.name)],
+            Token::Comment(data) => vec![text("Comment"), Json::Text(data)],
+            Token::Instruction(target, data) => {
+                vec![text("ProcessingInstruction"), Json::Text(target), Json::Text(data)]
+            }
+            Token::Text(data) => vec![text("Character"), Json::Text(data)],
+            Token::Eof => return Ok(Json::List(out)),
+        }));
+    }
+}
+/// The tree of the input as a dump in the form of WPT's .dat files.
+fn tree(input: &str, request: &Json) -> Result<Json, String> {
+    let scripting = matches!(request.get("scripting"), Some(Json::Bool(true)));
+    let (tree, root) = match request.get("fragment").and_then(Json::as_str) {
+        Some(context) => parse_fragment(input, context, scripting),
+        None => (parse(input, scripting), DOCUMENT),
+    };
+    let mut out = Vec::new();
+    dump(&tree, root, 0, &mut out);
+    Ok(Json::Text(out.join("\n")))
+}
+
+fn dump(tree: &Tree, parent: NodeId, depth: usize, out: &mut Vec<String>) {
+    let pad = format!("| {}", "  ".repeat(depth));
+    for id in tree.children(parent) {
+        out.push(match &tree[id].data {
+            Data::Document | Data::Contents => continue,
+            Data::Doctype(name, public, system) if public.is_empty() && system.is_empty() => {
+                format!("{pad}<!DOCTYPE {name}>")
+            }
+            Data::Doctype(name, public, system) => format!("{pad}<!DOCTYPE {name} \"{public}\" \"{system}\">"),
+            Data::Text(text) => format!("{pad}\"{text}\""),
+            Data::Comment(data) => format!("{pad}<!-- {data} -->"),
+            Data::Instruction(target, data) => format!("{pad}<?{target} {data}?>"),
+            Data::Element(element) => {
+                let ns = match element.ns {
+                    Ns::Html => "",
+                    Ns::Svg => "svg ",
+                    Ns::Math => "math ",
+                };
+                out.push(format!("{pad}<{ns}{}>", tree.names.text(element.name)));
+                let attrs = element.attrs.iter().map(|attr| {
+                    let ns = match attr.ns {
+                        AttrNs::None => "",
+                        AttrNs::XLink => "xlink ",
+                        AttrNs::Xml => "xml ",
+                        AttrNs::Xmlns => "xmlns ",
+                    };
+                    (format!("{ns}{}", tree.names.text(attr.name)), &attr.value)
+                });
+                let mut attrs: Vec<_> = attrs.collect();
+                attrs.sort();
+                out.extend(attrs.iter().map(|(name, value)| format!("{pad}  {name}=\"{value}\"")));
+                if let Some(contents) = element.contents {
+                    out.push(format!("{pad}  content"));
+                    dump(tree, contents, depth + 2, out);
+                }
+                dump(tree, id, depth + 1, out);
+                continue;
+            }
+        });
+    }
+}
