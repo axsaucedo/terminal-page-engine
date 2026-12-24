@@ -1238,6 +1238,12 @@ impl<'a> Builder<'a> {
                 self.reconstruct_active();
                 self.insert_html(tag);
             }
+            n::RB | n::RTC | n::RP | n::RT => {
+                if self.in_scope(Scope::Default, &[n::RUBY]) {
+                    self.generate_implied_end_tags(Some(n::RTC).filter(|_| matches!(tag.name, n::RP | n::RT)));
+                }
+                self.insert_html(tag);
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
