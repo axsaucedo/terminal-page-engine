@@ -139,6 +139,10 @@ const TABLE_PARTS: &[Name] = &[n::TABLE, n::TBODY, n::TFOOT, n::THEAD, n::TR];
 /// Browsers let no tag open deeper than this, and so do we. Found by asking Chromium.
 const MAX_DEPTH: usize = 513;
 
+/// Moving misnested elements can still build a deeper tree, one level for each `<a><div>`. Chromium lets that grow without
+/// end. We stop here, because style and layout walk down the tree by recursion.
+const MAX_MOVED_DEPTH: usize = 1500;
+
 fn is_special(ns: Ns, name: Name) -> bool {
     match ns {
         Ns::Svg => matches!(name, n::FOREIGN_OBJECT | n::DESC | n::TITLE),
@@ -1036,7 +1040,13 @@ impl<'a> Builder<'a> {
                 last = copy;
             }
             self.tree.detach(last);
-            let place = self.place_in(ancestor);
+            let mut place = self.place_in(ancestor);
+            if formatting_index > MAX_DEPTH
+                && self.tree.depth(place.parent) > MAX_MOVED_DEPTH
+                && let Some(parent) = self.tree[place.parent].parent
+            {
+                place = Place { parent, before: None };
+            }
             self.tree.insert(last, place.parent, place.before);
             let copy = self.copy_element(formatting);
             while let Some(child) = self.tree[block].first_child {

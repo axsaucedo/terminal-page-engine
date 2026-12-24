@@ -94,6 +94,11 @@ impl Tree {
         std::iter::successors(self[id].first_child, |&child| self[child].next)
     }
 
+    /// How many nodes stand above this one.
+    pub fn depth(&self, id: NodeId) -> usize {
+        std::iter::successors(self[id].parent, |&up| self[up].parent).count()
+    }
+
     pub fn element(&self, id: NodeId) -> Option<&Element> {
         match &self[id].data {
             Data::Element(element) => Some(element),
