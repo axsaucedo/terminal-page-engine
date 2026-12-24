@@ -1,4 +1,5 @@
 mod json;
+mod parse;
 mod serve;
 
 use std::process::exit;

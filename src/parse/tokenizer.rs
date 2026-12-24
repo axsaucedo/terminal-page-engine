@@ -1,0 +1,349 @@
+//! The tokenizer of the HTML standard, section 13.2.5: one match arm for each state, in the order of the standard.
+//!
+//! Parse errors are not reported, so some states only pass a character on.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::mem::take;
+
+macro_rules! states {
+    ($($state:ident $name:literal,)*) => {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        pub enum State { $($state),* }
+
+        impl State {
+            /// By the name the standard gives it, as the test sets do.
+            pub fn from_name(name: &str) -> Option<State> {
+                match name { $($name => Some(State::$state),)* _ => None }
+            }
+        }
+    };
+}
+
+states! {
+    Data "Data state",
+    Rcdata "RCDATA state",
+    Rawtext "RAWTEXT state",
+    ScriptData "Script data state",
+    Plaintext "PLAINTEXT state",
+    TagOpen "Tag open state",
+    EndTagOpen "End tag open state",
+    TagName "Tag name state",
+    RcdataLessThan "RCDATA less-than sign state",
+    RcdataEndTagOpen "RCDATA end tag open state",
+    RcdataEndTagName "RCDATA end tag name state",
+    RawtextLessThan "RAWTEXT less-than sign state",
+    RawtextEndTagOpen "RAWTEXT end tag open state",
+    RawtextEndTagName "RAWTEXT end tag name state",
+    ScriptDataLessThan "Script data less-than sign state",
+    ScriptDataEndTagOpen "Script data end tag open state",
+    ScriptDataEndTagName "Script data end tag name state",
+    ScriptDataEscapeStart "Script data escape start state",
+    ScriptDataEscapeStartDash "Script data escape start dash state",
+    ScriptDataEscaped "Script data escaped state",
+    ScriptDataEscapedDash "Script data escaped dash state",
+    ScriptDataEscapedDashDash "Script data escaped dash dash state",
+    ScriptDataEscapedLessThan "Script data escaped less-than sign state",
+    ScriptDataEscapedEndTagOpen "Script data escaped end tag open state",
+    ScriptDataEscapedEndTagName "Script data escaped end tag name state",
+    ScriptDataDoubleEscapeStart "Script data double escape start state",
+    ScriptDataDoubleEscaped "Script data double escaped state",
+    ScriptDataDoubleEscapedDash "Script data double escaped dash state",
+    ScriptDataDoubleEscapedDashDash "Script data double escaped dash dash state",
+    ScriptDataDoubleEscapedLessThan "Script data double escaped less-than sign state",
+    ScriptDataDoubleEscapeEnd "Script data double escape end state",
+    BeforeAttributeName "Before attribute name state",
+    AttributeName "Attribute name state",
+    AfterAttributeName "After attribute name state",
+    BeforeAttributeValue "Before attribute value state",
+    AttributeValueDoubleQuoted "Attribute value (double-quoted) state",
+    AttributeValueSingleQuoted "Attribute value (single-quoted) state",
+    AttributeValueUnquoted "Attribute value (unquoted) state",
+    AfterAttributeValueQuoted "After attribute value (quoted) state",
+    SelfClosingStartTag "Self-closing start tag state",
+    BogusComment "Bogus comment state",
+    MarkupDeclarationOpen "Markup declaration open state",
+    CommentStart "Comment start state",
+    CommentStartDash "Comment start dash state",
+    Comment "Comment state",
+    CommentLessThan "Comment less-than sign state",
+    CommentLessThanBang "Comment less-than sign bang state",
+    CommentLessThanBangDash "Comment less-than sign bang dash state",
+    CommentLessThanBangDashDash "Comment less-than sign bang dash dash state",
+    CommentEndDash "Comment end dash state",
+    CommentEnd "Comment end state",
+    CommentEndBang "Comment end bang state",
+    Doctype "DOCTYPE state",
+    BeforeDoctypeName "Before DOCTYPE name state",
+    DoctypeName "DOCTYPE name state",
+    AfterDoctypeName "After DOCTYPE name state",
+    AfterDoctypePublicKeyword "After DOCTYPE public keyword state",
+    BeforeDoctypePublicId "Before DOCTYPE public identifier state",
+    DoctypePublicIdDoubleQuoted "DOCTYPE public identifier (double-quoted) state",
+    DoctypePublicIdSingleQuoted "DOCTYPE public identifier (single-quoted) state",
+    AfterDoctypePublicId "After DOCTYPE public identifier state",
+    BetweenDoctypePublicAndSystemIds "Between DOCTYPE public and system identifiers state",
+    AfterDoctypeSystemKeyword "After DOCTYPE system keyword state",
+    BeforeDoctypeSystemId "Before DOCTYPE system identifier state",
+    DoctypeSystemIdDoubleQuoted "DOCTYPE system identifier (double-quoted) state",
+    DoctypeSystemIdSingleQuoted "DOCTYPE system identifier (single-quoted) state",
+    AfterDoctypeSystemId "After DOCTYPE system identifier state",
+    BogusDoctype "Bogus DOCTYPE state",
+    CdataSection "CDATA section state",
+    CdataSectionBracket "CDATA section bracket state",
+    CdataSectionEnd "CDATA section end state",
+    InstructionOpen "Processing instruction open state",
+    InstructionTarget "Processing instruction target state",
+    AfterInstructionTarget "After processing instruction target state",
+    InstructionData "Processing instruction data state",
+    InstructionQuestionable "Processing instruction questionable state",
+    CharacterReference "Character reference state",
+    NamedCharacterReference "Named character reference state",
+    AmbiguousAmpersand "Ambiguous ampersand state",
+    NumericCharacterReference "Numeric character reference state",
+    HexadecimalReferenceStart "Hexadecimal character reference start state",
+    HexadecimalReference "Hexadecimal character reference state",
+    DecimalReference "Decimal character reference state",
+    NumericReferenceEnd "Numeric character reference end state",
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Tag {
+    pub name: String,
+    pub attrs: Vec<(String, String)>,
+    pub self_closing: bool,
+}
+
+/// None is "missing" in the standard, which is not the same as empty.
+#[derive(Clone, Default, Debug)]
+pub struct Doctype {
+    pub name: Option<String>,
+    pub public: Option<String>,
+    pub system: Option<String>,
+    pub force_quirks: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Token {
+    Doctype(Doctype),
+    Start(Tag),
+    End(Tag),
+    Comment(String),
+    /// A processing instruction: its target and its data.
+    Instruction(String, String),
+    /// All characters up to the next token of another kind.
+    Text(String),
+    Eof,
+}
+
+/// The input as the standard wants it before the first state sees it: every line ends in a single newline.
+pub fn normalize(input: &str) -> Cow<'_, str> {
+    if input.contains('\r') { input.replace("\r\n", "\n").replace('\r', "\n").into() } else { input.into() }
+}
+
+pub struct Tokenizer<'a> {
+    input: &'a str,
+    pos: usize,
+    /// Where the current character starts, to read it again.
+    last: usize,
+    /// The tree builder switches it after some start tags.
+    pub state: State,
+    /// The adjusted current node is not HTML, so `<![CDATA[` opens a section. The tree builder keeps it up to date.
+    pub foreign: bool,
+    /// The name of the last start tag. Only its end tag closes a raw text element.
+    pub last_start: String,
+    /// Characters not handed out yet, and the token that comes after them.
+    text: String,
+    queued: Option<Token>,
+    tag: Tag,
+    is_end_tag: bool,
+    comment: String,
+    doctype: Doctype,
+    /// The target and the data of a processing instruction.
+    instruction: (String, String),
+    /// The temporary buffer of the standard.
+    buffer: String,
+    /// Where a character reference goes back to, and its number so far.
+    return_state: State,
+    code: u32,
+}
+
+/// ASCII white space without the carriage return, which normalize() has taken out.
+macro_rules! space {
+    () => {
+        '\t' | '\n' | '\x0C' | ' '
+    };
+}
+
+/// What the standard puts in the place of a NUL.
+const REPLACEMENT: char = char::REPLACEMENT_CHARACTER;
+
+/// Copies up to the next of the given ASCII characters or a NUL, so that long runs do not go through the states.
+fn copy_run(input: &str, pos: &mut usize, stops: &[u8], out: &mut String) {
+    let rest = &input[*pos..];
+    let run = rest.bytes().position(|b| b == 0 || stops.contains(&b)).unwrap_or(rest.len());
+    out.push_str(&rest[..run]);
+    *pos += run;
+}
+
+/// The first attribute of a name wins. A set, because a hostile tag may have 100,000 of them.
+fn drop_repeated(attrs: &mut Vec<(String, String)>) {
+    if attrs.len() > 1 {
+        let mut seen = HashSet::new();
+        let first: Vec<bool> = attrs.iter().map(|(name, _)| seen.insert(name.as_str())).collect();
+        let mut first = first.iter();
+        attrs.retain(|_| *first.next().unwrap());
+    }
+}
+
+impl<'a> Tokenizer<'a> {
+    pub fn new(input: &'a str, state: State) -> Self {
+        Tokenizer {
+            input,
+            pos: 0,
+            last: 0,
+            state,
+            foreign: false,
+            last_start: String::new(),
+            text: String::new(),
+            queued: None,
+            tag: Tag::default(),
+            is_end_tag: false,
+            comment: String::new(),
+            doctype: Doctype::default(),
+            instruction: Default::default(),
+            buffer: String::new(),
+            return_state: State::Data,
+            code: 0,
+        }
+    }
+
+    pub fn next(&mut self) -> Token {
+        if let Some(token) = self.queued.take() {
+            return token;
+        }
+        loop {
+            if let Some(token) = self.step() {
+                if self.text.is_empty() {
+                    return token;
+                }
+                self.queued = Some(token);
+                return Token::Text(take(&mut self.text));
+            }
+        }
+    }
+
+    fn consume(&mut self) -> Option<char> {
+        self.last = self.pos;
+        let c = self.input[self.pos..].chars().next()?;
+        self.pos += c.len_utf8();
+        Some(c)
+    }
+
+    /// "Reconsume in": the next state reads the current character again.
+    fn again(&mut self, state: State) {
+        self.pos = self.last;
+        self.state = state;
+    }
+
+    /// Takes the next characters if they are these, in any case.
+    fn eat(&mut self, expected: &str) -> bool {
+        let found = self.input.as_bytes()[self.pos..].get(..expected.len());
+        let found = found.is_some_and(|bytes| bytes.eq_ignore_ascii_case(expected.as_bytes()));
+        if found {
+            self.pos += expected.len();
+        }
+        found
+    }
+
+    /// The end of the input leaves the token at hand behind.
+    fn eof(&mut self) -> Option<Token> {
+        self.state = State::Data;
+        Some(Token::Eof)
+    }
+
+    fn start_tag(&mut self, is_end_tag: bool) {
+        self.tag = Tag::default();
+        self.is_end_tag = is_end_tag;
+    }
+
+    fn emit_tag(&mut self) -> Option<Token> {
+        self.state = State::Data;
+        let mut tag = take(&mut self.tag);
+        drop_repeated(&mut tag.attrs);
+        if self.is_end_tag {
+            return Some(Token::End(tag));
+        }
+        self.last_start.clone_from(&tag.name);
+        Some(Token::Start(tag))
+    }
+
+    /// One turn of the state machine.
+    fn step(&mut self) -> Option<Token> {
+        let c = self.consume();
+        match self.state {
+            State::Data => match c {
+                Some('&') => {
+                    self.return_state = State::Data;
+                    self.state = State::CharacterReference;
+                }
+                Some('<') => self.state = State::TagOpen,
+                Some(c) => {
+                    // A NUL goes on as it is. The tree builder knows what to do with it.
+                    self.text.push(c);
+                    copy_run(self.input, &mut self.pos, b"&<", &mut self.text);
+                }
+                None => return self.eof(),
+            },
+            State::Plaintext => match c {
+                Some('\0') => self.text.push(REPLACEMENT),
+                Some(c) => {
+                    self.text.push(c);
+                    copy_run(self.input, &mut self.pos, b"", &mut self.text);
+                }
+                None => return self.eof(),
+            },
+            State::TagOpen => match c {
+                Some('!') => self.state = State::MarkupDeclarationOpen,
+                Some('/') => self.state = State::EndTagOpen,
+                Some('a'..='z' | 'A'..='Z') => {
+                    self.start_tag(false);
+                    self.again(State::TagName);
+                }
+                Some('?') => {
+                    self.buffer.clear();
+                    self.state = State::InstructionOpen;
+                }
+                _ => {
+                    self.text.push('<');
+                    self.again(State::Data);
+                }
+            },
+            State::EndTagOpen => match c {
+                Some('a'..='z' | 'A'..='Z') => {
+                    self.start_tag(true);
+                    self.again(State::TagName);
+                }
+                Some('>') => self.state = State::Data,
+                None => {
+                    self.text.push_str("</");
+                    self.state = State::Data;
+                }
+                Some(_) => {
+                    self.comment.clear();
+                    self.again(State::BogusComment);
+                }
+            },
+            State::TagName => match c {
+                Some(space!()) => self.state = State::BeforeAttributeName,
+                Some('/') => self.state = State::SelfClosingStartTag,
+                Some('>') => return self.emit_tag(),
+                Some('\0') => self.tag.name.push(REPLACEMENT),
+                Some(c) => self.tag.name.push(c.to_ascii_lowercase()),
+                None => return self.eof(),
+            },
+            _ => todo!(),
+        }
+        None
+    }
+}

@@ -1,6 +1,7 @@
 //! `page-engine serve ROOT`: one JSON request per line in, one line out. The test runners ask through it.
 
 use crate::json::Json;
+use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -36,5 +37,50 @@ fn request(line: &[u8]) -> Result<Json, String> {
     let text = std::str::from_utf8(line).map_err(|_| "the line is not UTF-8")?;
     let request = Json::parse(text)?;
     let kind = request.get("kind").and_then(Json::as_str).ok_or("the request has no kind")?;
-    Err(format!("unknown kind: {kind}"))
+    let input = request.get("input").and_then(Json::as_str);
+    let input = || input.ok_or("the request has no input");
+    match kind {
+        "tokens" => tokens(input()?, &request),
+        _ => Err(format!("unknown kind: {kind}")),
+    }
+}
+
+/// The tokens of the input in the form of html5lib-tests.
+fn tokens(input: &str, request: &Json) -> Result<Json, String> {
+    let state = request.get("state").and_then(Json::as_str).unwrap_or("Data state");
+    let state = State::from_name(state).ok_or_else(|| format!("unknown state: {state}"))?;
+    let input = normalize(input);
+    let mut tokenizer = Tokenizer::new(&input, state);
+    if let Some(name) = request.get("last-start-tag").and_then(Json::as_str) {
+        tokenizer.last_start = name.to_string();
+    }
+    let text = |s: &str| Json::Text(s.to_string());
+    let or_null = |s: Option<String>| s.map_or(Json::Null, Json::Text);
+    let mut out = Vec::new();
+    loop {
+        out.push(Json::List(match tokenizer.next() {
+            Token::Doctype(d) => {
+                vec![
+                    text("DOCTYPE"),
+                    or_null(d.name),
+                    or_null(d.public),
+                    or_null(d.system),
+                    Json::Bool(!d.force_quirks),
+                ]
+            }
+            Token::Start(tag) => {
+                let attrs = tag.attrs.into_iter().map(|(name, value)| (name, Json::Text(value))).collect();
+                let mut token = vec![text("StartTag"), Json::Text(tag.name), Json::Object(attrs)];
+                token.extend(tag.self_closing.then_some(Json::Bool(true)));
+                token
+            }
+            Token::End(tag) => vec![text("EndTag"), Json::Text(tag.name)],
+            Token::Comment(data) => vec![text("Comment"), Json::Text(data)],
+            Token::Instruction(target, data) => {
+                vec![text("ProcessingInstruction"), Json::Text(target), Json::Text(data)]
+            }
+            Token::Text(data) => vec![text("Character"), Json::Text(data)],
+            Token::Eof => return Ok(Json::List(out)),
+        }));
+    }
 }
