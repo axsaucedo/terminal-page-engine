@@ -59,6 +59,19 @@ def deep():
             yield f"<!DOCTYPE html>{'<div>' * depth}{inside}{'</div>' * 5}w"
 
 
+def shadows():
+    """A template that is a declarative shadow root is no child of its parent. Which elements may have one, and what goes wrong."""
+    root = "<template shadowrootmode=open><b>in</b><slot></slot></template>"
+    hosts = ["article", "body", "div", "h3", "p", "section", "span", "x-y", "a", "table", "ul", "button", "pre", "font-face", "annotation-xml", "main"]
+    pages = [f"<{host}>a{root}b</{host}>c" for host in hosts]
+    pages += ["<div>" + root.replace("open", mode) + "x" for mode in ["CLOSED", "' open'", "''", "x", "open shadowrootdelegatesfocus shadowrootclonable"]]
+    pages += [f"<div>{root}{root}x", f"{root}x", f"<body>{root}x", f"<head>{root}<p>x", f"<div><template>a{root}<p>{root}</p></template>x",
+              f"<div><template shadowrootmode=open><p>{root}y</p>{root}</template>x", f"<svg><g>{root}</g><foreignObject><div>{root}z", f"<table><tr><td>{root}y<td><div>{root}",
+              f"<table><div>{root}y", "<div><template shadowrootmode=open>never closed<p>x", "<div><b><template shadowrootmode=open></b><i></template>x</div>y",
+              "<div><template shadowrootmode=open><tr><td>x</template>y", "<div>" * 508 + "<template shadowrootmode=open>" + "<i>k" * 6 + "</template>y<p>z"]
+    return [f"{doctype}{page}" for page in pages for doctype in ("", "<!DOCTYPE html>")]
+
+
 def short(dump):
     """The depth as a number, because a page 500 deep does not fit on a line."""
     return [f"{(len(line) - len(line[2:].lstrip()) - 2) // 2} {line[2:].lstrip()}" for line in dump.split("\n")]
@@ -84,6 +97,7 @@ def main():
         "real pages": [page(name, html) for name, html in pages.items()],
         "damaged pages": [page(f"{name}, damage {i}", damage(html, rng)) for name, html in pages.items() for i in range(3)],
         "deep pages": [page(f"deep {i}", html) for i, html in enumerate(deep())],
+        "shadow roots": [page(f"shadow {i}", html) for i, html in enumerate(shadows())],
         "tag soup": [page(f"soup {i}", soup(rng)) for i in range(args.soup)],
         "soup in an element": [page(f"fragment {i}", soup(rng), fragment()) for i in range(args.soup // 2)],
     }
