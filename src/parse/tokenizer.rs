@@ -383,6 +383,18 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// "Convert the temporary buffer to a comment", for an instruction without a valid target.
+    fn bogus_instruction(&mut self) {
+        self.comment = format!("?{}", self.buffer);
+        self.again(State::BogusComment);
+    }
+
+    fn emit_instruction(&mut self) -> Option<Token> {
+        self.state = State::Data;
+        let (target, data) = take(&mut self.instruction);
+        Some(Token::Instruction(target, data))
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -872,6 +884,42 @@ impl<'a> Tokenizer<'a> {
                     self.text.push_str("]]");
                     self.again(State::CdataSection);
                 }
+            },
+            State::InstructionOpen => match c {
+                Some('a'..='z' | 'A'..='Z' | '_') => self.again(State::InstructionTarget),
+                Some(_) => self.bogus_instruction(),
+                None => return self.eof(),
+            },
+            State::InstructionTarget => match c {
+                Some(space!() | '?' | '>') => {
+                    if ["xml", "xml-stylesheet"].iter().any(|t| self.buffer.eq_ignore_ascii_case(t)) {
+                        self.bogus_instruction();
+                    } else {
+                        self.instruction = (take(&mut self.buffer), String::new());
+                        self.again(State::AfterInstructionTarget);
+                    }
+                }
+                Some(c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_')) => self.buffer.push(c),
+                Some(_) => self.bogus_instruction(),
+                None => return self.eof(),
+            },
+            State::AfterInstructionTarget => match c {
+                Some(space!()) => {}
+                _ => self.again(State::InstructionData),
+            },
+            State::InstructionData => match c {
+                Some('?') => self.state = State::InstructionQuestionable,
+                Some('>') => return self.emit_instruction(),
+                Some(c) => self.instruction.1.push(c),
+                None => return self.eof(),
+            },
+            State::InstructionQuestionable => match c {
+                Some('>') => return self.emit_instruction(),
+                Some(_) => {
+                    self.instruction.1.push('?');
+                    self.again(State::InstructionData);
+                }
+                None => return self.eof(),
             },
             _ => todo!(),
         }
