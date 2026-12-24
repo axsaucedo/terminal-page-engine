@@ -950,7 +950,12 @@ impl<'a> Builder<'a> {
                 }
                 n::SCRIPT => self.insert_raw(tag, State::ScriptData),
                 n::TEMPLATE => {
-                    todo!()
+                    self.active.push(None);
+                    self.frameset_ok = false;
+                    self.mode = Mode::InTemplate;
+                    self.template_modes.push(Mode::InTemplate);
+                    self.insert_html(tag);
+                    None
                 }
                 n::HEAD => None,
                 _ => self.leave_head(Token::Start(tag)),
@@ -963,7 +968,8 @@ impl<'a> Builder<'a> {
                 }
                 n::BODY | n::HTML | n::BR => self.leave_head(token),
                 n::TEMPLATE => {
-                    todo!()
+                    self.end_template();
+                    None
                 }
                 _ => None,
             },
@@ -1726,8 +1732,37 @@ impl<'a> Builder<'a> {
         self.mode = Mode::InRow;
     }
 
-    fn in_template(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.16
+    fn in_template(&mut self, token: Token) -> Option<Token> {
+        let mode = match token {
+            Token::Start(ref tag) => match tag.name {
+                name if is_head_tag(name) => return self.in_head(token),
+                n::CAPTION | n::COLGROUP | n::TBODY | n::TFOOT | n::THEAD => Mode::InTable,
+                n::COL => Mode::InColumnGroup,
+                n::TR => Mode::InTableBody,
+                n::TD | n::TH => Mode::InRow,
+                _ => Mode::InBody,
+            },
+            Token::End(n::TEMPLATE) => return self.in_head(token),
+            Token::End(_) => return None,
+            Token::Eof => return self.end_template().then_some(token),
+            _ => return self.in_body(token),
+        };
+        self.template_modes.pop();
+        self.template_modes.push(mode);
+        self.mode = mode;
+        Some(token)
+    }
+
+    fn end_template(&mut self) -> bool {
+        let found = self.has_open(n::TEMPLATE);
+        if found {
+            self.pop_until(&[n::TEMPLATE]);
+            self.clear_active_to_marker();
+            self.template_modes.pop();
+            self.reset_insertion_mode();
+        }
+        found
     }
 
     /// 13.2.6.4.17
