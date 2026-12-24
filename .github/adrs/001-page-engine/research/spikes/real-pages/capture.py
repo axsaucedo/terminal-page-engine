@@ -69,14 +69,18 @@ def serve(folder):
     return s
 
 
-# (name, browser, Firefox preferences, style added to the page)
-SETUPS = [("chromium", "chromium", {}, ""), ("firefox", "firefox", {}, ""),
+# (name, browser, Firefox preferences)
+SETUPS = [("chromium", "chromium", {}), ("firefox", "firefox", {}),
           # The same monospace font as Chromium, to see how much of the difference is only that.
-          ("firefox-courier", "firefox", {"font.name.monospace.x-western": "Courier"}, "")]
+          ("firefox-courier", "firefox", {"font.name.monospace.x-western": "Courier"}),
+          # The reference against itself.
+          ("chromium-again", "chromium", {})]
 with sync_playwright() as pw:
-    for setup, kind, prefs, extra in SETUPS:
+    for setup, kind, prefs in SETUPS:
         browser = getattr(pw, kind).launch(**({"firefox_user_prefs": prefs} if prefs else {}))
         for name, path in todo:
+            if (out / (name + "." + setup + ".json")).exists():
+                continue  # delete a file to take it again
             server = serve(path.parent)
             home = "http://127.0.0.1:%d/" % server.server_port
             context = browser.new_context(viewport={"width": 1000, "height": 800}, java_script_enabled=False, service_workers="block")
@@ -89,9 +93,9 @@ with sync_playwright() as pw:
                 page.wait_for_timeout(300)  # late font swaps
                 got = {"boxes": page.evaluate(BOXES), "text": page.evaluate("document.body.innerText"), "blocked": blocked, "mode": page.evaluate("document.compatMode"),
                        "fonts": page.evaluate("[...document.fonts].filter(f => f.status == 'loaded').map(f => f.family + ' ' + f.weight + ' ' + f.style)"),
-                       "css": page.evaluate(CSS) if kind == "chromium" else None}
+                       "css": page.evaluate(CSS) if setup == "chromium" else None}
                 (out / (name + "." + setup + ".json")).write_text(json.dumps(got))
-                if setup != "firefox-courier":
+                if setup == kind:
                     page.screenshot(path=out / (name + "." + setup + ".png"))
                 print(setup, name, len(got["boxes"]), "elements", sum(b["drawn"] for b in got["boxes"]), "boxes", len(got["text"]), "characters", len(blocked), "blocked", flush=True)
             except Exception as e:
