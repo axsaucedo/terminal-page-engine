@@ -134,6 +134,9 @@ const HEADINGS: &[Name] = &[n::H1, n::H2, n::H3, n::H4, n::H5, n::H6];
 const IMPLIED_END: &[Name] = &[n::DD, n::DT, n::LI, n::OPTGROUP, n::OPTION, n::P, n::RB, n::RP, n::RT, n::RTC];
 const TABLE_PARTS: &[Name] = &[n::TABLE, n::TBODY, n::TFOOT, n::THEAD, n::TR];
 
+/// Browsers let no tag open deeper than this, and so do we. Found by asking Chromium.
+const MAX_DEPTH: usize = 513;
+
 fn is_special(ns: Ns, name: Name) -> bool {
     match ns {
         Ns::Svg => matches!(name, n::FOREIGN_OBJECT | n::DESC | n::TITLE),
@@ -828,8 +831,14 @@ impl<'a> Builder<'a> {
         self.current().map_or(Place { parent: DOCUMENT, before: None }, |current| self.place_in(current))
     }
 
-    fn attach(&mut self, node: NodeId, _depth: usize) {
-        let place = self.place();
+    /// Puts a node at the current place. Too deep, it goes beside the current node instead of into it.
+    fn attach(&mut self, node: NodeId, depth: usize) {
+        let mut place = self.place();
+        if depth > MAX_DEPTH
+            && let Some(parent) = self.tree[place.parent].parent
+        {
+            place = Place { parent, before: None };
+        }
         self.tree.insert(node, place.parent, place.before);
     }
 
