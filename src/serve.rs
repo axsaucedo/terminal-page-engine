@@ -4,6 +4,7 @@ use crate::json::Json;
 use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
+use crate::parse::url;
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -44,6 +45,7 @@ fn request(line: &[u8]) -> Result<Json, String> {
     match kind {
         "tokens" => tokens(input()?, &request),
         "tree" => tree(input()?, &request),
+        "url" => Ok(url(input()?, &request)),
         _ => Err(format!("unknown kind: {kind}")),
     }
 }
@@ -87,6 +89,35 @@ fn tokens(input: &str, request: &Json) -> Result<Json, String> {
         }));
     }
 }
+
+/// The parts of an address, by the names they have in JavaScript.
+fn url(input: &str, request: &Json) -> Json {
+    let failure = || Json::Text("failure".to_string());
+    let base = request.get("base").and_then(Json::as_str);
+    let parsed = base.map(|base| url::parse(base, None));
+    let Some(url) = parsed.map_or_else(|| url::parse(input, None), |base| url::parse(input, Some(&base?))) else {
+        return failure();
+    };
+    let mark = |mark: &str, part: &Option<String>| match part.as_deref() {
+        None | Some("") => String::new(),
+        Some(part) => format!("{mark}{part}"),
+    };
+    let parts = [
+        ("href", url.to_string()),
+        ("origin", url.origin()),
+        ("protocol", format!("{}:", url.scheme)),
+        ("username", url.username.clone()),
+        ("password", url.password.clone()),
+        ("host", url.host_and_port()),
+        ("hostname", url.host.clone().unwrap_or_default()),
+        ("port", url.port.map_or(String::new(), |port| port.to_string())),
+        ("pathname", url.pathname()),
+        ("search", mark("?", &url.query)),
+        ("hash", mark("#", &url.fragment)),
+    ];
+    Json::Object(parts.into_iter().map(|(name, value)| (name.to_string(), Json::Text(value))).collect())
+}
+
 /// The tree of the input as a dump in the form of WPT's .dat files.
 fn tree(input: &str, request: &Json) -> Result<Json, String> {
     let scripting = matches!(request.get("scripting"), Some(Json::Bool(true)));

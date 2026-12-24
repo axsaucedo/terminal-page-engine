@@ -5,3 +5,4 @@ mod entities;
 pub mod names;
 pub mod tokenizer;
 pub mod tree;
+pub mod url;
