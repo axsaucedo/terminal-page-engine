@@ -43,6 +43,8 @@ pub struct Element {
     pub attrs: Vec<Attr>,
     /// Only a template has one.
     pub contents: Option<NodeId>,
+    /// The root of a declarative shadow tree. A walk through the page passes it by too.
+    pub shadow: Option<NodeId>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -157,7 +159,7 @@ impl Tree {
     pub fn add_element(&mut self, ns: Ns, name: Name, attrs: Vec<Attr>) -> NodeId {
         let is_template = ns == Ns::Html && name == n::TEMPLATE;
         let contents = is_template.then(|| self.add(Data::Contents));
-        self.add(Data::Element(Element { ns, name, attrs, contents }))
+        self.add(Data::Element(Element { ns, name, attrs, contents, shadow: None }))
     }
 
     /// Puts a node that stands nowhere into a parent, before one of its children or at the end.

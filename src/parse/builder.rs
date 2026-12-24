@@ -297,6 +297,17 @@ fn breaks_out(tag: &Tag) -> bool {
     }
 }
 
+/// Any name that a page may define itself, which has a hyphen, and these of HTML.
+#[rustfmt::skip]
+fn takes_shadow_root(name: Name, text: &str) -> bool {
+    match name {
+        n::ARTICLE | n::ASIDE | n::BLOCKQUOTE | n::BODY | n::DIV | n::FOOTER | n::H1 | n::H2 | n::H3 | n::H4 | n::H5
+        | n::H6 | n::HEADER | n::MAIN | n::NAV | n::P | n::SECTION | n::SPAN => true,
+        _ => text.contains('-') && !matches!(text, "annotation-xml" | "color-profile" | "font-face" | "font-face-src"
+            | "font-face-uri" | "font-face-format" | "font-face-name" | "missing-glyph"),
+    }
+}
+
 /// The tokenizer makes all names small. These svg names are not.
 #[rustfmt::skip]
 const SVG_TAGS: &[&str] = &[
@@ -967,7 +978,20 @@ impl<'a> Builder<'a> {
                     self.frameset_ok = false;
                     self.mode = Mode::InTemplate;
                     self.template_modes.push(Mode::InTemplate);
-                    self.insert_html(tag);
+                    match self.shadow_host(&tag) {
+                        Some(host) => {
+                            // The template is open but stands nowhere. What it holds is the shadow root of its parent.
+                            let node = self.tree.add_element(Ns::Html, tag.name, tag.attrs);
+                            let contents = self.tree.element(node).and_then(|template| template.contents);
+                            if let Data::Element(host) = &mut self.tree[host].data {
+                                host.shadow = contents;
+                            }
+                            self.push(node);
+                        }
+                        None => {
+                            self.insert_html(tag);
+                        }
+                    }
                     None
                 }
                 n::HEAD => None,
@@ -1778,6 +1802,17 @@ impl<'a> Builder<'a> {
         self.template_modes.push(mode);
         self.mode = mode;
         Some(token)
+    }
+
+    /// The element that this template gives a shadow root, if it is a declarative one and the element can have it.
+    fn shadow_host(&self, template: &Tag) -> Option<NodeId> {
+        let mode = &template.attrs.iter().find(|attr| attr.name == n::SHADOWROOTMODE)?.value;
+        let host = self.adjusted_current()?;
+        let is_declarative = mode.eq_ignore_ascii_case("open") || mode.eq_ignore_ascii_case("closed");
+        let has_none = self.tree.element(host.node)?.shadow.is_none();
+        let fits = host.ns == Ns::Html && takes_shadow_root(host.name, self.tree.names.text(host.name));
+        // Only a whole page may have them. A fragment has a context.
+        (is_declarative && self.context.is_none() && self.open.len() > 1 && has_none && fits).then_some(host.node)
     }
 
     fn end_template(&mut self) -> bool {

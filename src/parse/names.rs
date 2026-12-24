@@ -36,7 +36,7 @@ names! {
     P "p", PARAM "param", PICTURE "picture", PLAINTEXT "plaintext", PRE "pre", PROGRESS "progress", Q "q", RB "rb",
     REL "rel", ROWS "rows", ROWSPAN "rowspan", RP "rp", RT "rt", RTC "rtc", RUBY "ruby", RULES "rules", S "s",
     SAMP "samp", SCRIPT "script", SEARCH "search", SECTION "section", SELECT "select", SELECTED "selected",
-    SELECTEDCONTENT "selectedcontent", SIZE "size", SMALL "small", SOURCE "source", SPAN "span", SRC "src",
+    SELECTEDCONTENT "selectedcontent", SHADOWROOTMODE "shadowrootmode", SIZE "size", SMALL "small", SOURCE "source", SPAN "span", SRC "src",
     SRCDOC "srcdoc", START "start", STRIKE "strike", STRONG "strong", STYLE "style", SUB "sub", SUMMARY "summary",
     SUP "sup", SVG "svg", TABLE "table", TBODY "tbody", TD "td", TEMPLATE "template", TEXT "text",
     TEXTAREA "textarea", TFOOT "tfoot", TH "th", THEAD "thead", TIME "time", TITLE "title", TR "tr", TRACK "track",
