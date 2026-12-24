@@ -716,7 +716,134 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn reconstruct_active(&mut self) {}
+    // The list of active formatting elements, section 13.2.4.3.
+
+    fn is_open(&self, node: NodeId) -> bool {
+        self.position(node).is_some()
+    }
+
+    fn push_active(&mut self, node: NodeId) {
+        let attrs = |node| self.tree.element(node).map_or(&[][..], |element| &element.attrs);
+        let Some(new) = self.describe(node) else { return };
+        let new_attrs = attrs(node);
+        let start = self.active.iter().rposition(Option::is_none).map_or(0, |marker| marker + 1);
+        let same = |i: &usize| {
+            self.active[*i].is_some_and(|old| {
+                let old_attrs = attrs(old.node);
+                old.name == new.name
+                    && old_attrs.len() == new_attrs.len()
+                    && old_attrs.iter().all(|attr| new_attrs.contains(attr))
+            })
+        };
+        // The Noah's Ark clause: at most three of a kind.
+        let same: Vec<usize> = (start..self.active.len()).filter(same).collect();
+        if same.len() >= 3 {
+            self.active.remove(same[0]);
+        }
+        self.active.push(Some(new));
+    }
+
+    fn position_active(&self, node: NodeId) -> Option<usize> {
+        self.active.iter().rposition(|entry| entry.is_some_and(|open| open.node == node))
+    }
+
+    fn clear_active_to_marker(&mut self) {
+        while let Some(Some(_)) = self.active.pop() {}
+    }
+
+    /// A new element for the token that an open formatting element was made for.
+    fn copy_element(&mut self, open: Open) -> NodeId {
+        let attrs = self.tree.element(open.node).map_or(Vec::new(), |element| element.attrs.clone());
+        self.tree.add_element(open.ns, open.name, attrs)
+    }
+
+    fn reconstruct_active(&mut self) {
+        let closed = |entry: &&Option<Open>| entry.is_some_and(|open| !self.is_open(open.node));
+        let count = self.active.iter().rev().take_while(closed).count();
+        for i in self.active.len() - count..self.active.len() {
+            if let Some(entry) = self.active[i] {
+                let node = self.copy_element(entry);
+                self.attach(node, self.open.len() + 1);
+                self.push(node);
+                self.active[i] = self.current();
+            }
+        }
+    }
+
+    /// The adoption agency algorithm, section 13.2.6.4.7.
+    fn adoption_agency(&mut self, subject: Name) {
+        if let Some(current) = self.current()
+            && current.is(&[subject])
+            && self.position_active(current.node).is_none()
+        {
+            return self.pop();
+        }
+        for _ in 0..8 {
+            let after_marker = self.active.iter().enumerate().rev().take_while(|(_, entry)| entry.is_some());
+            let found =
+                after_marker.filter_map(|(i, entry)| Some((i, (*entry)?))).find(|(_, open)| open.name == subject);
+            let Some((active_index, formatting)) = found else {
+                return self.any_other_end_tag(subject);
+            };
+            let Some(formatting_index) = self.position(formatting.node) else {
+                self.active.remove(active_index);
+                return;
+            };
+            if !self.node_in_scope(formatting.node) {
+                return;
+            }
+            let Some(block_index) = (formatting_index..self.open.len()).find(|&i| self.open[i].special) else {
+                self.pop_to(formatting_index);
+                self.active.remove(active_index);
+                return;
+            };
+            let block = self.open[block_index].node;
+            let ancestor = self.open[formatting_index - 1];
+            let mut bookmark = active_index + 1;
+            let mut last = block;
+            // Everything between the two becomes a copy around what was moved so far, from the inside out.
+            for (inner, i) in (formatting_index + 1..block_index).rev().enumerate() {
+                let node = self.open[i];
+                let mut entry = self.position_active(node.node);
+                if let Some(index) = entry.filter(|_| inner >= 3) {
+                    self.active.remove(index);
+                    bookmark -= usize::from(index < bookmark);
+                    entry = None;
+                }
+                let Some(index) = entry else {
+                    self.remove_open(i);
+                    continue;
+                };
+                let copy = self.copy_element(node);
+                self.open[i].node = copy;
+                self.active[index] = Some(self.open[i]);
+                if last == block {
+                    bookmark = index + 1;
+                }
+                self.tree.detach(last);
+                self.tree.insert(last, copy, None);
+                last = copy;
+            }
+            self.tree.detach(last);
+            let place = self.place_in(ancestor);
+            self.tree.insert(last, place.parent, place.before);
+            let copy = self.copy_element(formatting);
+            while let Some(child) = self.tree[block].first_child {
+                self.tree.detach(child);
+                self.tree.insert(child, copy, None);
+            }
+            self.tree.insert(copy, block, None);
+            let entry = Open { node: copy, ..formatting };
+            self.active.insert(bookmark, Some(entry));
+            if let Some(index) = self.position_active(formatting.node) {
+                self.active.remove(index);
+            }
+            self.remove_open(formatting_index);
+            if let Some(index) = self.position(block) {
+                self.insert_open(index + 1, copy);
+            }
+        }
+    }
 
     /// 13.2.6.4.1
     fn initial(&mut self, token: Token) -> Option<Token> {
@@ -1003,6 +1130,40 @@ impl<'a> Builder<'a> {
                 self.insert_html(tag);
                 self.frameset_ok = false;
             }
+            n::A => {
+                let after_marker = self.active.iter().rev().map_while(|entry| *entry);
+                if let Some(old) = after_marker.into_iter().find(|open| open.name == n::A) {
+                    self.adoption_agency(n::A);
+                    if let Some(index) = self.position_active(old.node) {
+                        self.active.remove(index);
+                    }
+                    if let Some(index) = self.position(old.node) {
+                        self.remove_open(index);
+                    }
+                }
+                self.insert_formatting(tag);
+            }
+            n::B
+            | n::BIG
+            | n::CODE
+            | n::EM
+            | n::FONT
+            | n::I
+            | n::S
+            | n::SMALL
+            | n::STRIKE
+            | n::STRONG
+            | n::TT
+            | n::U => {
+                self.insert_formatting(tag);
+            }
+            n::NOBR => {
+                self.reconstruct_active();
+                if self.in_scope(Scope::Default, &[n::NOBR]) {
+                    self.adoption_agency(n::NOBR);
+                }
+                self.insert_formatting(tag);
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1079,6 +1240,20 @@ impl<'a> Builder<'a> {
             n::DD | n::DT => {
                 self.end_in_scope(Scope::Default, &[name], Some(name));
             }
+            n::A
+            | n::B
+            | n::BIG
+            | n::CODE
+            | n::EM
+            | n::FONT
+            | n::I
+            | n::NOBR
+            | n::S
+            | n::SMALL
+            | n::STRIKE
+            | n::STRONG
+            | n::TT
+            | n::U => self.adoption_agency(name),
             _ => self.any_other_end_tag(name),
         }
         None
@@ -1125,6 +1300,12 @@ impl<'a> Builder<'a> {
             }
         }
         self.close_p();
+    }
+
+    fn insert_formatting(&mut self, tag: Tag) {
+        self.reconstruct_active();
+        let node = self.insert_html(tag);
+        self.push_active(node);
     }
 
     /// 13.2.6.4.8
