@@ -1,6 +1,6 @@
 # Proposed ADRs
 
-Status: proposed on 2026-12-24. Three ADRs, each a handful of decisions. The recommended option comes first.
+Status: approved on 2026-12-24 by the orchestrator, after a separate worker reviewed it. Its 14 findings changed much, and the three ADR files beside this one hold what is decided. This file is kept for the options that were turned down.
 
 ## ADR-001: the engine
 
