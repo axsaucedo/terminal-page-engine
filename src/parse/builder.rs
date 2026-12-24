@@ -143,95 +143,23 @@ const MAX_DEPTH: usize = 513;
 /// end. We stop here, because style and layout walk down the tree by recursion.
 const MAX_MOVED_DEPTH: usize = 1500;
 
+#[rustfmt::skip] // Long lists of names read better in lines.
 fn is_special(ns: Ns, name: Name) -> bool {
     match ns {
         Ns::Svg => matches!(name, n::FOREIGN_OBJECT | n::DESC | n::TITLE),
         Ns::Math => matches!(name, n::MI | n::MO | n::MN | n::MS | n::MTEXT | n::ANNOTATION_XML),
         Ns::Html => matches!(
             name,
-            n::ADDRESS
-                | n::APPLET
-                | n::AREA
-                | n::ARTICLE
-                | n::ASIDE
-                | n::BASE
-                | n::BASEFONT
-                | n::BGSOUND
-                | n::BLOCKQUOTE
-                | n::BODY
-                | n::BR
-                | n::BUTTON
-                | n::CAPTION
-                | n::CENTER
-                | n::COL
-                | n::COLGROUP
-                | n::DD
-                | n::DETAILS
-                | n::DIR
-                | n::DIV
-                | n::DL
-                | n::DT
-                | n::EMBED
-                | n::FIELDSET
-                | n::FIGCAPTION
-                | n::FIGURE
-                | n::FOOTER
-                | n::FORM
-                | n::FRAME
-                | n::FRAMESET
-                | n::H1
-                | n::H2
-                | n::H3
-                | n::H4
-                | n::H5
-                | n::H6
-                | n::HEAD
-                | n::HEADER
-                | n::HGROUP
-                | n::HR
-                | n::HTML
-                | n::IFRAME
-                | n::IMG
-                | n::INPUT
-                | n::KEYGEN
-                | n::LI
-                | n::LINK
-                | n::LISTING
-                | n::MAIN
-                | n::MARQUEE
-                | n::MENU
-                | n::META
-                | n::NAV
-                | n::NOEMBED
-                | n::NOFRAMES
-                | n::NOSCRIPT
-                | n::OBJECT
-                | n::OL
-                | n::P
-                | n::PARAM
-                | n::PLAINTEXT
-                | n::PRE
-                | n::SCRIPT
-                | n::SEARCH
-                | n::SECTION
-                | n::SELECT
-                | n::SOURCE
-                | n::STYLE
-                | n::SUMMARY
-                | n::TABLE
-                | n::TBODY
-                | n::TD
-                | n::TEMPLATE
-                | n::TEXTAREA
-                | n::TFOOT
-                | n::TH
-                | n::THEAD
-                | n::TITLE
-                | n::TR
-                | n::TRACK
-                | n::UL
-                | n::WBR
-                | n::XMP
+            n::ADDRESS | n::APPLET | n::AREA | n::ARTICLE | n::ASIDE | n::BASE | n::BASEFONT | n::BGSOUND
+            | n::BLOCKQUOTE | n::BODY | n::BR | n::BUTTON | n::CAPTION | n::CENTER | n::COL | n::COLGROUP
+            | n::DD | n::DETAILS | n::DIR | n::DIV | n::DL | n::DT | n::EMBED | n::FIELDSET | n::FIGCAPTION
+            | n::FIGURE | n::FOOTER | n::FORM | n::FRAME | n::FRAMESET | n::H1 | n::H2 | n::H3 | n::H4 | n::H5
+            | n::H6 | n::HEAD | n::HEADER | n::HGROUP | n::HR | n::HTML | n::IFRAME | n::IMG | n::INPUT
+            | n::KEYGEN | n::LI | n::LINK | n::LISTING | n::MAIN | n::MARQUEE | n::MENU | n::META | n::NAV
+            | n::NOEMBED | n::NOFRAMES | n::NOSCRIPT | n::OBJECT | n::OL | n::P | n::PARAM | n::PLAINTEXT
+            | n::PRE | n::SCRIPT | n::SEARCH | n::SECTION | n::SELECT | n::SOURCE | n::STYLE | n::SUMMARY
+            | n::TABLE | n::TBODY | n::TD | n::TEMPLATE | n::TEXTAREA | n::TFOOT | n::TH | n::THEAD | n::TITLE
+            | n::TR | n::TRACK | n::UL | n::WBR | n::XMP
         ),
     }
 }
@@ -357,157 +285,40 @@ fn only_space(text: &str) -> String {
 }
 
 /// The start tags that svg and math do not hold.
+#[rustfmt::skip] // Long lists of names read better in lines.
 fn breaks_out(tag: &Tag) -> bool {
     match tag.name {
         n::FONT => tag.attrs.iter().any(|attr| matches!(attr.name, n::COLOR | n::FACE | n::SIZE)),
-        n::B
-        | n::BIG
-        | n::BLOCKQUOTE
-        | n::BODY
-        | n::BR
-        | n::CENTER
-        | n::CODE
-        | n::DD
-        | n::DIV
-        | n::DL
-        | n::DT
-        | n::EM
-        | n::EMBED
-        | n::H1
-        | n::H2
-        | n::H3
-        | n::H4
-        | n::H5
-        | n::H6
-        | n::HEAD
-        | n::HR
-        | n::I
-        | n::IMG
-        | n::LI
-        | n::LISTING
-        | n::MENU
-        | n::META
-        | n::NOBR
-        | n::OL
-        | n::P
-        | n::PRE
-        | n::RUBY
-        | n::S
-        | n::SMALL
-        | n::SPAN
-        | n::STRONG
-        | n::STRIKE
-        | n::SUB
-        | n::SUP
-        | n::TABLE
-        | n::TT
-        | n::U
-        | n::UL
-        | n::VAR => true,
+        n::B | n::BIG | n::BLOCKQUOTE | n::BODY | n::BR | n::CENTER | n::CODE | n::DD | n::DIV | n::DL | n::DT
+        | n::EM | n::EMBED | n::H1 | n::H2 | n::H3 | n::H4 | n::H5 | n::H6 | n::HEAD | n::HR | n::I | n::IMG
+        | n::LI | n::LISTING | n::MENU | n::META | n::NOBR | n::OL | n::P | n::PRE | n::RUBY | n::S | n::SMALL
+        | n::SPAN | n::STRONG | n::STRIKE | n::SUB | n::SUP | n::TABLE | n::TT | n::U | n::UL | n::VAR => true,
         _ => false,
     }
 }
 
 /// The tokenizer makes all names small. These svg names are not.
+#[rustfmt::skip]
 const SVG_TAGS: &[&str] = &[
-    "altGlyph",
-    "altGlyphDef",
-    "altGlyphItem",
-    "animateColor",
-    "animateMotion",
-    "animateTransform",
-    "clipPath",
-    "feBlend",
-    "feColorMatrix",
-    "feComponentTransfer",
-    "feComposite",
-    "feConvolveMatrix",
-    "feDiffuseLighting",
-    "feDisplacementMap",
-    "feDistantLight",
-    "feDropShadow",
-    "feFlood",
-    "feFuncA",
-    "feFuncB",
-    "feFuncG",
-    "feFuncR",
-    "feGaussianBlur",
-    "feImage",
-    "feMerge",
-    "feMergeNode",
-    "feMorphology",
-    "feOffset",
-    "fePointLight",
-    "feSpecularLighting",
-    "feSpotLight",
-    "feTile",
-    "feTurbulence",
-    "foreignObject",
-    "glyphRef",
-    "linearGradient",
-    "radialGradient",
-    "textPath",
+    "altGlyph", "altGlyphDef", "altGlyphItem", "animateColor", "animateMotion", "animateTransform", "clipPath",
+    "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+    "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
+    "feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight",
+    "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence", "foreignObject", "glyphRef", "linearGradient",
+    "radialGradient", "textPath",
 ];
 
+#[rustfmt::skip]
 const SVG_ATTRIBUTES: &[&str] = &[
-    "attributeName",
-    "attributeType",
-    "baseFrequency",
-    "baseProfile",
-    "calcMode",
-    "clipPathUnits",
-    "diffuseConstant",
-    "edgeMode",
-    "filterUnits",
-    "glyphRef",
-    "gradientTransform",
-    "gradientUnits",
-    "kernelMatrix",
-    "kernelUnitLength",
-    "keyPoints",
-    "keySplines",
-    "keyTimes",
-    "lengthAdjust",
-    "limitingConeAngle",
-    "markerHeight",
-    "markerUnits",
-    "markerWidth",
-    "maskContentUnits",
-    "maskUnits",
-    "numOctaves",
-    "pathLength",
-    "patternContentUnits",
-    "patternTransform",
-    "patternUnits",
-    "pointsAtX",
-    "pointsAtY",
-    "pointsAtZ",
-    "preserveAlpha",
-    "preserveAspectRatio",
-    "primitiveUnits",
-    "refX",
-    "refY",
-    "repeatCount",
-    "repeatDur",
-    "requiredExtensions",
-    "requiredFeatures",
-    "specularConstant",
-    "specularExponent",
-    "spreadMethod",
-    "startOffset",
-    "stdDeviation",
-    "stitchTiles",
-    "surfaceScale",
-    "systemLanguage",
-    "tableValues",
-    "targetX",
-    "targetY",
-    "textLength",
-    "viewBox",
-    "viewTarget",
-    "xChannelSelector",
-    "yChannelSelector",
-    "zoomAndPan",
+    "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits",
+    "diffuseConstant", "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits", "kernelMatrix",
+    "kernelUnitLength", "keyPoints", "keySplines", "keyTimes", "lengthAdjust", "limitingConeAngle", "markerHeight",
+    "markerUnits", "markerWidth", "maskContentUnits", "maskUnits", "numOctaves", "pathLength",
+    "patternContentUnits", "patternTransform", "patternUnits", "pointsAtX", "pointsAtY", "pointsAtZ",
+    "preserveAlpha", "preserveAspectRatio", "primitiveUnits", "refX", "refY", "repeatCount", "repeatDur",
+    "requiredExtensions", "requiredFeatures", "specularConstant", "specularExponent", "spreadMethod", "startOffset",
+    "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX", "targetY",
+    "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan",
 ];
 
 struct Builder<'a> {
