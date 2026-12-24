@@ -44,7 +44,7 @@ Status: accepted on 2026-12-24.
 | Missing style sheet or picture | a warning on stderr that names it, and the page is still shown. `text` loads no pictures and does not warn about them |
 | What `text` leaves out | `script`, `style`, `title`, `template`, comments, and control characters other than newline and tab, because a page must not drive the terminal. `noscript` is shown, since nothing runs scripts. `foo<b>bar</b>` stays one word |
 
-**A box** has `tag`, `id` and `class` (`""` if missing), the first 80 characters of its text without white space at the ends, and `box` with `x`, `y`, `width` and `height` in CSS pixels from the top left of the document, after transforms. An inline element over several lines gives the rectangle around all of them. Each object stands on one line inside the array, so `head` and `grep` work.
+**A box** has `tag`, `id` and `class` (`""` if missing), `text` with the first 80 characters of its `textContent`, where each run of white space is one space and none is at the ends, and `box` with `x`, `y`, `width` and `height` in CSS pixels, after transforms. They count from the top left of the window before any scrolling, so a box that sticks out to the left has a negative `x`. `#part` in the address changes nothing for `boxes`. `box` is `null` for `display: none` and `contents`, and not for `visibility: hidden`. An inline element over several lines gives the rectangle around all of them. Each object stands on one line inside the array, so `head` and `grep` work.
 
 ## The pane
 

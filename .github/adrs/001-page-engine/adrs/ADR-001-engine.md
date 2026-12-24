@@ -32,6 +32,14 @@ What turns a page into boxes and pixels.
 - Blocks inside one block formatting context are laid out by the block code itself, which passes floats and open margins along. Those never cross this interface.
 - Minimum and maximum size are this same function with min-content or max-content space.
 
+**What a box reports**, where the standards are silent or browsers differ. All of it was measured in Chromium.
+
+- Scroll bars take no room. Scroll sizes also count for boxes that do not scroll, and there the padding at the end is left out.
+- `offsetParent` is the nearest ancestor that is positioned, or that has a transform, filter, perspective, layout or paint containment, or `will-change` for one of these. A sticky box reports its shifted place and a fixed one its place in the window.
+- Every offset and client size is rounded alone, half up. A border width goes down to whole pixels, but to 1 at least.
+- An `auto` margin reports what it became, and one that is over-constrained reports what was given. Without a box, margins and paddings are reported as written.
+- Alignment on ordinary blocks (`justify-self`, `justify-items`) and on absolute boxes is in version 1, and so is `stretch` as a size. `zoom`, `calc-size()`, `margin-trim` and anchor positioning are not.
+
 **Results are kept.** The key is every input above, and all results for a box stay until the page is done. Results are shared and never copied or changed. Without this, nested flexboxes and grids cost exponential time.
 
 **Encodings.** The order is byte order mark, HTTP header, a `meta` anywhere in the head, then the guess. For a page from a server the guess is windows-1252. For a local file and standard input it is UTF-8 if the bytes are valid UTF-8, else windows-1252, as in Chromium. UTF-8, UTF-16 and windows-1252 are our own code.
