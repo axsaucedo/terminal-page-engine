@@ -1618,16 +1618,112 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn in_table_body(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.13
+    fn in_table_body(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Start(tag) if tag.name == n::TR => {
+                self.clear_back_to(BODY_CONTEXT);
+                self.insert_html(tag);
+                self.mode = Mode::InRow;
+                None
+            }
+            Token::Start(ref tag) if matches!(tag.name, n::TH | n::TD) => {
+                self.clear_back_to(BODY_CONTEXT);
+                self.insert_html(Tag::new(n::TR));
+                self.mode = Mode::InRow;
+                Some(token)
+            }
+            Token::End(name @ (n::TBODY | n::TFOOT | n::THEAD)) => {
+                self.end_table_body(&[name]);
+                None
+            }
+            Token::Start(ref tag) if is_table_tag(tag.name) => {
+                self.end_table_body(&[n::TBODY, n::THEAD, n::TFOOT]).then_some(token)
+            }
+            Token::End(n::TABLE) => self.end_table_body(&[n::TBODY, n::THEAD, n::TFOOT]).then_some(token),
+            Token::End(name) if name == n::BODY || name == n::HTML || is_table_tag(name) => None,
+            _ => self.in_table(token),
+        }
     }
 
-    fn in_row(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    fn end_table_body(&mut self, names: &[Name]) -> bool {
+        let found = self.in_scope(Scope::Table, names);
+        if found {
+            self.clear_back_to(BODY_CONTEXT);
+            self.pop();
+            self.mode = Mode::InTable;
+        }
+        found
     }
 
-    fn in_cell(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.14
+    fn in_row(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Start(tag) if matches!(tag.name, n::TH | n::TD) => {
+                self.clear_back_to(ROW_CONTEXT);
+                self.insert_html(tag);
+                self.mode = Mode::InCell;
+                self.active.push(None);
+                None
+            }
+            Token::End(n::TR) => {
+                self.end_row();
+                None
+            }
+            Token::Start(ref tag) if is_table_tag(tag.name) => self.end_row().then_some(token),
+            Token::End(n::TABLE) => self.end_row().then_some(token),
+            Token::End(name @ (n::TBODY | n::TFOOT | n::THEAD)) => {
+                (self.in_scope(Scope::Table, &[name]) && self.end_row()).then_some(token)
+            }
+            Token::End(name) if name == n::BODY || name == n::HTML || is_table_tag(name) => None,
+            _ => self.in_table(token),
+        }
+    }
+
+    fn end_row(&mut self) -> bool {
+        let found = self.in_scope(Scope::Table, &[n::TR]);
+        if found {
+            self.clear_back_to(ROW_CONTEXT);
+            self.pop();
+            self.mode = Mode::InTableBody;
+        }
+        found
+    }
+
+    /// 13.2.6.4.15
+    fn in_cell(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::End(name @ (n::TD | n::TH)) => {
+                if self.in_scope(Scope::Table, &[name]) {
+                    self.close_cell(&[name]);
+                }
+                None
+            }
+            Token::Start(ref tag) if is_table_tag(tag.name) => {
+                // Without a cell this is a fragment, where the tag means nothing.
+                let found = self.in_scope(Scope::Table, &[n::TD, n::TH]);
+                if found {
+                    self.close_cell(&[n::TD, n::TH]);
+                }
+                found.then_some(token)
+            }
+            Token::End(name @ (n::TABLE | n::TBODY | n::TFOOT | n::THEAD | n::TR)) => {
+                let found = self.in_scope(Scope::Table, &[name]);
+                if found {
+                    self.close_cell(&[n::TD, n::TH]);
+                }
+                found.then_some(token)
+            }
+            Token::End(n::BODY | n::CAPTION | n::COL | n::COLGROUP | n::HTML) => None,
+            _ => self.in_body(token),
+        }
+    }
+
+    fn close_cell(&mut self, names: &[Name]) {
+        self.generate_implied_end_tags(None);
+        self.pop_until(names);
+        self.clear_active_to_marker();
+        self.mode = Mode::InRow;
     }
 
     fn in_template(&mut self, _: Token) -> Option<Token> {
