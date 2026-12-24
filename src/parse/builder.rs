@@ -338,6 +338,160 @@ fn only_space(text: &str) -> String {
     text.chars().filter(|&c| is_space(c)).collect()
 }
 
+/// The start tags that svg and math do not hold.
+fn breaks_out(tag: &Tag) -> bool {
+    match tag.name {
+        n::FONT => tag.attrs.iter().any(|attr| matches!(attr.name, n::COLOR | n::FACE | n::SIZE)),
+        n::B
+        | n::BIG
+        | n::BLOCKQUOTE
+        | n::BODY
+        | n::BR
+        | n::CENTER
+        | n::CODE
+        | n::DD
+        | n::DIV
+        | n::DL
+        | n::DT
+        | n::EM
+        | n::EMBED
+        | n::H1
+        | n::H2
+        | n::H3
+        | n::H4
+        | n::H5
+        | n::H6
+        | n::HEAD
+        | n::HR
+        | n::I
+        | n::IMG
+        | n::LI
+        | n::LISTING
+        | n::MENU
+        | n::META
+        | n::NOBR
+        | n::OL
+        | n::P
+        | n::PRE
+        | n::RUBY
+        | n::S
+        | n::SMALL
+        | n::SPAN
+        | n::STRONG
+        | n::STRIKE
+        | n::SUB
+        | n::SUP
+        | n::TABLE
+        | n::TT
+        | n::U
+        | n::UL
+        | n::VAR => true,
+        _ => false,
+    }
+}
+
+/// The tokenizer makes all names small. These svg names are not.
+const SVG_TAGS: &[&str] = &[
+    "altGlyph",
+    "altGlyphDef",
+    "altGlyphItem",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
+    "clipPath",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feImage",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+    "foreignObject",
+    "glyphRef",
+    "linearGradient",
+    "radialGradient",
+    "textPath",
+];
+
+const SVG_ATTRIBUTES: &[&str] = &[
+    "attributeName",
+    "attributeType",
+    "baseFrequency",
+    "baseProfile",
+    "calcMode",
+    "clipPathUnits",
+    "diffuseConstant",
+    "edgeMode",
+    "filterUnits",
+    "glyphRef",
+    "gradientTransform",
+    "gradientUnits",
+    "kernelMatrix",
+    "kernelUnitLength",
+    "keyPoints",
+    "keySplines",
+    "keyTimes",
+    "lengthAdjust",
+    "limitingConeAngle",
+    "markerHeight",
+    "markerUnits",
+    "markerWidth",
+    "maskContentUnits",
+    "maskUnits",
+    "numOctaves",
+    "pathLength",
+    "patternContentUnits",
+    "patternTransform",
+    "patternUnits",
+    "pointsAtX",
+    "pointsAtY",
+    "pointsAtZ",
+    "preserveAlpha",
+    "preserveAspectRatio",
+    "primitiveUnits",
+    "refX",
+    "refY",
+    "repeatCount",
+    "repeatDur",
+    "requiredExtensions",
+    "requiredFeatures",
+    "specularConstant",
+    "specularExponent",
+    "spreadMethod",
+    "startOffset",
+    "stdDeviation",
+    "stitchTiles",
+    "surfaceScale",
+    "systemLanguage",
+    "tableValues",
+    "targetX",
+    "targetY",
+    "textLength",
+    "viewBox",
+    "viewTarget",
+    "xChannelSelector",
+    "yChannelSelector",
+    "zoomAndPan",
+];
+
 struct Builder<'a> {
     tree: Tree,
     tokens: Tokenizer<'a>,
@@ -1292,6 +1446,11 @@ impl<'a> Builder<'a> {
                     self.mode = Mode::InFrameset;
                 }
             }
+            n::MATH | n::SVG => {
+                self.reconstruct_active();
+                let ns = if tag.name == n::SVG { Ns::Svg } else { Ns::Math };
+                self.insert_foreign(tag, ns);
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1878,7 +2037,93 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn in_foreign_content(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.5: inside svg and math.
+    fn in_foreign_content(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Null => {
+                self.insert_text("\u{FFFD}");
+                None
+            }
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Text(text) => {
+                self.insert_text(&text);
+                self.frameset_ok = false;
+                None
+            }
+            Token::Start(ref tag) if breaks_out(tag) => self.break_out(token),
+            Token::End(n::BR | n::P) => self.break_out(token),
+            Token::Start(tag) => {
+                let ns = self.adjusted_current().map_or(Ns::Html, |current| current.ns);
+                self.insert_foreign(tag, ns);
+                None
+            }
+            Token::End(name) => self.end_foreign(name),
+            Token::Comment(_) | Token::Instruction(..) | Token::Doctype(_) | Token::Eof => self.insert_note(token),
+        }
+    }
+
+    /// An HTML tag ends the svg or math around it.
+    fn break_out(&mut self, token: Token) -> Option<Token> {
+        let stays = |open: Open| open.ns == Ns::Html || open.html_integration_point || open.is_math_text();
+        while !self.current().is_none_or(stays) {
+            self.pop();
+        }
+        self.process(self.mode, token)
+    }
+
+    fn end_foreign(&mut self, name: Name) -> Option<Token> {
+        let wanted = self.tree.names.text(name);
+        for i in (1..self.open.len()).rev() {
+            let open = self.open[i];
+            if open.ns == Ns::Html {
+                return self.process(self.mode, Token::End(name));
+            }
+            if self.tree.names.text(open.name).eq_ignore_ascii_case(wanted) {
+                self.pop_to(i);
+                return None;
+            }
+        }
+        None
+    }
+
+    fn insert_foreign(&mut self, mut tag: Tag, ns: Ns) {
+        let names = &mut self.tree.names;
+        let mut adjust = |name: &mut Name, list: &[&str]| {
+            if let Some(right) = list.iter().find(|right| right.eq_ignore_ascii_case(names.text(*name))) {
+                *name = names.add(right);
+            }
+        };
+        if ns == Ns::Svg {
+            adjust(&mut tag.name, SVG_TAGS);
+        }
+        for attr in &mut tag.attrs {
+            adjust(&mut attr.name, if ns == Ns::Svg { SVG_ATTRIBUTES } else { &["definitionURL"] });
+        }
+        for attr in &mut tag.attrs {
+            let (ns, name) = match names.text(attr.name) {
+                "xmlns" => (AttrNs::Xmlns, "xmlns"),
+                "xmlns:xlink" => (AttrNs::Xmlns, "xlink"),
+                "xml:lang" => (AttrNs::Xml, "lang"),
+                "xml:space" => (AttrNs::Xml, "space"),
+                "xlink:actuate" => (AttrNs::XLink, "actuate"),
+                "xlink:arcrole" => (AttrNs::XLink, "arcrole"),
+                "xlink:href" => (AttrNs::XLink, "href"),
+                "xlink:role" => (AttrNs::XLink, "role"),
+                "xlink:show" => (AttrNs::XLink, "show"),
+                "xlink:title" => (AttrNs::XLink, "title"),
+                "xlink:type" => (AttrNs::XLink, "type"),
+                _ => continue,
+            };
+            (attr.ns, attr.name) = (ns, names.add(name));
+        }
+        if tag.self_closing {
+            let node = self.tree.add_element(ns, tag.name, tag.attrs);
+            self.attach(node, self.open.len());
+        } else {
+            self.insert_element(tag, ns);
+        }
     }
 }
