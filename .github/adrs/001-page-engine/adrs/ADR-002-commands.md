@@ -7,7 +7,7 @@ Status: accepted on 2026-12-24.
 | `page-engine PAGE` | opens the page in the pane; prints the text view if the output is no terminal |
 | `page-engine text PAGE` | the page as plain text in reading order |
 | `page-engine boxes PAGE SELECTOR` | position and size of every match as JSON |
-| `page-engine serve ROOT` | answers the test runners: one JSON request per line in, one line out. A bad line or an unknown kind gets `{"error": "..."}`, and the end of input ends it with exit 0. The request holds a `kind`: tokens, tree, url, style or boxes. The last two name a page, width and height |
+| `page-engine serve ROOT` | answers the test runners: one JSON request per line in, one line out. A bad line or an unknown kind gets `{"error": "..."}`, and the end of input ends it with exit 0. The request holds a `kind`: tokens, tree, url, style, boxes or paint. The last three name a page, width and height, and paint also a file for the raw pixels. The exact form is at the top of the runners in `suite/` |
 
 `make compare PAGE=...` and `make score` belong to the repository and not to the program, so the program never starts a browser. Compare saves an address once and gives the same bytes to both engines, with scripts off.
 

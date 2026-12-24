@@ -25,7 +25,7 @@ What turns a page into boxes and pixels.
 
 **Hostile pages.**
 
-- Safe Rust, tree depth capped at 512. Each page is laid out on its own thread with a large fixed stack, and a panic there is caught.
+- Safe Rust. At most 512 elements are open at once, as in Chromium; moving misnested tags can still make a tree up to 1,500 deep, so style and layout must expect that. Each page is laid out on its own thread with a large fixed stack, and a panic there is caught.
 - The work limit is a count of layout calls, never time, so a busy machine changes no result. At the limit the program says so and exits 2. `serve` answers such a page, or one that panics, with `{"error": "..."}` and goes on.
 - No scripts, cookies or forms.
 - `/usr/bin/curl` runs with `-q` first, so that the owner's `.curlrc` is never read. Only http and https, also after a redirect. Limits: 10 seconds for each whole file, 10 redirects, and 20 MB after unpacking, which also holds for local files and standard input. Our own address parser writes the address, and curl gets `-g`, so brackets and braces are only characters. A body shorter than promised is a failed load. Addresses with a name or password in them are refused, because version 1 has no logins. `meta` refresh is not followed. The address stands after `--`.
