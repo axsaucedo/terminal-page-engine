@@ -278,6 +278,32 @@ impl<'a> Tokenizer<'a> {
         Some(Token::Start(tag))
     }
 
+    fn new_attribute(&mut self) {
+        self.tag.attrs.push(Default::default());
+    }
+
+    /// The attribute at hand. A test may start inside one, so it is made if there is none.
+    fn attribute(&mut self) -> &mut (String, String) {
+        if self.tag.attrs.is_empty() {
+            self.new_attribute();
+        }
+        self.tag.attrs.last_mut().unwrap()
+    }
+
+    /// Adds to the attribute value up to the next of these characters.
+    fn value_run(&mut self, c: char, stops: &[u8]) {
+        let (input, mut pos) = (self.input, self.pos);
+        let value = &mut self.attribute().1;
+        value.push(c);
+        copy_run(input, &mut pos, stops, value);
+        self.pos = pos;
+    }
+
+    fn reference_in(&mut self, return_state: State) {
+        self.return_state = return_state;
+        self.state = State::CharacterReference;
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -340,6 +366,80 @@ impl<'a> Tokenizer<'a> {
                 Some('>') => return self.emit_tag(),
                 Some('\0') => self.tag.name.push(REPLACEMENT),
                 Some(c) => self.tag.name.push(c.to_ascii_lowercase()),
+                None => return self.eof(),
+            },
+            State::BeforeAttributeName => match c {
+                Some(space!()) => {}
+                Some('/' | '>') | None => self.again(State::AfterAttributeName),
+                Some('=') => {
+                    self.new_attribute();
+                    self.attribute().0.push('=');
+                    self.state = State::AttributeName;
+                }
+                Some(_) => {
+                    self.new_attribute();
+                    self.again(State::AttributeName);
+                }
+            },
+            State::AttributeName => match c {
+                Some(space!() | '/' | '>') | None => self.again(State::AfterAttributeName),
+                Some('=') => self.state = State::BeforeAttributeValue,
+                Some('\0') => self.attribute().0.push(REPLACEMENT),
+                Some(c) => self.attribute().0.push(c.to_ascii_lowercase()),
+            },
+            State::AfterAttributeName => match c {
+                Some(space!()) => {}
+                Some('/') => self.state = State::SelfClosingStartTag,
+                Some('=') => self.state = State::BeforeAttributeValue,
+                Some('>') => return self.emit_tag(),
+                Some(_) => {
+                    self.new_attribute();
+                    self.again(State::AttributeName);
+                }
+                None => return self.eof(),
+            },
+            State::BeforeAttributeValue => match c {
+                Some(space!()) => {}
+                Some('"') => self.state = State::AttributeValueDoubleQuoted,
+                Some('\'') => self.state = State::AttributeValueSingleQuoted,
+                Some('>') => return self.emit_tag(),
+                _ => self.again(State::AttributeValueUnquoted),
+            },
+            State::AttributeValueDoubleQuoted => match c {
+                Some('"') => self.state = State::AfterAttributeValueQuoted,
+                Some('&') => self.reference_in(State::AttributeValueDoubleQuoted),
+                Some('\0') => self.value_run(REPLACEMENT, b"\"&"),
+                Some(c) => self.value_run(c, b"\"&"),
+                None => return self.eof(),
+            },
+            State::AttributeValueSingleQuoted => match c {
+                Some('\'') => self.state = State::AfterAttributeValueQuoted,
+                Some('&') => self.reference_in(State::AttributeValueSingleQuoted),
+                Some('\0') => self.value_run(REPLACEMENT, b"'&"),
+                Some(c) => self.value_run(c, b"'&"),
+                None => return self.eof(),
+            },
+            State::AttributeValueUnquoted => match c {
+                Some(space!()) => self.state = State::BeforeAttributeName,
+                Some('&') => self.reference_in(State::AttributeValueUnquoted),
+                Some('>') => return self.emit_tag(),
+                Some('\0') => self.attribute().1.push(REPLACEMENT),
+                Some(c) => self.attribute().1.push(c),
+                None => return self.eof(),
+            },
+            State::AfterAttributeValueQuoted => match c {
+                Some(space!()) => self.state = State::BeforeAttributeName,
+                Some('/') => self.state = State::SelfClosingStartTag,
+                Some('>') => return self.emit_tag(),
+                Some(_) => self.again(State::BeforeAttributeName),
+                None => return self.eof(),
+            },
+            State::SelfClosingStartTag => match c {
+                Some('>') => {
+                    self.tag.self_closing = true;
+                    return self.emit_tag();
+                }
+                Some(_) => self.again(State::BeforeAttributeName),
                 None => return self.eof(),
             },
             _ => todo!(),
