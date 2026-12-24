@@ -83,7 +83,7 @@ def own_checks(o, sets):
     if not o.sets:  # a minute and a half, so only in the full form
         todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
     if "pages" in sets:
-        page = str(o.data / "pages/report-plain/index.html")
+        page = str(HERE / ".github/adrs/001-page-engine/research/spikes/real-pages/reports/report-plain.html")
         todo["compare names broken boxes"] = [here + "/compare.py", "check"]
         todo["the look of compare"] = [here + "/look.py", "check", py, here + "/compare.py", page, "--engine", "chromium"]
     failed = []
