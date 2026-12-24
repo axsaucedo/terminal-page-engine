@@ -4,6 +4,7 @@
 
 Groups: real, 4a, 4b, random-4a, random-4b, command, and "later", whose pages need text, floats or inline boxes. No group: all but "later".
 Every page stays in tmp/blocks/pages under the name that a failure prints. The pages are the same at every run.
+Only one run at a time in a worktree, because each run writes the pages anew.
 Our program is asked as suite/layout.py asks it. A page is right if all its boxes are: the edges within 0.5 pixel, and within 1 in "later",
 where glyphs decide too. Whole numbers such as offsetWidth must be equal, or within 1 on a page that has a box with a fraction of a pixel.
 Rules named "rounding" want them equal always. "zeros" says 0 for everything, and --css breaks the pages for a browser: both show what is caught.
@@ -334,7 +335,9 @@ def browser_answers(browser, cases, css=""):
     async def visit(tab, n):
         case = cases[n]
         await tab.set_viewport_size({"width": case.size[0], "height": case.size[1]})
-        await tab.goto(base + file_of(n))
+        answer = await tab.goto(base + file_of(n))
+        if answer.status != 200:  # two error pages are equal too, for example when a second run has emptied the folder
+            raise OSError(f"status {answer.status}")
         if css:
             await tab.evaluate("css => { const s = new CSSStyleSheet(); s.replaceSync(css); document.adoptedStyleSheets = [s]; }", css)
         for _ in range(100):  # with scripts off Firefox settles no promise, so the state is asked again and again
