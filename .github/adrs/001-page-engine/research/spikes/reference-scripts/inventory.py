@@ -5,7 +5,7 @@
 OUT is a folder made by "layout.py prepare" from both lists. The two JSON files are results of "layout.py run" in it.
 Names and tables come from the open files alone. Held files are in the totals marked "all" and nowhere else.
 """
-import asyncio, collections, json, os, re, sys
+import asyncio, collections, itertools, json, os, re, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../../suite"))
 import layout
@@ -18,9 +18,9 @@ GROUPS = {
     "baseline": r"(align|justify)-(items|self|content)[^;}]*baseline|place-[a-z]+:[^;}]*baseline", "alignment": r"(align|justify|place)-(items|self|content)\s*:",
     "aspect-ratio": r"aspect-ratio", "replaced": r"<(img|svg|canvas|iframe|video|object)", "form controls": r"<(button|input|select|textarea|fieldset)",
     "content sizes": r"(min|max|fit)-content", "stretch size": r"(width|height|block-size|inline-size|flex-basis|flex)\s*:[^;}]*(stretch|fill-available)",
-    "calc": r"calc\(|\b(min|max|clamp)\(", "var": r"var\(", "containment": r"contain(er)?(-[a-z-]+)?\s*:", "columns": r"column-(count|width)\s*:|columns\s*:",
+    "calc": r"calc\(|\b(min|max|clamp)\(", "var": r"var\(", "containment": r"contain(er)?(-[a-z-]+)?\s*:", "columns": r"column-(count|width)\s*:|(?<![\w-])columns\s*:",
     "zoom": r"zoom\s*:", "line-clamp": r"line-clamp", "scrolling": r"overflow(-[xy])?\s*:\s*[^;}]*(auto|scroll)", "box-sizing": r"box-sizing",
-    "inline-block": r"display:\s*inline-block", "anchor": r"anchor\(|position-area|position-anchor", "relative": r"position:\s*relative", "list-item": r"list-item|<li",
+    "inline-block": r"display:\s*inline-block", "anchor": r"anchor\(|position-area|position-anchor", "list-item": r"list-item|<li\b",
 }
 TOTALS = {"rtl", "sideways"}
 
@@ -81,6 +81,7 @@ async def main(out, chromium, firefox):
         needs[path] = [page_needs | {k for k in TOTALS if u[k]} for u in used[path]]
         for u, c, f in zip(used[path], chrome[path], fire[path]):
             for scope in ("all", "open") if open_file else ("all",):
+                totals[scope, "rtl and sideways"] += u["rtl"] and u["sideways"]
                 totals[scope, "subtests"] += 1
                 totals[scope, "rtl"] += u["rtl"]
                 totals[scope, "sideways"] += u["sideways"]
@@ -125,16 +126,26 @@ async def main(out, chromium, firefox):
     for (scope, key), n in sorted(totals.items()):
         print(f"{scope:5} {key:40} {n}")
 
-    print("\n## build order: each step adds the group that completes the most open subtests (looking one ahead)\n")
+    print("\n## build order: each step adds the group that completes the most open subtests; columns: open, all\n")
     todo = collections.Counter(frozenset(s) for p in opened for s in needs[p])
-    have, reach = set(), lambda h: sum(n for s, n in todo.items() if s <= h)
-    print(f"{'(blocks, inlines, text, units)':32} {reach(have):6}")
-    while len(have) < len(GROUPS):
-        left = [g for g in GROUPS if g not in have]
-        # Without the look ahead a group that only pays together with another one is never picked.
-        best = max(left, key=lambda g: (max(reach(have | {g}) - reach(have), max([(reach(have | {g, h}) - reach(have)) / 2 for h in left if h != g], default=0)), g))
-        have.add(best)
-        print(f"+ {best:30} {reach(have):6}")
+    every = collections.Counter(frozenset(s) for sets in needs.values() for s in sets)
+
+    def reach(have, counts=todo):
+        return sum(n for s, n in counts.items() if s <= have)
+    for title, last in ("free order", set()), ("right-to-left and sideways last", TOTALS):
+        have = set()
+        print(f"{title}\n{'  (blocks, inlines, text, units)':54} {reach(have):6} {reach(have, every):6}")
+        while reach(have) < sum(todo.values()):
+            left = sorted(set(GROUPS) - have - last) or sorted(set(GROUPS) - have)
+            # Up to three at once, by gain per group. One at a time never picks a group that only pays together with another.
+            steps = [set(c) for size in (1, 2, 3) for c in itertools.combinations(left, size)]
+            best = max(steps, key=lambda c: ((reach(have | c) - reach(have)) / len(c), -len(c)))
+            if reach(have | best) == reach(have):
+                last = set()
+                if not set(GROUPS) - have - best:
+                    break
+            have |= best
+            print(f"  + {' + '.join(sorted(best)):50} {reach(have):6} {reach(have, every):6}")
 
     print("\n## open files with subtests that both browsers fail\n")
     for path in sorted(opened):
