@@ -1217,6 +1217,27 @@ impl<'a> Builder<'a> {
             }
             n::NOEMBED => return self.insert_raw(tag, State::Rawtext),
             n::NOSCRIPT if self.scripting => return self.insert_raw(tag, State::Rawtext),
+            n::SELECT => {
+                if self.context.is_some_and(|context| context.is(&[n::SELECT])) {
+                    return None;
+                }
+                if self.in_scope(Scope::Default, &[n::SELECT]) {
+                    self.pop_until(&[n::SELECT]);
+                } else {
+                    self.reconstruct_active();
+                    self.insert_html(tag);
+                    self.frameset_ok = false;
+                }
+            }
+            n::OPTION | n::OPTGROUP => {
+                if self.in_scope(Scope::Default, &[n::SELECT]) {
+                    self.generate_implied_end_tags(Some(n::OPTGROUP).filter(|_| tag.name == n::OPTION));
+                } else if self.current_is(&[n::OPTION]) {
+                    self.pop();
+                }
+                self.reconstruct_active();
+                self.insert_html(tag);
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
