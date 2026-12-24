@@ -831,8 +831,25 @@ impl<'a> Builder<'a> {
         Some(token)
     }
 
-    fn in_head_noscript(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.5
+    fn in_head_noscript(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Doctype(_) => None,
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Space(_) | Token::Comment(_) | Token::Instruction(..) => self.in_head(token),
+            Token::Start(ref tag)
+                if matches!(tag.name, n::BASEFONT | n::BGSOUND | n::LINK | n::META | n::NOFRAMES | n::STYLE) =>
+            {
+                self.in_head(token)
+            }
+            Token::Start(ref tag) if matches!(tag.name, n::HEAD | n::NOSCRIPT) => None,
+            Token::End(name) if name != n::NOSCRIPT && name != n::BR => None,
+            _ => {
+                self.pop();
+                self.mode = Mode::InHead;
+                Some(token).filter(|token| !matches!(token, Token::End(n::NOSCRIPT)))
+            }
+        }
     }
 
     /// 13.2.6.4.6
