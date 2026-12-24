@@ -333,6 +333,11 @@ fn is_table_tag(name: Name) -> bool {
     matches!(name, n::CAPTION | n::COL | n::COLGROUP | n::TBODY | n::TD | n::TFOOT | n::TH | n::THEAD | n::TR)
 }
 
+/// Where only white space counts, it also counts between other characters.
+fn only_space(text: &str) -> String {
+    text.chars().filter(|&c| is_space(c)).collect()
+}
+
 struct Builder<'a> {
     tree: Tree,
     tokens: Tokenizer<'a>,
@@ -1262,6 +1267,17 @@ impl<'a> Builder<'a> {
                 self.frameset_ok = false;
                 self.mode = Mode::InTable;
             }
+            n::CAPTION
+            | n::COL
+            | n::COLGROUP
+            | n::FRAME
+            | n::HEAD
+            | n::TBODY
+            | n::TD
+            | n::TFOOT
+            | n::TH
+            | n::THEAD
+            | n::TR => {}
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1546,12 +1562,60 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn in_caption(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.11
+    fn in_caption(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::End(n::CAPTION) => {
+                self.end_caption();
+                None
+            }
+            Token::Start(ref tag) if is_table_tag(tag.name) => self.end_caption().then_some(token),
+            Token::End(n::TABLE) => self.end_caption().then_some(token),
+            Token::End(name) if name == n::BODY || name == n::HTML || is_table_tag(name) => None,
+            _ => self.in_body(token),
+        }
     }
 
-    fn in_column_group(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    fn end_caption(&mut self) -> bool {
+        let found = self.in_scope(Scope::Table, &[n::CAPTION]);
+        if found {
+            self.generate_implied_end_tags(None);
+            self.pop_until(&[n::CAPTION]);
+            self.clear_active_to_marker();
+            self.mode = Mode::InTable;
+        }
+        found
+    }
+
+    /// 13.2.6.4.12
+    fn in_column_group(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Doctype(_) => None,
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Start(tag) if tag.name == n::COL => {
+                self.insert_void(tag);
+                None
+            }
+            Token::End(n::COL) => None,
+            Token::Start(ref tag) if tag.name == n::TEMPLATE => self.in_head(token),
+            Token::End(n::TEMPLATE) => self.in_head(token),
+            Token::Eof => self.in_body(token),
+            _ if self.current_is(&[n::COLGROUP]) => {
+                self.pop();
+                self.mode = Mode::InTable;
+                Some(token).filter(|token| !matches!(token, Token::End(n::COLGROUP)))
+            }
+            Token::Text(text) => {
+                self.insert_text(&only_space(&text));
+                None
+            }
+            _ => None,
+        }
     }
 
     fn in_table_body(&mut self, _: Token) -> Option<Token> {
