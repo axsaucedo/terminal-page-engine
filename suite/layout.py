@@ -2,16 +2,20 @@
 
   layout.py prepare --wpt DIR --list FILE [--list FILE] --out DIR
   layout.py run --engine ENGINE --out DIR [--css CSS] [--results FILE]
+  layout.py changed --engine ENGINE --out DIR
 
 "prepare" splits each page in two: DIR/pages holds the pages without their answers, DIR/expected.json holds the answers.
 "run" asks an engine for its boxes and judges them by the rules of WPT's resources/check-layout-th.js.
-ENGINE is chromium, firefox, or a command. A command is started once, in DIR/pages, which is also the root for addresses
-like /fonts/ahem.css. It reads one request per line, {"page": "css/x/y.html"}, and answers each with one line: a JSON list
-with one object per element in document order. The keys are those that BOXES makes below. The viewport is 800 by 600.
+"changed" asks again with every page renamed and restyled, and Chromium says live what is right. Boxes that were looked up and not computed fail there.
+ENGINE is chromium, firefox, or our program, which is started once as "ENGINE serve DIR/pages". DIR/pages is also the root for addresses like
+/fonts/ahem.css. A request is {"kind": "boxes", "page": "css/x/y.html", "width": 800, "height": 600}. The answer is a JSON list with one object
+per element in document order. The keys are those that BOXES makes below; pages.py names four more, which are not looked at here.
 """
-import argparse, asyncio, collections, functools, hashlib, http.server, json, os, re, shlex, sys, threading
+import argparse, asyncio, collections, hashlib, json, os, random, re, shutil, sys, tempfile
 
-VIEWPORT = {"width": 800, "height": 600}
+from engine import BROWSERS, HERE, Program, in_browser, serve
+
+SIZE = 800, 600
 TIMEOUT = 30  # seconds an engine gets for one page
 
 # --- taking the answers out ---
@@ -114,7 +118,7 @@ async def prepare(wpt, lists, out):
 def near(actual, wanted):
     try:
         return actual is not None and abs(actual - float(wanted)) < 1
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
@@ -122,38 +126,46 @@ def plus(a, b):
     return None if a is None or b is None else a + b
 
 
-RULES = {
-    "data-expected-width": lambda b, w: near(b["offsetWidth"], w),
-    "data-expected-height": lambda b, w: near(b["offsetHeight"], w),
-    "data-offset-x": lambda b, w: near(b["offsetLeft"], w),
-    "data-offset-y": lambda b, w: near(b["offsetTop"], w),
-    "data-expected-client-width": lambda b, w: near(b["clientWidth"], w),
-    "data-expected-client-height": lambda b, w: near(b["clientHeight"], w),
-    "data-expected-scroll-width": lambda b, w: near(b["scrollWidth"], w),
-    "data-expected-scroll-height": lambda b, w: near(b["scrollHeight"], w),
-    "data-expected-bounding-client-rect-width": lambda b, w: near(b["rectWidth"], w),
-    "data-expected-bounding-client-rect-height": lambda b, w: near(b["rectHeight"], w),
-    "data-total-x": lambda b, w: near(plus(b["clientLeft"], b["offsetLeft"]), w),
-    "data-total-y": lambda b, w: near(plus(b["clientTop"], b["offsetTop"]), w),
-    "data-expected-display": lambda b, w: b["display"] == w,
+# Where each answer comes from in an engine's list of keys.
+NUMBERS = {
+    "data-expected-width": "offsetWidth", "data-expected-height": "offsetHeight", "data-offset-x": "offsetLeft", "data-offset-y": "offsetTop",
+    "data-expected-client-width": "clientWidth", "data-expected-client-height": "clientHeight",
+    "data-expected-scroll-width": "scrollWidth", "data-expected-scroll-height": "scrollHeight",
+    "data-expected-bounding-client-rect-width": "rectWidth", "data-expected-bounding-client-rect-height": "rectHeight",
 }
+VALUES = {name: lambda b, key=key: b[key] for name, key in NUMBERS.items()}
+VALUES["data-total-x"] = lambda b: plus(b["clientLeft"], b["offsetLeft"])
+VALUES["data-total-y"] = lambda b: plus(b["clientTop"], b["offsetTop"])
+VALUES["data-expected-display"] = lambda b: b["display"]
 for box in "padding", "margin":
     for side in "top", "right", "bottom", "left":
         # The script compares text here, not numbers: "10px" without its unit must equal the attribute.
-        RULES[f"data-expected-{box}-{side}"] = lambda b, w, key=box + side.title(): b[key][:-2] == w
+        VALUES[f"data-expected-{box}-{side}"] = lambda b, key=box + side.title(): b[key][:-2]
+
+
+def right(name, box, wanted):
+    try:
+        actual = VALUES[name](box)
+    except (KeyError, TypeError):
+        return False  # an engine may leave out what it does not know yet
+    return near(actual, wanted) if name in NUMBERS or name.startswith("data-total") else actual == wanted
+
+
+def tags(boxes):
+    return [b.get("tag") if isinstance(b, dict) else None for b in boxes] if isinstance(boxes, list) else None
 
 
 def judge(want, boxes):
     """One verdict per subtest. No boxes, or a different list of elements, fails them all."""
-    if not isinstance(boxes, list) or [b.get("tag") for b in boxes] != want["tags"]:
+    if tags(boxes) != want["tags"]:
         return [False] * len(want["tests"])
 
     def holds(node):
         for name, value in want["data"].get(str(node), {}).items():
-            if name not in RULES:
+            if name not in VALUES:
                 if name != "data-anchor-polyfill" and not name.startswith("data-test"):
                     return False  # the script fails a page that misspells an attribute
-            elif value and not RULES[name](boxes[node], value):
+            elif value and not right(name, boxes[node], value):
                 return False
         return True
     return [all(map(holds, test["nodes"])) for test in want["tests"]]
@@ -172,77 +184,19 @@ BOXES = """() => [...document.querySelectorAll('*')].map(e => {
 })"""
 
 
-class Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-
-class Server(http.server.ThreadingHTTPServer):
-    request_queue_size = 128  # the default of 5 drops connections on a busy machine, and then a page lacks a script or a style
-
-
-def serve(folder):
-    server = Server(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return f"http://127.0.0.1:{server.server_address[1]}/"
-
-
-async def in_browser(engine, jobs, visit, css=""):
-    """Call visit(tab, job) for every job, two tabs at a time. The css is there before the page is."""
-    from playwright.async_api import async_playwright
-    results, queue = {}, list(jobs)[::-1]
-    async with async_playwright() as p:
-        browser = await getattr(p, engine).launch()
-
-        async def worker():
-            tab = await (await browser.new_context(viewport=VIEWPORT)).new_page()
-            if css:
-                await tab.add_init_script("{const s = new CSSStyleSheet(); s.replaceSync(%s); document.adoptedStyleSheets = [s];}" % json.dumps(css))
-            while queue:
-                job = queue.pop()
-                try:
-                    results[job] = await visit(tab, job)
-                except Exception as error:
-                    results[job] = None
-                    print("no result:", str(error).splitlines()[0][:80], file=sys.stderr)
-        await asyncio.gather(*[worker() for _ in range(2)])
-        version = browser.version
-        await browser.close()
-    return results, version
-
-
 async def boxes_from(engine, pages, names, css=""):
-    if engine in ("chromium", "firefox"):
+    if engine in BROWSERS:
         base = serve(pages)
 
         async def visit(tab, name):
-            await tab.goto(base + name, timeout=60000)
+            await tab.goto(base + name)
             await tab.evaluate("document.fonts.ready.then(() => 0)")
             return await tab.evaluate(BOXES)
         return (await in_browser(engine, names, visit, css))[0]
-    # One process serves every page. After a crash, a timeout or a line that is not JSON it is started again.
-    process, boxes = None, {}
-    for name in names:
-        try:
-            if process is None:
-                process = await asyncio.create_subprocess_exec(*shlex.split(engine), cwd=pages, limit=2 ** 28,
-                                                               stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
-            process.stdin.write(json.dumps({"page": name}).encode() + b"\n")
-            boxes[name] = json.loads(await asyncio.wait_for(process.stdout.readline(), TIMEOUT))
-        except (OSError, ValueError, asyncio.TimeoutError) as error:
-            boxes[name] = None
-            print("no result:", name, type(error).__name__, file=sys.stderr)
-            await stop(process)
-            process = None
-    await stop(process)
+    program = Program(engine, pages)
+    boxes = {name: program.ask({"kind": "boxes", "page": name, "width": SIZE[0], "height": SIZE[1]}, TIMEOUT) for name in names}
+    program.stop()
     return boxes
-
-
-async def stop(process):
-    if process and process.returncode is None:
-        process.kill()
-    if process:
-        await process.wait()
 
 
 async def run(engine, out, css, results):
@@ -261,6 +215,47 @@ async def run(engine, out, css, results):
     return verdicts
 
 
+LEAST = 0.8  # of its share on the untouched pages an engine must keep
+
+
+async def changed(engine, out):
+    """Ask about pages that no table can hold: a new name, a new order, and a border on every box, one width for each page, all drawn by lot.
+    A box is an element that carries answers. It counts if Chromium says that the border changed one of them."""
+    expected = json.load(open(os.path.join(out, "expected.json")))
+    lot = random.SystemRandom()
+    with tempfile.TemporaryDirectory(dir=HERE / "tmp") as folder:
+        pages, names = os.path.join(folder, "pages"), {}
+        shutil.copytree(os.path.join(out, "pages"), pages)
+        for path, want in expected.items():
+            name = names[path] = f"{os.path.dirname(path)}/{lot.getrandbits(48):012x}.html"
+            os.rename(os.path.join(pages, want["page"]), os.path.join(pages, name))
+            with open(os.path.join(pages, name), "a", encoding="utf-8") as f:
+                f.write("<style>body *{border:%dpx solid!important}</style>" % lot.randint(3, 9))
+        order = lot.sample(sorted(names.values()), len(names))
+        truth, after = await boxes_from("chromium", pages, order), await boxes_from(engine, pages, order)
+    before = await boxes_from(engine, os.path.join(out, "pages"), [e["page"] for e in expected.values()])
+    count = kept = still = 0
+    for path, want in expected.items():
+        real, old, new = truth[names[path]], before[want["page"]], after[names[path]]
+        if tags(real) != want["tags"] + ["style"]:
+            continue
+        for node, answers in want["data"].items():
+            node = int(node)
+            answers = {k: v for k, v in answers.items() if v and k in VALUES}
+            now = {k: VALUES[k](real[node]) for k in answers}
+            if not any(v is not None and not right(k, real[node], answers[k]) for k, v in now.items()):
+                continue
+            count += 1
+            kept += tags(old) == want["tags"] and all(right(k, old[node], v) for k, v in answers.items())
+            still += tags(new) == tags(real) and all(v is None or right(k, new[node], v) for k, v in now.items())
+    print(f"{count} boxes change. {kept / count:.1%} are right on the untouched pages, {still / count:.1%} on the changed ones")
+    # Below one box in twenty the share says nothing: many answers are 0, and a border makes them something else.
+    drop = kept >= count / 20 and still < LEAST * kept
+    if drop:
+        print("a large drop: the engine does not work the boxes out")
+    return not drop
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="do", required=True)
@@ -273,5 +268,10 @@ if __name__ == "__main__":
     a.add_argument("--out", required=True)
     a.add_argument("--css", default="", help="extra style for a browser engine, to break pages on purpose")
     a.add_argument("--results", help="write every verdict here as JSON")
+    a = sub.add_parser("changed")
+    a.add_argument("--engine", required=True)
+    a.add_argument("--out", required=True)
     o = ap.parse_args()
+    if o.do == "changed":
+        sys.exit(not asyncio.run(changed(o.engine, o.out)))
     asyncio.run(prepare(o.wpt, o.list, o.out) if o.do == "prepare" else run(o.engine, o.out, o.css, o.results))
