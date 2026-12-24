@@ -997,6 +997,12 @@ impl<'a> Builder<'a> {
                 self.close_item(&[n::DD, n::DT]);
                 self.insert_html(tag);
             }
+            n::BUTTON => {
+                self.end_in_scope(Scope::Default, &[n::BUTTON], None);
+                self.reconstruct_active();
+                self.insert_html(tag);
+                self.frameset_ok = false;
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
