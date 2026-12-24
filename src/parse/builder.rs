@@ -987,6 +987,16 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            n::LI => {
+                self.frameset_ok = false;
+                self.close_item(&[n::LI]);
+                self.insert_html(tag);
+            }
+            n::DD | n::DT => {
+                self.frameset_ok = false;
+                self.close_item(&[n::DD, n::DT]);
+                self.insert_html(tag);
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1057,6 +1067,12 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            n::LI => {
+                self.end_in_scope(Scope::ListItem, &[n::LI], Some(n::LI));
+            }
+            n::DD | n::DT => {
+                self.end_in_scope(Scope::Default, &[name], Some(name));
+            }
             _ => self.any_other_end_tag(name),
         }
         None
@@ -1085,6 +1101,24 @@ impl<'a> Builder<'a> {
             self.pop_until(names);
         }
         found
+    }
+
+    /// A new list item closes the one before it, unless a list or another block stands between them.
+    fn close_item(&mut self, names: &[Name]) {
+        if names.iter().any(|&name| self.has_open(name)) {
+            for i in (0..self.open.len()).rev() {
+                let open = self.open[i];
+                if open.is(names) {
+                    self.generate_implied_end_tags(Some(open.name));
+                    self.pop_until(&[open.name]);
+                    break;
+                }
+                if open.special && !open.is(&[n::ADDRESS, n::DIV, n::P]) {
+                    break;
+                }
+            }
+        }
+        self.close_p();
     }
 
     /// 13.2.6.4.8
