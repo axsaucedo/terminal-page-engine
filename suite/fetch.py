@@ -1,19 +1,18 @@
-"""Save the pages in pages.txt so that they open offline, and print a line for each.
+"""Save a page with its style sheets, pictures and fonts, so that it opens offline, and print a line about it.
 
-Usage: python fetch.py OUTDIR [NAME ...] > saved.tsv   (all pages, or only the named ones)
-Pages are other people's content: OUTDIR belongs in ./tmp and is never committed.
+  fetch.py ADDRESS FOLDER
+
+A page is other people's content: FOLDER belongs in ./tmp and is never committed.
 """
 import datetime, hashlib, html, mimetypes, pathlib, re, subprocess, sys
 from urllib.parse import urldefrag, urljoin
 
-HERE = pathlib.Path(__file__).parent
-OUT = pathlib.Path(sys.argv[1])
 AGENT = "Mozilla/5.0 (compatible; page-saver/1.0)"
 
 
 def get(url):
-    r = subprocess.run(["curl", "-sSL", "--compressed", "--fail", "--connect-timeout", "20", "--max-time", "90", "--retry", "2", "-A", AGENT,
-                        "-w", "%{stderr}%{url_effective}\t%{content_type}", url], capture_output=True)
+    r = subprocess.run(["/usr/bin/curl", "-q", "-sSL", "--proto", "=http,https", "--proto-redir", "=http,https", "--compressed", "--fail", "--connect-timeout", "20", "--max-time", "90", "--retry", "2", "-A", AGENT,
+                        "-w", "%{stderr}%{url_effective}\t%{content_type}", "--", url], capture_output=True)
     if r.returncode:
         raise OSError(r.stderr.decode()[:200])
     final, kind = r.stderr.decode().split("\t")
@@ -83,22 +82,19 @@ class Page:
                       lambda m: m[1] + self.css(html.unescape(m[2]), base).replace('"', "&quot;") + m[3], text)
 
 
-print("name", "address", "date", "sha256_as_served", "bytes", "files", "missing", sep="\t")
-for line in (HERE / "pages.txt").read_text().splitlines():
-    name, url = line.split()
-    if sys.argv[2:] and name not in sys.argv[2:]:
-        continue
-    folder = OUT / name
+def save(url, folder):
+    """The folder then holds served.html as it came and index.html with its addresses changed. Raises OSError if the page itself does not come."""
+    body, final, _ = get(url)
+    folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    try:
-        body, final, _ = get(url)
-    except OSError as e:
-        print("FAILED", name, e, file=sys.stderr)
-        continue
     (folder / "served.html").write_bytes(body)
     page = Page(folder)
     # Bytes outside UTF-8 survive as they are; only addresses change.
     text = page.html(body.decode("utf-8", "surrogateescape"), final)
     (folder / "index.html").write_bytes(text.encode("utf-8", "surrogateescape"))
-    print(name, url, datetime.date.today(), hashlib.sha256(body).hexdigest(), len(body),
-          len(page.saved), page.missing, sep="\t", flush=True)
+    return url, datetime.date.today(), hashlib.sha256(body).hexdigest(), len(body), len(page.saved), page.missing
+
+
+if __name__ == "__main__":
+    print("address", "date", "sha256_as_served", "bytes", "files", "missing", sep="\t")
+    print(*save(sys.argv[1], sys.argv[2]), sep="\t")

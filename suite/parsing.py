@@ -1,11 +1,11 @@
 """Run the three parsing sets against an engine: our program, or a real browser.
 
-  parsing.py [--engine CMD|chromium|firefox] [--refs DIR] [--fails] [--passed FILE] [tokens] [tree] [url]
+  parsing.py [--engine CMD|chromium|firefox] [--refs DIR] [--fails] [tokens] [tree] [url]
 
 Source of truth: published test data. html5lib-tests/tokenizer, WPT html/syntax/parsing/resources/*.dat and
 WPT url/resources/urltestdata.json, all under --refs. The engine never sees an expected answer.
 
-A command engine is one process for all cases. It reads one JSON request per line and answers each with one line of JSON:
+Our program is one process for all cases, "CMD serve FOLDER" with an empty folder. It reads one JSON request per line and answers each with one line of JSON:
 
   {"kind": "tokens", "input": "...", "state": "RCDATA state", "last-start-tag": "xmp"}   a list of tokens, as in html5lib-tests
   {"kind": "tree", "input": "...", "fragment": "svg path", "scripting": true}            the #document dump of the .dat files as a string
@@ -13,7 +13,9 @@ A command engine is one process for all cases. It reads one JSON request per lin
 
 Keys that a case does not need are left out. On a crash, a hang or a line that is not JSON the case fails and the engine is started again.
 """
-import argparse, collections, glob, json, os, re, shlex, subprocess, sys, threading
+import argparse, collections, glob, json, os, re, sys
+
+from engine import BROWSERS, DATA, DEFAULT, Program
 
 Case = collections.namedtuple("Case", "id input options expected")
 SECTIONS = "#description #data #errors #new-errors #document-fragment #script-on #script-off #document".split()
@@ -106,41 +108,10 @@ def verdict(kind, case, output):
 
 
 def ask_command(command, kind, cases):
-    out, process, silent = [], None, 0
-    for case in cases:
-        request = json.dumps({"kind": kind, "input": case.input, **case.options}).encode() + b"\n"
-        answer = None
-        # A timeout on a busy machine is asked once more, of a fresh process, before it counts.
-        for attempt in range(2):
-            if silent >= 20:
-                break  # an engine that never answers is not started thousands of times
-            if process is None:
-                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            timer = threading.Timer(TIMEOUT, process.kill)
-            timer.start()
-            try:
-                process.stdin.write(request)
-                process.stdin.flush()
-                answer, silent = json.loads(process.stdout.readline()), 0
-                break
-            except (OSError, ValueError):
-                silent += 1
-                hung = timer.finished.is_set()
-                process = stop(process)
-                print(f"no result: {case.id} {'timeout' if hung else 'crash or bad line'}", file=sys.stderr)
-                if not hung:
-                    break
-            finally:
-                timer.cancel()
-        out.append(answer)
-    stop(process)
+    program = Program(command)
+    out = [program.ask({"kind": kind, "input": c.input, **c.options}, TIMEOUT) for c in cases]
+    program.stop()
     return out
-
-
-def stop(process):
-    if process:
-        process.kill()
-        process.communicate()
 
 
 # A browser has no way to ask for its tokens. In a fragment the context element sets the tokenizer's first state,
@@ -233,34 +204,27 @@ def ask_browser(name, kind, cases):
     return out
 
 
-def main():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--engine", default=root + "/target/release/page-engine")
-    ap.add_argument("--refs", default=root + "/tmp/refs")
-    ap.add_argument("--fails", action="store_true", help="print input, expected and actual of every failure")
-    ap.add_argument("--passed", help="write the ids that pass to this file")
-    ap.add_argument("sets", nargs="*", default=[], help="tokens, tree, url (default: all)")
-    args = ap.parse_args()
-    readers = {"tokens": token_cases, "tree": tree_cases, "url": url_cases}
-    passed = []
-    for kind in args.sets or readers:
-        cases = list(readers[kind](args.refs))
-        browser = args.engine in ("chromium", "firefox")
-        outputs = ask_browser(args.engine, kind, cases) if browser else ask_command(shlex.split(args.engine), kind, cases)
-        results = collections.defaultdict(list)
-        for case, output in zip(cases, outputs):
-            results[case.id].append(verdict(kind, case, output))
-            if args.fails and results[case.id][-1] is False:
-                print(f"FAIL {case.id} {case.options}\n  input    {case.input!r}\n  expected {case.expected!r}\n  actual   {output!r}")
-        good = [i for i, r in results.items() if all(r)]
-        unasked = sum(None in r for r in results.values())
-        passed += good
-        print(f"{kind}: {len(good)} of {len(results)} pass" + (f", {unasked} cannot be asked" if unasked else ""))
-    if args.passed:
-        with open(args.passed, "w") as f:
-            f.write("".join(i + "\n" for i in passed))
+READERS = {"tokens": token_cases, "tree": tree_cases, "url": url_cases}
+
+
+def run(kind, engine, refs, fails=False):
+    """Whether each case passes, by its id. A browser is not asked everything; what it is not asked is left out."""
+    cases, results = list(READERS[kind](str(refs))), collections.defaultdict(list)
+    outputs = ask_browser(engine, kind, cases) if engine in BROWSERS else ask_command(engine, kind, cases)
+    for case, output in zip(cases, outputs):
+        results[case.id].append(verdict(kind, case, output))
+        if fails and results[case.id][-1] is False:
+            print(f"FAIL {case.id} {case.options}\n  input    {case.input!r}\n  expected {case.expected!r}\n  actual   {output!r}")
+    return {i: all(r) for i, r in results.items() if None not in r}
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--engine", default=DEFAULT)
+    ap.add_argument("--refs", default=DATA / "parsing")
+    ap.add_argument("--fails", action="store_true", help="print input, expected and actual of every failure")
+    ap.add_argument("sets", nargs="*", default=[], help="tokens, tree, url (default: all)")
+    args = ap.parse_args()
+    for kind in args.sets or READERS:
+        results = run(kind, args.engine, args.refs, args.fails)
+        print(f"{kind}: {sum(results.values())} of {len(results)} pass")

@@ -25,7 +25,7 @@ Report the share for each page, so that the number can rise a little at each pha
 - Elements are matched by their place in the document. The tags were the same in the same order on all 27 pages in both browsers.
 - **Outside text** means: drawn, not `display: inline` (pictures and form controls do count), not `contents`, and not inside an `svg`. That gives 27,742 boxes. The 37,791 inline boxes are left out.
 - **Against its neighbours** means: x and y are right if the distance to the nearest edge of the parent or of the box before it is right, or the distance to the parent's start. The width is the width. The height is right if the whole height is right or the space left below the last child is. So one paragraph that is a line too tall is one error and not one for each box below and around it.
-- Does it still see errors? `check_compare.py` moved or resized 600 boxes on four pages by 6 pixels. All 600 were named, with 1 to 3 boxes flagged for each.
+- Does it still see errors? A script moved or resized 600 boxes on four pages by 6 pixels. All 600 were named, with 1 to 3 boxes flagged for each.
 
 ## The numbers, Chromium against Firefox
 
@@ -93,12 +93,11 @@ Elements: `pre` is on 23 pages, `img` 18, tables 11, `button` 11, `svg` 9, `inpu
 
 ```sh
 cd .github/adrs/001-page-engine/research/spikes/real-pages
-PYTHON fetch.py ROOT/tmp/pages > saved.tsv               # about 10 minutes here, the network was slow
 PYTHON capture.py ROOT/tmp/pages ROOT/tmp/cap            # about 2 minutes, one page at a time
-PYTHON compare.py ROOT/tmp/cap                           # or with two names: chromium chromium-again
-PYTHON check_compare.py ROOT/tmp/cap rust-book python-json
 PYTHON features.py ROOT/tmp/cap
 ```
+
+The page saver is now `suite/fetch.py`, the comparison `suite/pages.py` and the proof by broken boxes `suite/compare.py check`. The spike's own versions are in commit 4ca360f. `python suite/pages.py --engine firefox` gives the numbers of Firefox again.
 
 ## What nobody checked
 

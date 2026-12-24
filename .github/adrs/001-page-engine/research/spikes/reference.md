@@ -51,7 +51,7 @@ No page has a script that changes the layout. Each has only the three harness fi
 The runner starts the engine once, in the folder of stripped pages. That folder is also the root for addresses such as `/fonts/ahem.css`. The window is 800 by 600. The runner writes one line per page and reads one line back:
 
 ```
-{"page": "css/css-flexbox/0a1b2c3d4e5f.html"}
+{"kind": "boxes", "page": "css/css-flexbox/0a1b2c3d4e5f.html", "width": 800, "height": 600}
 [{"tag": "html", "offsetLeft": 0, ...}, {"tag": "head", ...}, ...]
 ```
 
@@ -108,7 +108,7 @@ PY S/official.py WPT OUT firefox                 the gate
 PY S/official.py WPT OUT firefox "CSS"           the gate with boxes broken
 PY S/official.py WPT OUT firefox "" same         boxes before and after stripping
 PY S/leaks.py WPT OUT
-PY S/zero.py                                     the 0 by 0 engine; its first lines say how
+PY S/zero.py                                     the 0 by 0 engine. It reads the answers, so the sandbox now stops it
 ```
 
 `prepare` needs Chromium, as the parser that finds the elements and applies the selectors. `run` with our own engine needs no browser. The totals above need both lists: add `--list holdout/set-a.txt`, for the orchestrator only. With `--results` a run over held files writes their names, so keep that file in `tmp/`.
