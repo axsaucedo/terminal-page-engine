@@ -323,6 +323,16 @@ fn is_hidden_input(tag: &Tag) -> bool {
     tag.attrs.iter().any(|attr| attr.name == n::TYPE && attr.value.eq_ignore_ascii_case("hidden"))
 }
 
+/// Where "clear the stack back to a table context" and its two sisters stop.
+const TABLE_CONTEXT: &[Name] = &[n::TABLE, n::TEMPLATE, n::HTML];
+const BODY_CONTEXT: &[Name] = &[n::TBODY, n::TFOOT, n::THEAD, n::TEMPLATE, n::HTML];
+const ROW_CONTEXT: &[Name] = &[n::TR, n::TEMPLATE, n::HTML];
+
+/// The tags that only mean something inside a table.
+fn is_table_tag(name: Name) -> bool {
+    matches!(name, n::CAPTION | n::COL | n::COLGROUP | n::TBODY | n::TD | n::TFOOT | n::TH | n::THEAD | n::TR)
+}
+
 struct Builder<'a> {
     tree: Tree,
     tokens: Tokenizer<'a>,
@@ -1244,6 +1254,14 @@ impl<'a> Builder<'a> {
                 }
                 self.insert_html(tag);
             }
+            n::TABLE => {
+                if self.tree.quirks != Quirks::Yes {
+                    self.close_p();
+                }
+                self.insert_html(tag);
+                self.frameset_ok = false;
+                self.mode = Mode::InTable;
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1416,12 +1434,116 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn in_table(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.9
+    fn in_table(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(_) | Token::Text(_) | Token::Null
+                if self.current_is(TABLE_PARTS) || self.current_is(&[n::TEMPLATE]) =>
+            {
+                self.original_mode = self.mode;
+                self.mode = Mode::InTableText;
+                Some(token)
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Doctype(_) => None,
+            Token::Start(tag) => match tag.name {
+                n::CAPTION => {
+                    self.clear_back_to(TABLE_CONTEXT);
+                    self.active.push(None);
+                    self.insert_html(tag);
+                    self.mode = Mode::InCaption;
+                    None
+                }
+                n::COLGROUP => {
+                    self.clear_back_to(TABLE_CONTEXT);
+                    self.insert_html(tag);
+                    self.mode = Mode::InColumnGroup;
+                    None
+                }
+                n::COL => {
+                    self.clear_back_to(TABLE_CONTEXT);
+                    self.insert_html(Tag::new(n::COLGROUP));
+                    self.mode = Mode::InColumnGroup;
+                    Some(Token::Start(tag))
+                }
+                n::TBODY | n::TFOOT | n::THEAD => {
+                    self.clear_back_to(TABLE_CONTEXT);
+                    self.insert_html(tag);
+                    self.mode = Mode::InTableBody;
+                    None
+                }
+                n::TD | n::TH | n::TR => {
+                    self.clear_back_to(TABLE_CONTEXT);
+                    self.insert_html(Tag::new(n::TBODY));
+                    self.mode = Mode::InTableBody;
+                    Some(Token::Start(tag))
+                }
+                n::TABLE => self.end_table().then_some(Token::Start(tag)),
+                n::STYLE | n::SCRIPT | n::TEMPLATE => self.in_head(Token::Start(tag)),
+                n::INPUT if is_hidden_input(&tag) => {
+                    self.insert_void(tag);
+                    None
+                }
+                n::FORM => {
+                    let in_template = self.is_in_template();
+                    if self.form.is_none() || in_template {
+                        let node = self.insert_html(tag);
+                        self.pop();
+                        if !in_template {
+                            self.form = Some(node);
+                        }
+                    }
+                    None
+                }
+                _ => self.fostered(Token::Start(tag)),
+            },
+            Token::End(n::TABLE) => {
+                self.end_table();
+                None
+            }
+            Token::End(n::TEMPLATE) => self.in_head(token),
+            Token::End(name) if name == n::BODY || name == n::HTML || is_table_tag(name) => None,
+            Token::Eof => self.in_body(token),
+            Token::Space(_) | Token::Text(_) | Token::Null | Token::End(_) => self.fostered(token),
+        }
     }
 
-    fn in_table_text(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// What does not belong into a table goes in front of it.
+    fn fostered(&mut self, token: Token) -> Option<Token> {
+        self.foster_parenting = true;
+        let next = self.in_body(token);
+        self.foster_parenting = false;
+        next
+    }
+
+    fn end_table(&mut self) -> bool {
+        let found = self.in_scope(Scope::Table, &[n::TABLE]);
+        if found {
+            self.pop_until(&[n::TABLE]);
+            self.reset_insertion_mode();
+        }
+        found
+    }
+
+    /// 13.2.6.4.10
+    fn in_table_text(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Null => None,
+            Token::Space(text) | Token::Text(text) => {
+                self.table_text.push_str(&text);
+                None
+            }
+            _ => {
+                let text = take(&mut self.table_text);
+                if text.chars().all(is_space) {
+                    self.insert_text(&text);
+                } else {
+                    self.fostered(Token::Text(text));
+                }
+                self.mode = self.original_mode;
+                Some(token)
+            }
+        }
     }
 
     fn in_caption(&mut self, _: Token) -> Option<Token> {
