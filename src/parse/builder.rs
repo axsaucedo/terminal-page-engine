@@ -1164,6 +1164,12 @@ impl<'a> Builder<'a> {
                 }
                 self.insert_formatting(tag);
             }
+            n::APPLET | n::MARQUEE | n::OBJECT => {
+                self.reconstruct_active();
+                self.insert_html(tag);
+                self.active.push(None);
+                self.frameset_ok = false;
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1254,6 +1260,11 @@ impl<'a> Builder<'a> {
             | n::STRONG
             | n::TT
             | n::U => self.adoption_agency(name),
+            n::APPLET | n::MARQUEE | n::OBJECT => {
+                if self.end_in_scope(Scope::Default, &[name], None) {
+                    self.clear_active_to_marker();
+                }
+            }
             _ => self.any_other_end_tag(name),
         }
         None
