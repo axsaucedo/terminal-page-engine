@@ -65,8 +65,8 @@ The same was read for the 4 trees that both fail: the RCDATA state turns NUL int
 A full run takes about 30 seconds in Chromium and 60 in Firefox on a busy machine.
 
 ~~~sh
-python suite/parsing.py --engine chromium --refs tmp/refs --fails
-python suite/parsing.py --engine "target/release/page-engine" --refs tmp/refs tree
+python suite/parsing.py --engine chromium --fails
+python suite/parsing.py --engine target/release/page-engine tree
 ~~~
 
 ## What broke, and a correction

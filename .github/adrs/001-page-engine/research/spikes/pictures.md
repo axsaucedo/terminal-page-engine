@@ -65,12 +65,13 @@ Three more proposals:
 
 One run of all candidates takes 48 to 86 seconds in Chromium and 98 to 170 in Firefox, with two pages at a time on a busy machine. For judging, Chromium's two runs are enough. The pictures of the fit tests take 11 MB for each run, but only 34 files (257 KB) differ, 61 (461 KB) with exchanged colours. They depend on the machine's fonts, so make them again and do not commit them.
 
+The script that chose the set was `pictures/record.py`, last in commit 4ca360f. What the checks need of it is now in `suite/pictures.py`:
+
 ~~~sh
-R=.github/adrs/001-page-engine/research/spikes/pictures/record.py
-for run in chromium firefox chromium-swap firefox-swap chromium-block; do python $R shoot tmp/refs/wpt tmp/pics $run; done
-python $R judge tmp/refs/wpt tmp/pics      # prints the counts, writes tmp/pics/set-e.txt
+python suite/pictures.py --engine chromium
+python suite/pictures.py --engine target/release/page-engine --keep tmp/differ
 ~~~
 
 ## Not checked
 
-Only six tests were looked at by eye. No third browser was asked. `mismatch` tests are left out. The recorder does not yet drive our engine: that belongs to the phase that paints.
+Only six tests were looked at by eye. No third browser was asked. `mismatch` tests are left out.

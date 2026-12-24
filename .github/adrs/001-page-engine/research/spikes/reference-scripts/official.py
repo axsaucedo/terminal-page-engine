@@ -72,7 +72,7 @@ async def main(wpt, out, engine, css="", same=""):
                 if broken <= 40:
                     print("differs:", name, i + 1, "script", other, "ours", verdict, (tests[i][2] or "")[-120:].replace("\n", " ") if name == path else "")
     wrong = collections.Counter(name for want in expected.values() for i, d in want["data"].items() for name, value in d.items()
-                                if value and boxes[want["page"]] and name in layout.RULES and not layout.RULES[name](boxes[want["page"]][int(i)], value))
+                                if value and boxes[want["page"]] and name in layout.VALUES and not layout.right(name, boxes[want["page"]][int(i)], value))
     print(engine, version, "css:", css or "none", "boxes of the same instant" if same else "boxes of the stripped page")
     for (other, verdict), n in sorted(count.items(), key=str):
         print(f"  script {str(other):5} ours {str(verdict):5} {n}")
