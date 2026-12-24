@@ -16,6 +16,15 @@ pub fn parse(html: &str, scripting: bool) -> Tree {
     builder.tree
 }
 
+/// Reads HTML as it would stand inside an element, such as "td" or "svg path". The nodes are the children of the one returned.
+pub fn parse_fragment(html: &str, context: &str, scripting: bool) -> (Tree, NodeId) {
+    let html = normalize(html);
+    let mut builder = Builder::new(&html, scripting);
+    let root = builder.start_fragment(context);
+    builder.run();
+    (builder.tree, root)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
     Initial,
@@ -2125,5 +2134,36 @@ impl<'a> Builder<'a> {
         } else {
             self.insert_element(tag, ns);
         }
+    }
+
+    /// Section 13.4: sets the parser up as if it stood inside the context element.
+    fn start_fragment(&mut self, context: &str) -> NodeId {
+        let (ns, name) = match context.split_once(' ') {
+            Some(("svg", name)) => (Ns::Svg, name),
+            Some(("math", name)) => (Ns::Math, name),
+            _ => (Ns::Html, context),
+        };
+        let name = self.tree.names.add(name);
+        let context = self.tree.add_element(ns, name, Vec::new());
+        self.context = self.describe(context);
+        if ns == Ns::Html {
+            self.tokens.state = match name {
+                n::TITLE | n::TEXTAREA => State::Rcdata,
+                n::STYLE | n::XMP | n::IFRAME | n::NOEMBED | n::NOFRAMES => State::Rawtext,
+                n::NOSCRIPT if self.scripting => State::Rawtext,
+                n::SCRIPT => State::ScriptData,
+                n::PLAINTEXT => State::Plaintext,
+                _ => State::Data,
+            };
+            self.form = Some(context).filter(|_| name == n::FORM);
+            if name == n::TEMPLATE {
+                self.template_modes.push(Mode::InTemplate);
+            }
+        }
+        let root = self.tree.add_element(Ns::Html, n::HTML, Vec::new());
+        self.tree.insert(root, DOCUMENT, None);
+        self.push(root);
+        self.reset_insertion_mode();
+        root
     }
 }

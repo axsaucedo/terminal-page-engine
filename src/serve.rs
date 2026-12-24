@@ -1,7 +1,7 @@
 //! `page-engine serve ROOT`: one JSON request per line in, one line out. The test runners ask through it.
 
 use crate::json::Json;
-use crate::parse::builder::parse;
+use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
 use std::io::{self, BufRead, Write};
@@ -90,7 +90,10 @@ fn tokens(input: &str, request: &Json) -> Result<Json, String> {
 /// The tree of the input as a dump in the form of WPT's .dat files.
 fn tree(input: &str, request: &Json) -> Result<Json, String> {
     let scripting = matches!(request.get("scripting"), Some(Json::Bool(true)));
-    let (tree, root) = (parse(input, scripting), DOCUMENT);
+    let (tree, root) = match request.get("fragment").and_then(Json::as_str) {
+        Some(context) => parse_fragment(input, context, scripting),
+        None => (parse(input, scripting), DOCUMENT),
+    };
     let mut out = Vec::new();
     dump(&tree, root, 0, &mut out);
     Ok(Json::Text(out.join("\n")))
