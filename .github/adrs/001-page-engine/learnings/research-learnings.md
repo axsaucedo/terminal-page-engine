@@ -7,7 +7,6 @@
 - 2026-12-24. The two browsers disagree on what `monospace` is (Courier in Chromium, Menlo in Firefox) and each knows only one of `-apple-system` and `BlinkMacSystemFont`. Firefox is no second opinion on text.
 - 2026-12-24. Playwright's `add_style_tag` hangs with JavaScript off, because it waits for a load event. `page.evaluate` works in both browsers.
 - 2026-12-24. The network drops connections under load. Four hosts timed out in one pass and came through on a second try alone. A fetch script needs retries and a list of what is missing.
-||||||| 3c7fa18
 - 2026-12-24. 70% of set A cannot be reached without sideways text. Chromium itself gets 64% with sideways and right-to-left switched off, and 69.8% with only sideways off.
 - 2026-12-24. Python's web server queues five connections. On a busy machine it drops some, a page loads without a script or a style, and a good result looks like a failure. This is the likely reason for 10,238 against 10,260.
 - 2026-12-24. WPT's harness adds an element to the page while it tests. Firefox then moves boxes in four sideways grid files, so the page's own judge can change what it measures.
