@@ -5,17 +5,19 @@ use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::parse::url;
+use crate::{load, style};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 /// A hostile page may nest deep. This is only address space until a request uses it.
 pub const STACK: usize = 256 << 20;
 
-pub fn serve() -> io::Result<()> {
+pub fn serve(root: &Path) -> io::Result<()> {
     let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
     let mut line = Vec::new();
     while input.read_until(b'\n', &mut line)? > 0 {
-        let answer = answer(&line);
+        let answer = answer(&line, root);
         writeln!(out, "{answer}")?;
         out.flush()?;
         line.clear();
@@ -24,8 +26,8 @@ pub fn serve() -> io::Result<()> {
 }
 
 /// One request on a thread of its own, so that a page that breaks costs one answer and not the program.
-fn answer(line: &[u8]) -> Json {
-    let work = || match catch_unwind(AssertUnwindSafe(|| request(line))) {
+fn answer(line: &[u8], root: &Path) -> Json {
+    let work = || match catch_unwind(AssertUnwindSafe(|| request(line, root))) {
         Ok(result) => result,
         Err(_) => Err("the engine panicked on this request".to_string()),
     };
@@ -36,7 +38,7 @@ fn answer(line: &[u8]) -> Json {
     result.unwrap_or_else(|error| Json::Object(vec![("error".into(), Json::Text(error))]))
 }
 
-fn request(line: &[u8]) -> Result<Json, String> {
+fn request(line: &[u8], root: &Path) -> Result<Json, String> {
     let text = std::str::from_utf8(line).map_err(|_| "the line is not UTF-8")?;
     let request = Json::parse(text)?;
     let kind = request.get("kind").and_then(Json::as_str).ok_or("the request has no kind")?;
@@ -46,6 +48,7 @@ fn request(line: &[u8]) -> Result<Json, String> {
         "tokens" => tokens(input()?, &request),
         "tree" => tree(input()?, &request),
         "url" => Ok(url(input()?, &request)),
+        "style" => styles(&request, root),
         _ => Err(format!("unknown kind: {kind}")),
     }
 }
@@ -116,6 +119,40 @@ fn url(input: &str, request: &Json) -> Json {
         ("hash", mark("#", &url.fragment)),
     ];
     Json::Object(parts.into_iter().map(|(name, value)| (name.to_string(), Json::Text(value))).collect())
+}
+
+/// The computed style of every element, in the order of the page. "properties" names others than the usual twenty.
+fn styles(request: &Json, root: &Path) -> Result<Json, String> {
+    const USUAL: [&str; 20] = [
+        "display", "position", "float", "clear", "visibility", "boxSizing", "overflowX", "whiteSpace", "color", "backgroundColor", "fontFamily",
+        "fontSize", "fontWeight", "fontStyle", "lineHeight", "textAlign", "textTransform", "textDecorationLine", "listStyleType", "borderTopWidth",
+    ];
+    let name = request.get("page").and_then(Json::as_str).ok_or("the request has no page")?;
+    let size = |name: &str, usual: u32| match request.get(name) {
+        Some(Json::Number(number)) => *number as u32,
+        _ => usual,
+    };
+    let asked = match request.get("properties") {
+        Some(Json::List(names)) => names.iter().filter_map(Json::as_str).map(String::from).collect(),
+        _ => USUAL.map(String::from).to_vec(),
+    };
+    let root = std::path::absolute(root).map_err(|error| error.to_string())?;
+    let mut page = load::open(root.join(name).as_os_str())?;
+    page.root = Some(root);
+    let styles = style::compute(&mut page, (size("width", 1000), size("height", 800)));
+    // textAlign is text-align.
+    let css_name = |name: &str| name.chars().fold(String::new(), |out, c| if c.is_ascii_uppercase() { out + "-" + &c.to_ascii_lowercase().to_string() } else { out + &c.to_string() });
+    let css_names: Vec<String> = asked.iter().map(|name| css_name(name)).collect();
+    let mut out = Vec::new();
+    for node in page.tree.descendants(DOCUMENT) {
+        let (Some(element), Some(style)) = (page.tree.element(node), styles.get(node)) else { continue };
+        let mut object = vec![("tag".to_string(), Json::Text(page.tree.names.text(element.name).to_string()))];
+        for (name, css_name) in asked.iter().zip(&css_names) {
+            object.push((name.clone(), style::print(style, css_name).map_or(Json::Null, Json::Text)));
+        }
+        out.push(Json::Object(object));
+    }
+    Ok(Json::List(out))
 }
 
 /// The tree of the input as a dump in the form of WPT's .dat files.

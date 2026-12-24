@@ -90,15 +90,15 @@ fn run(args: Vec<OsString>) -> Result<(), String> {
             Err(format!("boxes takes a page and a selector and not also: {}", shown[2..].join(" ")))
         }
         (Some("serve"), [root]) if !Path::new(root).is_dir() => Err(format!("not a folder: {}", shown[0])),
-        (Some("serve"), [_]) => serve::serve().map_err(|error| format!("serve stopped: {error}")),
+        (Some("serve"), [root]) => serve::serve(Path::new(root)).map_err(|error| format!("serve stopped: {error}")),
         _ => Err(USAGE.into()),
     }
 }
 
 /// The words of the page, until there are lines to lay them out in.
-fn text(page: &OsString, _size: (u32, u32)) -> Result<(), String> {
+fn text(page: &OsString, size: (u32, u32)) -> Result<(), String> {
     let mut page = load::open(page)?;
-    load::style_sheets(&mut page);
+    let styles = style::compute(&mut page, size);
     for warning in &page.warnings {
         complain(warning, &glow);
     }

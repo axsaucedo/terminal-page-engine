@@ -309,7 +309,8 @@ impl Math<'_, '_> {
     fn product(&mut self, c: &mut Cursor) -> Option<Term> {
         let mut left = self.value(c)?;
         loop {
-            if c.eat(&Token::Delim('*')) {
+            // The space before a sign counts, so looking for a mark must not eat it.
+            if c.attempt(|c| c.eat(&Token::Delim('*')).then_some(())).is_some() {
                 let right = self.value(c)?;
                 let units = std::array::from_fn(|i| left.units[i] + right.units[i]);
                 left = match (left.value(), right.value()) {
@@ -317,7 +318,7 @@ impl Math<'_, '_> {
                     (Some(factor), _) => Term { calc: right.calc.scale(factor), units },
                     _ => return None,
                 };
-            } else if c.eat(&Token::Delim('/')) {
+            } else if c.attempt(|c| c.eat(&Token::Delim('/')).then_some(())).is_some() {
                 let right = self.value(c)?;
                 let units = std::array::from_fn(|i| left.units[i] - right.units[i]);
                 left = Term { calc: left.calc.scale(1.0 / right.value()?), units };

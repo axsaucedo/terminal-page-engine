@@ -141,16 +141,20 @@ macro_rules! properties {
 
         /// The computed style of one element.
         #[derive(Clone, Debug)]
-        pub struct Computed { $(pub $group: Rc<$Group>,)* }
+        pub struct Computed {
+            $(pub $group: Rc<$Group>,)*
+            /// The custom properties, with nothing left to fill in.
+            pub custom: Rc<super::cascade::Custom>,
+        }
 
         impl Computed {
             pub fn first() -> Computed {
-                Computed { $($group: Rc::new($Group { $($field: $first,)* $($($more: $more_first,)*)? }),)* }
+                Computed { $($group: Rc::new($Group { $($field: $first,)* $($($more: $more_first,)*)? }),)* custom: Rc::default() }
             }
 
             /// What an element starts from: the inherited groups of its parent, and the first values of the others.
             pub fn child_of(parent: &Computed, first: &Computed) -> Computed {
-                Computed { $($group: if properties!(@$kind) { parent.$group.clone() } else { first.$group.clone() },)* }
+                Computed { $($group: if properties!(@$kind) { parent.$group.clone() } else { first.$group.clone() },)* custom: parent.custom.clone() }
             }
 
             /// Reads a value, and sets it if there is a style to set it in. False if it is not valid.
@@ -206,9 +210,12 @@ properties! {
         size_word: Option<usize> = Some(3);
         is_absolute: bool = false;
     ]
+    // The order is the order in which values are read: what others depend on comes first.
     inherited Text text {
-        Color color: Color = Color::BLACK, "color", |c, x| x.color(c);
+        Direction direction: Direction = Direction::Ltr, "direction", Direction::read;
+        WritingMode writing_mode: WritingMode = WritingMode::HorizontalTb, "writing-mode", WritingMode::read;
         ColorScheme color_scheme: Scheme = Scheme::default(), "color-scheme", |c, _| scheme(c);
+        Color color: Color = Color::BLACK, "color", |c, x| x.color(c);
         LetterSpacing letter_spacing: Spacing = Spacing(Length::ZERO, "normal"), "letter-spacing", |c, x| if c.keyword("normal") { Some(Spacing(Length::ZERO, "normal")) } else { x.length(c).map(|length| Spacing(length, "normal")) };
         WordSpacing word_spacing: Spacing = Spacing(Length::ZERO, "0px"), "word-spacing", |c, x| if c.keyword("normal") { Some(Spacing(Length::ZERO, "0px")) } else { x.length(c).map(|length| Spacing(length, "0px")) };
         TextAlign text_align: TextAlign = TextAlign::Start, "text-align", TextAlign::read;
@@ -223,8 +230,6 @@ properties! {
         OverflowWrap overflow_wrap: OverflowWrap = OverflowWrap::Normal, "overflow-wrap", OverflowWrap::read;
         LineBreak line_break: LineBreak = LineBreak::Auto, "line-break", LineBreak::read;
         Hyphens hyphens: Hyphens = Hyphens::Manual, "hyphens", Hyphens::read;
-        Direction direction: Direction = Direction::Ltr, "direction", Direction::read;
-        WritingMode writing_mode: WritingMode = WritingMode::HorizontalTb, "writing-mode", WritingMode::read;
         TextOrientation text_orientation: TextOrientation = TextOrientation::Mixed, "text-orientation", TextOrientation::read;
         Visibility visibility: Visibility = Visibility::Visible, "visibility", Visibility::read;
         TextShadow text_shadow: Vec<Shadow> = Vec::new(), "text-shadow", |c, x| shadows(c, x, false);
@@ -275,6 +280,8 @@ properties! {
     } [
         // The display before position, float or the parent made a block of it, which places a box that is absolute.
         own_display: Display = Display::Inline;
+        // Its children are boxes of a flex container or a grid, each a block of its own.
+        blockifies: bool = false;
     ]
     own Border border {
         BorderTopWidth border_top_width: Px = Px(3.0), "border-top-width", line_width;
@@ -934,11 +941,8 @@ fn line_height(c: C, x: &Context) -> Option<LineHeight> {
     if c.keyword("normal") {
         return Some(LineHeight::Normal);
     }
-    if !x.quirks && let Some(number) = c.attempt(|c| x.positive(c, |c| x.number(c).map(|value| value as f32))) {
+    if let Some(number) = c.attempt(|c| x.positive(c, |c| x.number(c).map(|value| value as f32))) {
         return Some(LineHeight::Number(number));
-    }
-    if matches!(c.peek()?, Token::Number(_)) {
-        return x.positive(c, |c| x.number(c).map(|value| value as f32)).map(LineHeight::Number);
     }
     Some(LineHeight::Px(match x.positive_length(c)? {
         Length::Px(px) => px,
