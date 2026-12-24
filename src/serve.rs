@@ -1,7 +1,9 @@
 //! `page-engine serve ROOT`: one JSON request per line in, one line out. The test runners ask through it.
 
 use crate::json::Json;
+use crate::parse::builder::parse;
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
+use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -41,6 +43,7 @@ fn request(line: &[u8]) -> Result<Json, String> {
     let input = || input.ok_or("the request has no input");
     match kind {
         "tokens" => tokens(input()?, &request),
+        "tree" => tree(input()?, &request),
         _ => Err(format!("unknown kind: {kind}")),
     }
 }
@@ -82,5 +85,55 @@ fn tokens(input: &str, request: &Json) -> Result<Json, String> {
             Token::Text(data) => vec![text("Character"), Json::Text(data)],
             Token::Eof => return Ok(Json::List(out)),
         }));
+    }
+}
+/// The tree of the input as a dump in the form of WPT's .dat files.
+fn tree(input: &str, request: &Json) -> Result<Json, String> {
+    let scripting = matches!(request.get("scripting"), Some(Json::Bool(true)));
+    let (tree, root) = (parse(input, scripting), DOCUMENT);
+    let mut out = Vec::new();
+    dump(&tree, root, 0, &mut out);
+    Ok(Json::Text(out.join("\n")))
+}
+
+fn dump(tree: &Tree, parent: NodeId, depth: usize, out: &mut Vec<String>) {
+    let pad = format!("| {}", "  ".repeat(depth));
+    for id in tree.children(parent) {
+        out.push(match &tree[id].data {
+            Data::Document | Data::Contents => continue,
+            Data::Doctype(name, public, system) if public.is_empty() && system.is_empty() => {
+                format!("{pad}<!DOCTYPE {name}>")
+            }
+            Data::Doctype(name, public, system) => format!("{pad}<!DOCTYPE {name} \"{public}\" \"{system}\">"),
+            Data::Text(text) => format!("{pad}\"{text}\""),
+            Data::Comment(data) => format!("{pad}<!-- {data} -->"),
+            Data::Instruction(target, data) => format!("{pad}<?{target} {data}?>"),
+            Data::Element(element) => {
+                let ns = match element.ns {
+                    Ns::Html => "",
+                    Ns::Svg => "svg ",
+                    Ns::Math => "math ",
+                };
+                out.push(format!("{pad}<{ns}{}>", tree.names.text(element.name)));
+                let attrs = element.attrs.iter().map(|attr| {
+                    let ns = match attr.ns {
+                        AttrNs::None => "",
+                        AttrNs::XLink => "xlink ",
+                        AttrNs::Xml => "xml ",
+                        AttrNs::Xmlns => "xmlns ",
+                    };
+                    (format!("{ns}{}", tree.names.text(attr.name)), &attr.value)
+                });
+                let mut attrs: Vec<_> = attrs.collect();
+                attrs.sort();
+                out.extend(attrs.iter().map(|(name, value)| format!("{pad}  {name}=\"{value}\"")));
+                if let Some(contents) = element.contents {
+                    out.push(format!("{pad}  content"));
+                    dump(tree, contents, depth + 2, out);
+                }
+                dump(tree, id, depth + 1, out);
+                continue;
+            }
+        });
     }
 }

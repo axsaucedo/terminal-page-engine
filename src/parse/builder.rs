@@ -1,0 +1,1066 @@
+//! The tree construction stage of the HTML standard, section 13.2.6: one function for each insertion mode.
+//!
+//! A mode returns the token if the standard says "reprocess". Parse errors are not reported.
+
+use super::names::{self as n, Name};
+use super::tokenizer::{self, Doctype, State, Tokenizer, normalize};
+use super::tree::{Attr, AttrNs, DOCUMENT, Data, NodeId, Ns, Quirks, Tree};
+use std::collections::HashSet;
+use std::mem::take;
+
+/// Reads a whole page. With scripting on, `noscript` holds only text.
+pub fn parse(html: &str, scripting: bool) -> Tree {
+    let html = normalize(html);
+    let mut builder = Builder::new(&html, scripting);
+    builder.run();
+    builder.tree
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mode {
+    Initial,
+    BeforeHtml,
+    BeforeHead,
+    InHead,
+    InHeadNoscript,
+    AfterHead,
+    InBody,
+    Text,
+    InTable,
+    InTableText,
+    InCaption,
+    InColumnGroup,
+    InTableBody,
+    InRow,
+    InCell,
+    InTemplate,
+    AfterBody,
+    InFrameset,
+    AfterFrameset,
+    AfterAfterBody,
+    AfterAfterFrameset,
+}
+
+/// A token of the tokenizer with its names as numbers. Text is cut up, because the modes treat its parts differently.
+enum Token {
+    Doctype(Doctype),
+    Start(Tag),
+    End(Name),
+    Comment(String),
+    Instruction(String, String),
+    /// Only white space.
+    Space(String),
+    /// Starts with something else and holds no NUL.
+    Text(String),
+    Null,
+    Eof,
+}
+
+struct Tag {
+    name: Name,
+    attrs: Vec<Attr>,
+    self_closing: bool,
+}
+
+impl Tag {
+    fn new(name: Name) -> Self {
+        Tag { name, attrs: Vec::new(), self_closing: false }
+    }
+}
+
+/// An entry of the stack of open elements, with what is asked about it again and again.
+#[derive(Clone, Copy)]
+struct Open {
+    node: NodeId,
+    ns: Ns,
+    name: Name,
+    special: bool,
+    html_integration_point: bool,
+}
+
+impl Open {
+    /// An HTML element with one of these names.
+    fn is(&self, names: &[Name]) -> bool {
+        self.ns == Ns::Html && names.contains(&self.name)
+    }
+
+    fn is_math_text(&self) -> bool {
+        self.ns == Ns::Math && matches!(self.name, n::MI | n::MO | n::MN | n::MS | n::MTEXT)
+    }
+}
+
+/// Where a node goes: into a parent, before one of its children or at the end.
+#[derive(Clone, Copy)]
+struct Place {
+    parent: NodeId,
+    before: Option<NodeId>,
+}
+
+/// Where the search for an open element stops.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Default,
+    ListItem,
+    Button,
+    Table,
+}
+
+impl Scope {
+    fn ends_at(self, open: &Open) -> bool {
+        if open.ns != Ns::Html {
+            // The special elements of svg and math are the ones that every scope but the one of tables stops at.
+            return open.special && self != Scope::Table;
+        }
+        match open.name {
+            n::HTML | n::TABLE | n::TEMPLATE => true,
+            n::APPLET | n::CAPTION | n::TD | n::TH | n::MARQUEE | n::OBJECT | n::SELECT => self != Scope::Table,
+            n::OL | n::UL => self == Scope::ListItem,
+            n::BUTTON => self == Scope::Button,
+            _ => false,
+        }
+    }
+}
+
+const HEADINGS: &[Name] = &[n::H1, n::H2, n::H3, n::H4, n::H5, n::H6];
+const IMPLIED_END: &[Name] = &[n::DD, n::DT, n::LI, n::OPTGROUP, n::OPTION, n::P, n::RB, n::RP, n::RT, n::RTC];
+const TABLE_PARTS: &[Name] = &[n::TABLE, n::TBODY, n::TFOOT, n::THEAD, n::TR];
+
+fn is_special(ns: Ns, name: Name) -> bool {
+    match ns {
+        Ns::Svg => matches!(name, n::FOREIGN_OBJECT | n::DESC | n::TITLE),
+        Ns::Math => matches!(name, n::MI | n::MO | n::MN | n::MS | n::MTEXT | n::ANNOTATION_XML),
+        Ns::Html => matches!(
+            name,
+            n::ADDRESS
+                | n::APPLET
+                | n::AREA
+                | n::ARTICLE
+                | n::ASIDE
+                | n::BASE
+                | n::BASEFONT
+                | n::BGSOUND
+                | n::BLOCKQUOTE
+                | n::BODY
+                | n::BR
+                | n::BUTTON
+                | n::CAPTION
+                | n::CENTER
+                | n::COL
+                | n::COLGROUP
+                | n::DD
+                | n::DETAILS
+                | n::DIR
+                | n::DIV
+                | n::DL
+                | n::DT
+                | n::EMBED
+                | n::FIELDSET
+                | n::FIGCAPTION
+                | n::FIGURE
+                | n::FOOTER
+                | n::FORM
+                | n::FRAME
+                | n::FRAMESET
+                | n::H1
+                | n::H2
+                | n::H3
+                | n::H4
+                | n::H5
+                | n::H6
+                | n::HEAD
+                | n::HEADER
+                | n::HGROUP
+                | n::HR
+                | n::HTML
+                | n::IFRAME
+                | n::IMG
+                | n::INPUT
+                | n::KEYGEN
+                | n::LI
+                | n::LINK
+                | n::LISTING
+                | n::MAIN
+                | n::MARQUEE
+                | n::MENU
+                | n::META
+                | n::NAV
+                | n::NOEMBED
+                | n::NOFRAMES
+                | n::NOSCRIPT
+                | n::OBJECT
+                | n::OL
+                | n::P
+                | n::PARAM
+                | n::PLAINTEXT
+                | n::PRE
+                | n::SCRIPT
+                | n::SEARCH
+                | n::SECTION
+                | n::SELECT
+                | n::SOURCE
+                | n::STYLE
+                | n::SUMMARY
+                | n::TABLE
+                | n::TBODY
+                | n::TD
+                | n::TEMPLATE
+                | n::TEXTAREA
+                | n::TFOOT
+                | n::TH
+                | n::THEAD
+                | n::TITLE
+                | n::TR
+                | n::TRACK
+                | n::UL
+                | n::WBR
+                | n::XMP
+        ),
+    }
+}
+
+fn is_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ')
+}
+
+/// The start tags that belong into the head wherever they stand.
+fn is_head_tag(name: Name) -> bool {
+    matches!(
+        name,
+        n::BASE
+            | n::BASEFONT
+            | n::BGSOUND
+            | n::LINK
+            | n::META
+            | n::NOFRAMES
+            | n::SCRIPT
+            | n::STYLE
+            | n::TEMPLATE
+            | n::TITLE
+    )
+}
+
+fn quirks(_: &Doctype) -> Quirks {
+    todo!()
+}
+
+struct Builder<'a> {
+    tree: Tree,
+    tokens: Tokenizer<'a>,
+    scripting: bool,
+    mode: Mode,
+    /// Where "text" and "in table text" go back to.
+    original_mode: Mode,
+    template_modes: Vec<Mode>,
+    open: Vec<Open>,
+    /// How many open HTML elements have each name, to answer "is one open?" without a search through a deep stack.
+    open_count: Vec<u32>,
+    /// The list of active formatting elements. None is a marker.
+    active: Vec<Option<Open>>,
+    head: Option<NodeId>,
+    form: Option<NodeId>,
+    /// The element that a fragment stands in. It is in no tree.
+    context: Option<Open>,
+    frameset_ok: bool,
+    foster_parenting: bool,
+    /// A newline right after `pre`, `listing` and `textarea` does not count.
+    skip_newline: bool,
+    table_text: String,
+}
+
+impl<'a> Builder<'a> {
+    fn new(html: &'a str, scripting: bool) -> Self {
+        Builder {
+            tree: Tree::new(),
+            tokens: Tokenizer::new(html, State::Data),
+            scripting,
+            mode: Mode::Initial,
+            original_mode: Mode::Initial,
+            template_modes: Vec::new(),
+            open: Vec::new(),
+            open_count: Vec::new(),
+            active: Vec::new(),
+            head: None,
+            form: None,
+            context: None,
+            frameset_ok: true,
+            foster_parenting: false,
+            skip_newline: false,
+            table_text: String::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        loop {
+            self.tokens.foreign = self.adjusted_current().is_some_and(|open| open.ns != Ns::Html);
+            let token = self.tokens.next();
+            let skip_newline = take(&mut self.skip_newline);
+            let token = match token {
+                tokenizer::Token::Text(text) => {
+                    self.feed_text(text.strip_prefix('\n').filter(|_| skip_newline).unwrap_or(&text));
+                    continue;
+                }
+                tokenizer::Token::Eof => break,
+                tokenizer::Token::Doctype(doctype) => Token::Doctype(doctype),
+                tokenizer::Token::Start(tag) => {
+                    let names = &mut self.tree.names;
+                    let mut attr =
+                        |(name, value): (String, _)| Attr { ns: AttrNs::None, name: names.add(&name), value };
+                    let attrs = tag.attrs.into_iter().map(&mut attr).collect();
+                    Token::Start(Tag { name: names.add(&tag.name), attrs, self_closing: tag.self_closing })
+                }
+                tokenizer::Token::End(tag) => Token::End(self.tree.names.add(&tag.name)),
+                tokenizer::Token::Comment(data) => Token::Comment(data),
+                tokenizer::Token::Instruction(target, data) => Token::Instruction(target, data),
+            };
+            self.feed(token);
+        }
+        self.feed(Token::Eof);
+    }
+
+    fn feed_text(&mut self, mut text: &str) {
+        while let Some(first) = text.chars().next() {
+            let end = match first {
+                '\0' => Some(1),
+                c if is_space(c) => text.find(|c| !is_space(c)),
+                _ => text.find('\0'),
+            };
+            let (part, rest) = text.split_at(end.unwrap_or(text.len()));
+            self.feed(match first {
+                '\0' => Token::Null,
+                c if is_space(c) => Token::Space(part.to_string()),
+                _ => Token::Text(part.to_string()),
+            });
+            text = rest;
+        }
+    }
+
+    /// The tree construction dispatcher, until nothing is left to process again.
+    fn feed(&mut self, token: Token) {
+        let mut next = Some(token);
+        while let Some(token) = next {
+            next = if self.is_html_content(&token) {
+                self.process(self.mode, token)
+            } else {
+                self.in_foreign_content(token)
+            };
+        }
+    }
+
+    fn is_html_content(&self, token: &Token) -> bool {
+        let Some(current) = self.adjusted_current() else { return true };
+        let is_text = matches!(token, Token::Space(_) | Token::Text(_) | Token::Null);
+        current.ns == Ns::Html
+            || matches!(token, Token::Eof)
+            || current.is_math_text() && is_text
+            || current.html_integration_point && is_text
+            || match token {
+                Token::Start(tag) => {
+                    current.html_integration_point
+                        || current.is_math_text() && !matches!(tag.name, n::MGLYPH | n::MALIGNMARK)
+                        || (current.ns, current.name, tag.name) == (Ns::Math, n::ANNOTATION_XML, n::SVG)
+                }
+                _ => false,
+            }
+    }
+
+    /// "Using the rules for" a mode, which may not be the current one.
+    fn process(&mut self, mode: Mode, token: Token) -> Option<Token> {
+        match mode {
+            Mode::Initial => self.initial(token),
+            Mode::BeforeHtml => self.before_html(token),
+            Mode::BeforeHead => self.before_head(token),
+            Mode::InHead => self.in_head(token),
+            Mode::InHeadNoscript => self.in_head_noscript(token),
+            Mode::AfterHead => self.after_head(token),
+            Mode::InBody => self.in_body(token),
+            Mode::Text => self.text(token),
+            Mode::InTable => self.in_table(token),
+            Mode::InTableText => self.in_table_text(token),
+            Mode::InCaption => self.in_caption(token),
+            Mode::InColumnGroup => self.in_column_group(token),
+            Mode::InTableBody => self.in_table_body(token),
+            Mode::InRow => self.in_row(token),
+            Mode::InCell => self.in_cell(token),
+            Mode::InTemplate => self.in_template(token),
+            Mode::AfterBody => self.after_body(token),
+            Mode::InFrameset => self.in_frameset(token),
+            Mode::AfterFrameset => self.after_frameset(token),
+            Mode::AfterAfterBody => self.after_after_body(token),
+            Mode::AfterAfterFrameset => self.after_after_frameset(token),
+        }
+    }
+
+    // The stack of open elements, section 13.2.4.2.
+
+    fn current(&self) -> Option<Open> {
+        self.open.last().copied()
+    }
+
+    fn adjusted_current(&self) -> Option<Open> {
+        if self.open.len() == 1 && self.context.is_some() { self.context } else { self.current() }
+    }
+
+    fn current_is(&self, names: &[Name]) -> bool {
+        self.current().is_some_and(|open| open.is(names))
+    }
+
+    fn describe(&self, node: NodeId) -> Option<Open> {
+        let element = self.tree.element(node)?;
+        let (ns, name) = (element.ns, element.name);
+        let html_integration_point = match ns {
+            Ns::Svg => is_special(ns, name),
+            Ns::Math if name == n::ANNOTATION_XML => element.attrs.iter().any(|attr| {
+                let html = ["text/html", "application/xhtml+xml"];
+                attr.name == n::ENCODING && html.iter().any(|h| attr.value.eq_ignore_ascii_case(h))
+            }),
+            _ => false,
+        };
+        Some(Open { node, ns, name, special: is_special(ns, name), html_integration_point })
+    }
+
+    fn count(&mut self, open: Open) -> &mut u32 {
+        let index = open.name.index();
+        if index >= self.open_count.len() {
+            self.open_count.resize(index + 1, 0);
+        }
+        &mut self.open_count[index]
+    }
+
+    fn push(&mut self, node: NodeId) {
+        self.insert_open(self.open.len(), node);
+    }
+
+    fn insert_open(&mut self, index: usize, node: NodeId) {
+        if let Some(open) = self.describe(node) {
+            self.open.insert(index, open);
+            if open.ns == Ns::Html {
+                *self.count(open) += 1;
+            }
+        }
+    }
+
+    fn remove_open(&mut self, index: usize) {
+        let open = self.open.remove(index);
+        if open.ns == Ns::Html {
+            *self.count(open) -= 1;
+        }
+    }
+
+    fn pop(&mut self) {
+        self.remove_open(self.open.len() - 1);
+    }
+
+    fn pop_to(&mut self, length: usize) {
+        while self.open.len() > length {
+            self.pop();
+        }
+    }
+
+    /// Pops until one of these HTML elements has been popped.
+    fn pop_until(&mut self, names: &[Name]) {
+        while let Some(open) = self.current() {
+            self.pop();
+            if open.is(names) {
+                break;
+            }
+        }
+    }
+
+    /// Pops until one of these is the current node. The html element always stays.
+    fn clear_back_to(&mut self, names: &[Name]) {
+        while !self.current_is(names) && self.open.len() > 1 {
+            self.pop();
+        }
+    }
+
+    fn position(&self, node: NodeId) -> Option<usize> {
+        self.open.iter().rposition(|open| open.node == node)
+    }
+
+    /// Is an HTML element with this name open anywhere?
+    fn has_open(&self, name: Name) -> bool {
+        self.open_count.get(name.index()).is_some_and(|&count| count > 0)
+    }
+
+    fn in_scope(&self, scope: Scope, names: &[Name]) -> bool {
+        if !names.iter().any(|&name| self.has_open(name)) {
+            return false;
+        }
+        for open in self.open.iter().rev() {
+            if open.is(names) {
+                return true;
+            }
+            if scope.ends_at(open) {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn node_in_scope(&self, node: NodeId) -> bool {
+        let end = self.open.iter().rev().find(|open| open.node == node || Scope::Default.ends_at(open));
+        end.is_some_and(|open| open.node == node)
+    }
+
+    fn generate_implied_end_tags(&mut self, except: Option<Name>) {
+        while self.current().is_some_and(|open| open.is(IMPLIED_END) && Some(open.name) != except) {
+            self.pop();
+        }
+    }
+
+    fn close_p(&mut self) {
+        if self.in_scope(Scope::Button, &[n::P]) {
+            self.generate_implied_end_tags(Some(n::P));
+            self.pop_until(&[n::P]);
+        }
+    }
+
+    fn is_in_template(&self) -> bool {
+        self.has_open(n::TEMPLATE) || self.context.is_some_and(|context| context.is(&[n::TEMPLATE]))
+    }
+
+    fn reset_insertion_mode(&mut self) {
+        for i in (0..self.open.len()).rev() {
+            let last = i == 0;
+            let node = self.context.filter(|_| last).unwrap_or(self.open[i]);
+            if node.ns == Ns::Html {
+                self.mode = match node.name {
+                    n::TD | n::TH if !last => Mode::InCell,
+                    n::TR => Mode::InRow,
+                    n::TBODY | n::THEAD | n::TFOOT => Mode::InTableBody,
+                    n::CAPTION => Mode::InCaption,
+                    n::COLGROUP => Mode::InColumnGroup,
+                    n::TABLE => Mode::InTable,
+                    n::TEMPLATE => self.template_modes.last().copied().unwrap_or(Mode::InTemplate),
+                    n::HEAD if !last => Mode::InHead,
+                    n::BODY => Mode::InBody,
+                    n::FRAMESET => Mode::InFrameset,
+                    n::HTML if self.head.is_none() => Mode::BeforeHead,
+                    n::HTML => Mode::AfterHead,
+                    _ => continue,
+                };
+                return;
+            }
+        }
+        self.mode = Mode::InBody;
+    }
+
+    // Creating and inserting nodes, section 13.2.6.1.
+
+    /// The appropriate place for inserting a node into an open element.
+    fn place_in(&self, mut target: Open) -> Place {
+        if self.foster_parenting && target.is(TABLE_PARTS) {
+            match self.open.iter().rposition(|open| open.is(&[n::TABLE, n::TEMPLATE])) {
+                None => target = self.open[0],
+                Some(i) if self.open[i].name == n::TEMPLATE => target = self.open[i],
+                Some(i) => {
+                    let table = self.open[i].node;
+                    match self.tree[table].parent {
+                        Some(parent) => return Place { parent, before: Some(table) },
+                        None => target = self.open[i - 1],
+                    }
+                }
+            }
+        }
+        let contents = self.tree.element(target.node).and_then(|element| element.contents);
+        Place { parent: contents.unwrap_or(target.node), before: None }
+    }
+
+    fn place(&self) -> Place {
+        self.current().map_or(Place { parent: DOCUMENT, before: None }, |current| self.place_in(current))
+    }
+
+    fn attach(&mut self, node: NodeId, _depth: usize) {
+        let place = self.place();
+        self.tree.insert(node, place.parent, place.before);
+    }
+
+    fn insert_element(&mut self, tag: Tag, ns: Ns) -> NodeId {
+        let node = self.tree.add_element(ns, tag.name, tag.attrs);
+        self.attach(node, self.open.len() + 1);
+        self.push(node);
+        node
+    }
+
+    fn insert_html(&mut self, tag: Tag) -> NodeId {
+        self.insert_element(tag, Ns::Html)
+    }
+
+    /// "Insert an HTML element, then pop it immediately."
+    fn insert_void(&mut self, tag: Tag) {
+        let node = self.tree.add_element(Ns::Html, tag.name, tag.attrs);
+        self.attach(node, self.open.len());
+    }
+
+    fn insert_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let place = self.place();
+        self.tree.insert_text(text, place.parent, place.before);
+    }
+
+    /// A comment or a processing instruction goes to the current place. Any other token is ignored.
+    fn insert_note(&mut self, token: Token) -> Option<Token> {
+        if let Some(node) = self.add_note(token) {
+            self.attach(node, self.open.len());
+        }
+        None
+    }
+
+    fn insert_note_in(&mut self, parent: NodeId, token: Token) -> Option<Token> {
+        if let Some(node) = self.add_note(token) {
+            self.tree.insert(node, parent, None);
+        }
+        None
+    }
+
+    fn add_note(&mut self, token: Token) -> Option<NodeId> {
+        match token {
+            Token::Comment(data) => Some(self.tree.add(Data::Comment(data))),
+            Token::Instruction(target, data) => Some(self.tree.add(Data::Instruction(target, data))),
+            _ => None,
+        }
+    }
+
+    /// The generic raw text and RCDATA element parsing algorithms, and the same for scripts.
+    fn insert_raw(&mut self, tag: Tag, state: State) -> Option<Token> {
+        self.insert_html(tag);
+        self.tokens.state = state;
+        self.original_mode = self.mode;
+        self.mode = Mode::Text;
+        None
+    }
+
+    /// What a second `html` or `body` tag adds to the first one.
+    fn add_missing_attributes(&mut self, node: NodeId, attrs: Vec<Attr>) {
+        if let Data::Element(element) = &mut self.tree[node].data {
+            let known: HashSet<Name> = element.attrs.iter().map(|attr| attr.name).collect();
+            element.attrs.extend(attrs.into_iter().filter(|attr| !known.contains(&attr.name)));
+        }
+    }
+
+    fn reconstruct_active(&mut self) {}
+
+    /// 13.2.6.4.1
+    fn initial(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(_) => None,
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note_in(DOCUMENT, token),
+            Token::Doctype(doctype) => {
+                self.tree.quirks = quirks(&doctype);
+                let [name, public, system] =
+                    [doctype.name, doctype.public, doctype.system].map(Option::unwrap_or_default);
+                let node = self.tree.add(Data::Doctype(name, public, system));
+                self.tree.insert(node, DOCUMENT, None);
+                self.mode = Mode::BeforeHtml;
+                None
+            }
+            _ => {
+                self.tree.quirks = Quirks::Yes;
+                self.mode = Mode::BeforeHtml;
+                Some(token)
+            }
+        }
+    }
+
+    /// 13.2.6.4.2
+    fn before_html(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Doctype(_) | Token::Space(_) => None,
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note_in(DOCUMENT, token),
+            Token::Start(tag) if tag.name == n::HTML => {
+                self.insert_html(tag);
+                self.mode = Mode::BeforeHead;
+                None
+            }
+            Token::End(name) if !matches!(name, n::HEAD | n::BODY | n::HTML | n::BR) => None,
+            _ => {
+                self.insert_html(Tag::new(n::HTML));
+                self.mode = Mode::BeforeHead;
+                Some(token)
+            }
+        }
+    }
+
+    /// 13.2.6.4.3
+    fn before_head(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(_) | Token::Doctype(_) => None,
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Start(tag) if tag.name == n::HEAD => {
+                self.head = Some(self.insert_html(tag));
+                self.mode = Mode::InHead;
+                None
+            }
+            Token::End(name) if !matches!(name, n::HEAD | n::BODY | n::HTML | n::BR) => None,
+            _ => {
+                self.head = Some(self.insert_html(Tag::new(n::HEAD)));
+                self.mode = Mode::InHead;
+                Some(token)
+            }
+        }
+    }
+
+    /// 13.2.6.4.4
+    fn in_head(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Doctype(_) => None,
+            Token::Start(tag) => match tag.name {
+                n::HTML => self.in_body(Token::Start(tag)),
+                n::BASE | n::BASEFONT | n::BGSOUND | n::LINK | n::META => {
+                    self.insert_void(tag);
+                    None
+                }
+                n::TITLE => self.insert_raw(tag, State::Rcdata),
+                n::NOFRAMES | n::STYLE => self.insert_raw(tag, State::Rawtext),
+                n::NOSCRIPT if self.scripting => self.insert_raw(tag, State::Rawtext),
+                n::NOSCRIPT => {
+                    self.insert_html(tag);
+                    self.mode = Mode::InHeadNoscript;
+                    None
+                }
+                n::SCRIPT => self.insert_raw(tag, State::ScriptData),
+                n::TEMPLATE => {
+                    todo!()
+                }
+                n::HEAD => None,
+                _ => self.leave_head(Token::Start(tag)),
+            },
+            Token::End(name) => match name {
+                n::HEAD => {
+                    self.pop();
+                    self.mode = Mode::AfterHead;
+                    None
+                }
+                n::BODY | n::HTML | n::BR => self.leave_head(token),
+                n::TEMPLATE => {
+                    todo!()
+                }
+                _ => None,
+            },
+            Token::Text(_) | Token::Null | Token::Eof => self.leave_head(token),
+        }
+    }
+
+    fn leave_head(&mut self, token: Token) -> Option<Token> {
+        self.pop();
+        self.mode = Mode::AfterHead;
+        Some(token)
+    }
+
+    fn in_head_noscript(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    /// 13.2.6.4.6
+    fn after_head(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Doctype(_) => None,
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Start(tag) if tag.name == n::BODY => {
+                self.insert_html(tag);
+                self.frameset_ok = false;
+                self.mode = Mode::InBody;
+                None
+            }
+            Token::Start(tag) if tag.name == n::FRAMESET => {
+                self.insert_html(tag);
+                self.mode = Mode::InFrameset;
+                None
+            }
+            Token::Start(ref tag) if is_head_tag(tag.name) => {
+                if let Some(head) = self.head {
+                    self.push(head);
+                    let next = self.in_head(token);
+                    if let Some(index) = self.position(head) {
+                        self.remove_open(index);
+                    }
+                    return next;
+                }
+                None
+            }
+            Token::End(n::TEMPLATE) => self.in_head(token),
+            Token::Start(ref tag) if tag.name == n::HEAD => None,
+            Token::End(name) if !matches!(name, n::BODY | n::HTML | n::BR) => None,
+            _ => {
+                self.insert_html(Tag::new(n::BODY));
+                self.frameset_ok = true;
+                self.mode = Mode::InBody;
+                Some(token)
+            }
+        }
+    }
+
+    /// 13.2.6.4.7
+    fn in_body(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.reconstruct_active();
+                self.insert_text(&text);
+            }
+            Token::Text(text) => {
+                self.reconstruct_active();
+                self.insert_text(&text);
+                self.frameset_ok = false;
+            }
+            Token::Comment(_) | Token::Instruction(..) => return self.insert_note(token),
+            Token::Start(tag) => return self.in_body_start(tag),
+            Token::End(name) => return self.in_body_end(name),
+            Token::Eof if !self.template_modes.is_empty() => return self.in_template(token),
+            Token::Null | Token::Doctype(_) | Token::Eof => {}
+        }
+        None
+    }
+
+    fn in_body_start(&mut self, tag: Tag) -> Option<Token> {
+        match tag.name {
+            n::HTML => {
+                if !self.has_open(n::TEMPLATE) {
+                    self.add_missing_attributes(self.open[0].node, tag.attrs);
+                }
+            }
+            name if is_head_tag(name) => return self.in_head(Token::Start(tag)),
+            n::BODY => {
+                if self.open.len() > 1 && self.open[1].is(&[n::BODY]) && !self.has_open(n::TEMPLATE) {
+                    self.frameset_ok = false;
+                    self.add_missing_attributes(self.open[1].node, tag.attrs);
+                }
+            }
+            n::ADDRESS
+            | n::ARTICLE
+            | n::ASIDE
+            | n::BLOCKQUOTE
+            | n::CENTER
+            | n::DETAILS
+            | n::DIALOG
+            | n::DIR
+            | n::DIV
+            | n::DL
+            | n::FIELDSET
+            | n::FIGCAPTION
+            | n::FIGURE
+            | n::FOOTER
+            | n::HEADER
+            | n::HGROUP
+            | n::MAIN
+            | n::MENU
+            | n::NAV
+            | n::OL
+            | n::P
+            | n::SEARCH
+            | n::SECTION
+            | n::SUMMARY
+            | n::UL => {
+                self.close_p();
+                self.insert_html(tag);
+            }
+            name if HEADINGS.contains(&name) => {
+                self.close_p();
+                if self.current_is(HEADINGS) {
+                    self.pop();
+                }
+                self.insert_html(tag);
+            }
+            _ => {
+                self.reconstruct_active();
+                self.insert_html(tag);
+            }
+        }
+        None
+    }
+
+    fn in_body_end(&mut self, name: Name) -> Option<Token> {
+        match name {
+            n::TEMPLATE => return self.in_head(Token::End(name)),
+            n::BODY | n::HTML => {
+                if self.in_scope(Scope::Default, &[n::BODY]) {
+                    self.mode = Mode::AfterBody;
+                    return Some(Token::End(name)).filter(|_| name == n::HTML);
+                }
+            }
+            n::ADDRESS
+            | n::ARTICLE
+            | n::ASIDE
+            | n::BLOCKQUOTE
+            | n::BUTTON
+            | n::CENTER
+            | n::DETAILS
+            | n::DIALOG
+            | n::DIR
+            | n::DIV
+            | n::DL
+            | n::FIELDSET
+            | n::FIGCAPTION
+            | n::FIGURE
+            | n::FOOTER
+            | n::HEADER
+            | n::HGROUP
+            | n::LISTING
+            | n::MAIN
+            | n::MENU
+            | n::NAV
+            | n::OL
+            | n::PRE
+            | n::SEARCH
+            | n::SECTION
+            | n::SELECT
+            | n::SUMMARY
+            | n::UL => {
+                self.end_in_scope(Scope::Default, &[name], None);
+            }
+            n::P => {
+                if !self.in_scope(Scope::Button, &[n::P]) {
+                    self.insert_html(Tag::new(n::P));
+                }
+                self.close_p();
+            }
+            name if HEADINGS.contains(&name) => {
+                self.end_in_scope(Scope::Default, HEADINGS, None);
+            }
+            _ => self.any_other_end_tag(name),
+        }
+        None
+    }
+
+    fn any_other_end_tag(&mut self, name: Name) {
+        if !self.has_open(name) {
+            return;
+        }
+        for i in (0..self.open.len()).rev() {
+            if self.open[i].is(&[name]) {
+                self.generate_implied_end_tags(Some(name));
+                return self.pop_to(i);
+            }
+            if self.open[i].special {
+                return;
+            }
+        }
+    }
+
+    /// What most end tags do: close everything up to the element, if it is in scope.
+    fn end_in_scope(&mut self, scope: Scope, names: &[Name], keep: Option<Name>) -> bool {
+        let found = self.in_scope(scope, names);
+        if found {
+            self.generate_implied_end_tags(keep);
+            self.pop_until(names);
+        }
+        found
+    }
+
+    /// 13.2.6.4.8
+    fn text(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) | Token::Text(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Eof => {
+                self.pop();
+                self.mode = self.original_mode;
+                Some(token)
+            }
+            Token::End(_) => {
+                self.pop();
+                self.mode = self.original_mode;
+                None
+            }
+            // The tokenizer sends nothing else while it reads raw text.
+            _ => None,
+        }
+    }
+
+    fn in_table(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_table_text(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_caption(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_column_group(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_table_body(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_row(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_cell(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_template(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    /// 13.2.6.4.17
+    fn after_body(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(_) => self.in_body(token),
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note_in(self.open[0].node, token),
+            Token::Doctype(_) => None,
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::End(n::HTML) => {
+                if self.context.is_none() {
+                    self.mode = Mode::AfterAfterBody;
+                }
+                None
+            }
+            Token::Eof => None,
+            _ => {
+                self.mode = Mode::InBody;
+                Some(token)
+            }
+        }
+    }
+
+    fn in_frameset(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn after_frameset(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    /// 13.2.6.4.20
+    fn after_after_body(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note_in(DOCUMENT, token),
+            Token::Doctype(_) | Token::Space(_) => self.in_body(token),
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Eof => None,
+            _ => {
+                self.mode = Mode::InBody;
+                Some(token)
+            }
+        }
+    }
+
+    fn after_after_frameset(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+
+    fn in_foreign_content(&mut self, _: Token) -> Option<Token> {
+        todo!()
+    }
+}
