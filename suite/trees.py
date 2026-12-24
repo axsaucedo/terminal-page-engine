@@ -67,7 +67,7 @@ def short(dump):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pages", default=ROOT + "/tmp/refs/pages")
-    ap.add_argument("--engine", default=f"{shlex.quote(ROOT + '/target/release/page-engine')} serve {shlex.quote(ROOT)}")
+    ap.add_argument("--engine", default=shlex.quote(ROOT + "/target/release/page-engine"))
     ap.add_argument("--soup", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--show", type=int, default=3, help="print this many differences of each kind")
@@ -89,7 +89,7 @@ def main():
     }
     failed = False
     for kind, cases in kinds.items():
-        ours, theirs = ask_command(shlex.split(args.engine), "tree", cases), ask_browser("chromium", "tree", cases)
+        ours, theirs = ask_command(args.engine, "tree", cases), ask_browser("chromium", "tree", cases)
         differ = [(c, a, b) for c, a, b in zip(cases, ours, theirs) if a != b]
         second = ask_browser("firefox", "tree", [c for c, _, _ in differ]) if differ else []
         wrong = [d for d, f in zip(differ, second) if d[1] != f]

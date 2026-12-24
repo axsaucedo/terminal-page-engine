@@ -5,7 +5,7 @@
 The engine is asked as suite/parsing.py asks it, with {"kind": "tree"}. The damage is the same at every run.
 Source of truth: live Chromium, scripts off, on every check. Pages that are held back are only named by a number.
 """
-import argparse, collections, difflib, os, random, re, shlex, sys
+import argparse, collections, difflib, os, random, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/suite")
@@ -92,7 +92,7 @@ def cases(refs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--engine", default=ROOT + "/target/release/page-engine serve " + ROOT + "/tmp")
+    ap.add_argument("--engine", default=ROOT + "/target/release/page-engine")
     ap.add_argument("--refs", default=ROOT + "/tmp/refs")
     ap.add_argument("--fails", action="store_true", help="print the first lines that differ")
     args = ap.parse_args()
@@ -100,7 +100,7 @@ def main():
     truth = parsing.ask_browser("chromium", "tree", asked)
     browser = args.engine in ("chromium", "firefox")
     try:
-        answers = parsing.ask_browser(args.engine, "tree", asked) if browser else parsing.ask_command(shlex.split(args.engine), "tree", asked)
+        answers = parsing.ask_browser(args.engine, "tree", asked) if browser else parsing.ask_command(args.engine, "tree", asked)
     except OSError as error:
         print(f"the engine does not start: {error}", file=sys.stderr)
         answers = [None] * len(asked)
