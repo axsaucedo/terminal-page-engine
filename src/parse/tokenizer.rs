@@ -589,6 +589,10 @@ impl<'a> Tokenizer<'a> {
                     self.doctype = Doctype::default();
                     self.state = State::Doctype;
                 } else if self.input[self.pos..].starts_with("[CDATA[") {
+                    if !self.text.is_empty() {
+                        // The text before it can open an element, and then `foreign` is out of date. So it goes first.
+                        return Some(Token::Text(take(&mut self.text)));
+                    }
                     self.pos += "[CDATA[".len();
                     if self.foreign {
                         self.state = State::CdataSection;
