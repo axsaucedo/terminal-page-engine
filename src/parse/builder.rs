@@ -1200,6 +1200,23 @@ impl<'a> Builder<'a> {
                 self.frameset_ok = false;
             }
             n::IMAGE => return self.in_body_start(Tag { name: n::IMG, ..tag }),
+            n::TEXTAREA => {
+                self.skip_newline = true;
+                self.frameset_ok = false;
+                return self.insert_raw(tag, State::Rcdata);
+            }
+            n::XMP => {
+                self.close_p();
+                self.reconstruct_active();
+                self.frameset_ok = false;
+                return self.insert_raw(tag, State::Rawtext);
+            }
+            n::IFRAME => {
+                self.frameset_ok = false;
+                return self.insert_raw(tag, State::Rawtext);
+            }
+            n::NOEMBED => return self.insert_raw(tag, State::Rawtext),
+            n::NOSCRIPT if self.scripting => return self.insert_raw(tag, State::Rawtext),
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
