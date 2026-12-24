@@ -85,6 +85,8 @@ struct Open {
     name: Name,
     special: bool,
     html_integration_point: bool,
+    /// Every block start tag asks this, so it is kept and not searched for.
+    p_in_button_scope: bool,
 }
 
 impl Open {
@@ -676,7 +678,8 @@ impl<'a> Builder<'a> {
             }),
             _ => false,
         };
-        Some(Open { node, ns, name, special: is_special(ns, name), html_integration_point })
+        let special = is_special(ns, name);
+        Some(Open { node, ns, name, special, html_integration_point, p_in_button_scope: false })
     }
 
     fn count(&mut self, open: Open) -> &mut u32 {
@@ -697,7 +700,20 @@ impl<'a> Builder<'a> {
             if open.ns == Ns::Html {
                 *self.count(open) += 1;
             }
+            self.update_p_in_button_scope(index);
         }
+    }
+
+    fn update_p_in_button_scope(&mut self, from: usize) {
+        for i in from..self.open.len() {
+            let above = i > 0 && self.open[i - 1].p_in_button_scope;
+            let open = &mut self.open[i];
+            open.p_in_button_scope = open.is(&[n::P]) || above && !Scope::Button.ends_at(open);
+        }
+    }
+
+    fn has_p_in_button_scope(&self) -> bool {
+        self.current().is_some_and(|open| open.p_in_button_scope)
     }
 
     fn remove_open(&mut self, index: usize) {
@@ -705,6 +721,7 @@ impl<'a> Builder<'a> {
         if open.ns == Ns::Html {
             *self.count(open) -= 1;
         }
+        self.update_p_in_button_scope(index);
     }
 
     fn pop(&mut self) {
@@ -770,7 +787,7 @@ impl<'a> Builder<'a> {
     }
 
     fn close_p(&mut self) {
-        if self.in_scope(Scope::Button, &[n::P]) {
+        if self.has_p_in_button_scope() {
             self.generate_implied_end_tags(Some(n::P));
             self.pop_until(&[n::P]);
         }
@@ -1520,7 +1537,7 @@ impl<'a> Builder<'a> {
                 self.end_in_scope(Scope::Default, &[name], None);
             }
             n::P => {
-                if !self.in_scope(Scope::Button, &[n::P]) {
+                if !self.has_p_in_button_scope() {
                     self.insert_html(Tag::new(n::P));
                 }
                 self.close_p();
