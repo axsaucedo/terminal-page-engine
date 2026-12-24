@@ -80,6 +80,9 @@ def own_checks(o, sets):
     todo = {"no forbidden dependency": [here + "/forbidden.py", str(HERE)], "the look": [here + "/look.py", "check", py, here + "/look.py"]}
     if "tree" in sets:
         todo["trees of real, damaged and deep pages equal Chromium's"] = [here + "/trees.py", "--pages", str(o.data / "pages")]
+    if "url" in sets:
+        todo["pages open as in Chromium, and the commands keep their rules"] = [here + "/opening.py", "--pages", str(o.data / "pages")]
+        todo["the look of the help"] = [here + "/look.py", "check", DEFAULT, "--help"]
     if "layout" in sets:
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
     if not o.sets:  # a minute and a half, so only in the full form
