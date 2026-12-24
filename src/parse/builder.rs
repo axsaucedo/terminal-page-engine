@@ -1284,6 +1284,14 @@ impl<'a> Builder<'a> {
             | n::TH
             | n::THEAD
             | n::TR => {}
+            n::FRAMESET => {
+                if self.frameset_ok && self.open.len() > 1 && self.open[1].is(&[n::BODY]) {
+                    self.tree.detach(self.open[1].node);
+                    self.pop_to(1);
+                    self.insert_html(tag);
+                    self.mode = Mode::InFrameset;
+                }
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1786,12 +1794,62 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn in_frameset(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.18
+    fn in_frameset(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Text(text) => {
+                self.insert_text(&only_space(&text));
+                None
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Start(tag) => match tag.name {
+                n::HTML => self.in_body(Token::Start(tag)),
+                n::FRAMESET => {
+                    self.insert_html(tag);
+                    None
+                }
+                n::FRAME => {
+                    self.insert_void(tag);
+                    None
+                }
+                n::NOFRAMES => self.in_head(Token::Start(tag)),
+                _ => None,
+            },
+            Token::End(n::FRAMESET) if self.open.len() > 1 => {
+                self.pop();
+                if self.context.is_none() && !self.current_is(&[n::FRAMESET]) {
+                    self.mode = Mode::AfterFrameset;
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
-    fn after_frameset(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.19
+    fn after_frameset(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Space(text) => {
+                self.insert_text(&text);
+                None
+            }
+            Token::Text(text) => {
+                self.insert_text(&only_space(&text));
+                None
+            }
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note(token),
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Start(ref tag) if tag.name == n::NOFRAMES => self.in_head(token),
+            Token::End(n::HTML) => {
+                self.mode = Mode::AfterAfterFrameset;
+                None
+            }
+            _ => None,
+        }
     }
 
     /// 13.2.6.4.20
@@ -1808,8 +1866,16 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn after_after_frameset(&mut self, _: Token) -> Option<Token> {
-        todo!()
+    /// 13.2.6.4.21
+    fn after_after_frameset(&mut self, token: Token) -> Option<Token> {
+        match token {
+            Token::Comment(_) | Token::Instruction(..) => self.insert_note_in(DOCUMENT, token),
+            Token::Space(_) => self.in_body(token),
+            Token::Text(text) if text.contains(is_space) => self.in_body(Token::Space(only_space(&text))),
+            Token::Start(ref tag) if tag.name == n::HTML => self.in_body(token),
+            Token::Start(ref tag) if tag.name == n::NOFRAMES => self.in_head(token),
+            _ => None,
+        }
     }
 
     fn in_foreign_content(&mut self, _: Token) -> Option<Token> {
