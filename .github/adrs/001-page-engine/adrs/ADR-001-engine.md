@@ -21,12 +21,12 @@ What turns a page into boxes and pixels.
 
 **Results are kept.** The key is every input above, and all results for a box stay until the page is done. Results are shared and never copied or changed. Without this, nested flexboxes and grids cost exponential time.
 
-**Encodings.** The order is byte order mark, HTTP header, `meta` in the first 1,024 bytes, then windows-1252. UTF-8, UTF-16 and windows-1252 are our own code.
+**Encodings.** The order is byte order mark, HTTP header, a `meta` anywhere in the head, then the guess. For a page from a server the guess is windows-1252. For a local file and standard input it is UTF-8 if the bytes are valid UTF-8, else windows-1252, as in Chromium. UTF-8, UTF-16 and windows-1252 are our own code.
 
 **Hostile pages.**
 
 - Safe Rust, tree depth capped at 512. Each page is laid out on its own thread with a large fixed stack, and a panic there is caught.
 - The work limit is a count of layout calls, never time, so a busy machine changes no result. At the limit the program says so and exits 2. `serve` answers such a page, or one that panics, with `{"error": "..."}` and goes on.
 - No scripts, cookies or forms.
-- `/usr/bin/curl` runs with `-q` first, so that the owner's `.curlrc` is never read. Only http and https, also after a redirect. Limits: 10 seconds and 20 MB for each file, 10 redirects. The address stands after `--`.
+- `/usr/bin/curl` runs with `-q` first, so that the owner's `.curlrc` is never read. Only http and https, also after a redirect. Limits: 10 seconds for each whole file, 10 redirects, and 20 MB after unpacking, which also holds for local files and standard input. Our own address parser writes the address, and curl gets `-g`, so brackets and braces are only characters. A body shorter than promised is a failed load. Addresses with a name or password in them are refused, because version 1 has no logins. `meta` refresh is not followed. The address stands after `--`.
 - A page from the network never loads a local file. A local page may load from the network, as in a browser.
