@@ -304,6 +304,11 @@ impl<'a> Tokenizer<'a> {
         self.state = State::CharacterReference;
     }
 
+    fn emit_comment(&mut self) -> Option<Token> {
+        self.state = State::Data;
+        Some(Token::Comment(take(&mut self.comment)))
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -441,6 +446,102 @@ impl<'a> Tokenizer<'a> {
                 }
                 Some(_) => self.again(State::BeforeAttributeName),
                 None => return self.eof(),
+            },
+            State::BogusComment => match c {
+                Some('>') | None => return self.emit_comment(),
+                Some('\0') => self.comment.push(REPLACEMENT),
+                Some(c) => self.comment.push(c),
+            },
+            State::MarkupDeclarationOpen => {
+                self.pos = self.last;
+                self.comment.clear();
+                if self.eat("--") {
+                    self.state = State::CommentStart;
+                } else if self.eat("DOCTYPE") {
+                    self.doctype = Doctype::default();
+                    self.state = State::Doctype;
+                } else if self.input[self.pos..].starts_with("[CDATA[") {
+                    self.pos += "[CDATA[".len();
+                    if self.foreign {
+                        self.state = State::CdataSection;
+                    } else {
+                        self.comment.push_str("[CDATA[");
+                        self.state = State::BogusComment;
+                    }
+                } else {
+                    self.state = State::BogusComment;
+                }
+            }
+            State::CommentStart => match c {
+                Some('-') => self.state = State::CommentStartDash,
+                Some('>') => return self.emit_comment(),
+                _ => self.again(State::Comment),
+            },
+            State::CommentStartDash => match c {
+                Some('-') => self.state = State::CommentEnd,
+                Some('>') | None => return self.emit_comment(),
+                Some(_) => {
+                    self.comment.push('-');
+                    self.again(State::Comment);
+                }
+            },
+            State::Comment => match c {
+                Some('<') => {
+                    self.comment.push('<');
+                    self.state = State::CommentLessThan;
+                }
+                Some('-') => self.state = State::CommentEndDash,
+                Some('\0') => self.comment.push(REPLACEMENT),
+                Some(c) => {
+                    self.comment.push(c);
+                    copy_run(self.input, &mut self.pos, b"<-", &mut self.comment);
+                }
+                None => return self.emit_comment(),
+            },
+            State::CommentLessThan => match c {
+                Some('!') => {
+                    self.comment.push('!');
+                    self.state = State::CommentLessThanBang;
+                }
+                Some('<') => self.comment.push('<'),
+                _ => self.again(State::Comment),
+            },
+            State::CommentLessThanBang => match c {
+                Some('-') => self.state = State::CommentLessThanBangDash,
+                _ => self.again(State::Comment),
+            },
+            State::CommentLessThanBangDash => match c {
+                Some('-') => self.state = State::CommentLessThanBangDashDash,
+                _ => self.again(State::CommentEndDash),
+            },
+            State::CommentLessThanBangDashDash => self.again(State::CommentEnd),
+            State::CommentEndDash => match c {
+                Some('-') => self.state = State::CommentEnd,
+                Some(_) => {
+                    self.comment.push('-');
+                    self.again(State::Comment);
+                }
+                None => return self.emit_comment(),
+            },
+            State::CommentEnd => match c {
+                Some('>') | None => return self.emit_comment(),
+                Some('!') => self.state = State::CommentEndBang,
+                Some('-') => self.comment.push('-'),
+                Some(_) => {
+                    self.comment.push_str("--");
+                    self.again(State::Comment);
+                }
+            },
+            State::CommentEndBang => match c {
+                Some('-') => {
+                    self.comment.push_str("--!");
+                    self.state = State::CommentEndDash;
+                }
+                Some('>') | None => return self.emit_comment(),
+                Some(_) => {
+                    self.comment.push_str("--!");
+                    self.again(State::Comment);
+                }
             },
             _ => todo!(),
         }
