@@ -14,7 +14,7 @@ setup: $(PY) ## make the Python and the test data if they are missing (LISTS=dir
 
 $(PY):
 	python3 -m venv $(MAIN)/tmp/venv
-	$(PY) -m pip install --quiet playwright==1.65.2 pillow==13.0.0
+	$(PY) -m pip install --quiet playwright==1.65.2 pillow==13.0.0 || { rm -rf $(MAIN)/tmp/venv; echo "the Python packages could not be installed, so there is no tmp/venv"; exit 1; }
 	$(PY) -m playwright install chromium firefox
 
 test: ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
