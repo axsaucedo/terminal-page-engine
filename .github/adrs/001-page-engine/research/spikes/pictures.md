@@ -53,7 +53,7 @@ Our engine may still differ by a soft pixel at the edge of Ahem letters. That is
 | does so, and the exchanged colours must be right too | 144 |
 | makes every element a plain block (Chromium with a style that does this) | 222 |
 
-The page server exchanges green with red and black with blue in the styles, and the browsers draw that page as well. **A test counts only if both pictures are right.** This also needs no secret: an engine must read the colour from the page. The remaining 144 mostly take their colour from an image file, which the exchange does not touch.
+The page server exchanges green with red and black with blue in the styles, and the browsers draw that page as well. **A test counts only if both pictures are right.** This also needs no secret: an engine must read the colour from the page. The remaining 144 all name an image file, and the exchange does not touch those.
 
 Three more proposals:
 
