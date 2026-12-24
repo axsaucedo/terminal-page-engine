@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review: cache design</title>
+<style>
+:root { --ink: #1f2328; --line: #d0d7de; --soft: #f6f8fa; --accent: #0969da; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); font-family: system-ui, sans-serif; line-height: 1.6; }
+header { padding: 24px 32px; border-bottom: 1px solid var(--line); background: var(--soft); }
+header h1 { margin: 0; font-size: 24px; }
+main { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; padding: 24px 32px; }
+nav { position: sticky; top: 16px; align-self: start; }
+nav ul { list-style: none; margin: 0; padding: 0; }
+nav a { color: var(--accent); text-decoration: none; display: block; padding: 4px 0; }
+section { margin-bottom: 32px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.box { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: calc(4px + 1em); }
+.tag { display: inline-block; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+pre { background: var(--soft); padding: 16px; overflow-x: auto; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+</style>
+</head>
+<body>
+<header><h1>Review: cache design</h1><span class="tag">draft</span> <span class="tag">storage</span></header>
+<main>
+<nav><ul><li><a href="#summary">Summary</a></li><li><a href="#options">Options</a></li><li><a href="#risks">Risks and open points</a></li></ul></nav>
+<article>
+<section id="summary"><h2>Summary</h2><p>The proposal keeps recent results in memory and writes older ones to disk. It is simple and it works for the sizes we have today. The main open point is what happens when two processes write the same key.</p></section>
+<section id="options"><h2>Options</h2>
+<div class="grid">
+<div class="box"><strong>One file</strong><p>Easy to copy and to delete. Slow when it grows past a few hundred megabytes.</p></div>
+<div class="box"><strong>One file per key</strong><p>No locks for reading. Many small files, which some systems handle badly.</p></div>
+<div class="box"><strong>A small database</strong><p>Handles locks for us. One more thing to install and to learn.</p></div>
+</div>
+<pre><code>cache/
+  index.json
+  ab/ab12f0.bin    # first two letters of the hash
+  c9/c94e11.bin</code></pre></section>
+<section id="risks"><h2>Risks and open points</h2><ol><li>A crash between the two writes leaves a file without an entry.</li><li>Nobody has measured a cold start with a full cache.</li></ol></section>
+</article>
+</main>
+</body>
+</html>
