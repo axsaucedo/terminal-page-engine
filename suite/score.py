@@ -79,7 +79,7 @@ def own_checks(o, sets):
     py, here = sys.executable, str(HERE / "suite")
     todo = {"no forbidden dependency": [here + "/forbidden.py", str(HERE)], "the look": [here + "/look.py", "check", py, here + "/look.py"]}
     if "tree" in sets:
-        todo["trees of real, damaged and deep pages equal Chromium's"] = [here + "/trees.py"]
+        todo["trees of real, damaged and deep pages equal Chromium's"] = [here + "/trees.py", "--pages", str(o.data / "pages")]
     if "layout" in sets:
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
     if not o.sets:  # a minute and a half, so only in the full form
