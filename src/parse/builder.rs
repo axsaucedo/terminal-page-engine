@@ -966,6 +966,17 @@ impl<'a> Builder<'a> {
                 }
                 self.insert_html(tag);
             }
+            n::PRE | n::LISTING => {
+                self.close_p();
+                self.insert_html(tag);
+                self.skip_newline = true;
+                self.frameset_ok = false;
+            }
+            n::PLAINTEXT => {
+                self.close_p();
+                self.insert_html(tag);
+                self.tokens.state = State::Plaintext;
+            }
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
