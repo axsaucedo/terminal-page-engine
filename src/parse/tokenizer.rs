@@ -330,6 +330,44 @@ impl<'a> Tokenizer<'a> {
         self.state = state;
     }
 
+    /// The end tag open state of RCDATA, RAWTEXT and the two kinds of script data.
+    fn raw_end_tag_open(&mut self, c: Option<char>, name_state: State, home: State) {
+        if c.is_some_and(|c| c.is_ascii_alphabetic()) {
+            self.start_tag(true);
+            self.buffer.clear();
+            self.again(name_state);
+        } else {
+            self.text.push_str("</");
+            self.again(home);
+        }
+    }
+
+    /// The end tag name state of the same four. If it is not the right end tag, all of it was text.
+    fn raw_end_tag_name(&mut self, c: Option<char>, home: State) -> Option<Token> {
+        let appropriate = self.tag.name == self.last_start && !self.last_start.is_empty();
+        match c {
+            Some(space!()) if appropriate => self.state = State::BeforeAttributeName,
+            Some('/') if appropriate => self.state = State::SelfClosingStartTag,
+            Some('>') if appropriate => return self.emit_tag(),
+            Some(c) if c.is_ascii_alphabetic() => {
+                self.tag.name.push(c.to_ascii_lowercase());
+                self.buffer.push(c);
+            }
+            _ => {
+                self.text.push_str("</");
+                self.text.push_str(&self.buffer);
+                self.again(home);
+            }
+        }
+        None
+    }
+
+    /// A character of text in a state where a NUL is replaced, and all like it up to the next stop.
+    fn text_run(&mut self, c: char, stops: &[u8]) {
+        self.text.push(if c == '\0' { REPLACEMENT } else { c });
+        copy_run(self.input, &mut self.pos, stops, &mut self.text);
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -655,6 +693,35 @@ impl<'a> Tokenizer<'a> {
                 Some('>') | None => return self.emit_doctype(false),
                 Some(_) => {}
             },
+            State::Rcdata => match c {
+                Some('&') => self.reference_in(State::Rcdata),
+                Some('<') => self.state = State::RcdataLessThan,
+                Some(c) => self.text_run(c, b"&<"),
+                None => return self.eof(),
+            },
+            State::Rawtext => match c {
+                Some('<') => self.state = State::RawtextLessThan,
+                Some(c) => self.text_run(c, b"<"),
+                None => return self.eof(),
+            },
+            State::RcdataLessThan => match c {
+                Some('/') => self.state = State::RcdataEndTagOpen,
+                _ => {
+                    self.text.push('<');
+                    self.again(State::Rcdata);
+                }
+            },
+            State::RcdataEndTagOpen => self.raw_end_tag_open(c, State::RcdataEndTagName, State::Rcdata),
+            State::RcdataEndTagName => return self.raw_end_tag_name(c, State::Rcdata),
+            State::RawtextLessThan => match c {
+                Some('/') => self.state = State::RawtextEndTagOpen,
+                _ => {
+                    self.text.push('<');
+                    self.again(State::Rawtext);
+                }
+            },
+            State::RawtextEndTagOpen => self.raw_end_tag_open(c, State::RawtextEndTagName, State::Rawtext),
+            State::RawtextEndTagName => return self.raw_end_tag_name(c, State::Rawtext),
             _ => todo!(),
         }
         None
