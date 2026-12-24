@@ -226,10 +226,11 @@ def checks(o, folder, site, tab):
     shows("-- ends the options", ["text", "--", put("--width", "<p>dashes")], "dashes\n")
     shows("what is left out", ["text", "-"], "a\tb[31m\nno script\n", stdin=b"<title>t</title><style>s</style><script>s</script><template>t</template><!--c--><pre>a\tb\x1b[31m\x07</pre><noscript>no script</noscript>")
     fails("a missing file", ["text", "gone.html"], "gone.html")
-    check(RULE, "a missing page is no web address", "https" not in run("text", "gone.html")[2])
+    check(RULE, "a missing page is no web address", "http" not in run("text", "gone.html#x")[2])
     fails("a folder", ["text", "new"], "new")
     fails("a web address without a scheme", ["text", "example.com/a.html"], "https://example.com/a.html")
     fails("a local server without a scheme", ["text", "localhost:8000/a"], "http://localhost:8000/a")
+    fails("a numeric address without a scheme", ["text", "[::1]:8000/a"], "http://[::1]:8000/a")
     fails("another scheme", ["text", "ftp://example.com/"], "ftp")
 
     # The command line.

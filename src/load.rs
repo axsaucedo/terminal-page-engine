@@ -156,6 +156,9 @@ fn file_path(url: &Url) -> Result<PathBuf, String> {
 
 /// The whole address, if this looks like one that lacks its scheme.
 fn web_address(text: &str) -> Option<String> {
+    if text.starts_with('[') && url::parse(&format!("http://{text}"), None).is_some() {
+        return Some(format!("http://{text}"));
+    }
     let end = text.find(['/', '?', '#']).unwrap_or(text.len());
     let (host, port) = text[..end].split_once(':').unwrap_or((&text[..end], ""));
     let is_name = host.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '-'));
@@ -165,7 +168,7 @@ fn web_address(text: &str) -> Option<String> {
     let last = host.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let is_number = host.split('.').count() == 4 && host.split('.').all(|part| part.parse::<u8>().is_ok());
     let is_local = is_number || host.eq_ignore_ascii_case("localhost");
-    let is_file = end == text.len() && port.is_empty() && kind_of_ending(&last).is_some();
+    let is_file = !text[end..].starts_with('/') && port.is_empty() && kind_of_ending(&last).is_some();
     let is_domain = host.contains('.') && last.len() > 1 && last.chars().all(char::is_alphabetic) && !is_file;
     (is_local || is_domain).then(|| format!("{}://{text}", if is_local { "http" } else { "https" }))
 }
