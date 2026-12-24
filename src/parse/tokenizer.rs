@@ -368,6 +368,21 @@ impl<'a> Tokenizer<'a> {
         copy_run(self.input, &mut self.pos, stops, &mut self.text);
     }
 
+    /// The double escape start and end states: the word "script" after the tag opener changes the level.
+    fn double_escape(&mut self, c: Option<char>, if_script: State, otherwise: State) {
+        match c {
+            Some(c @ (space!() | '/' | '>')) => {
+                self.text.push(c);
+                self.state = if self.buffer == "script" { if_script } else { otherwise };
+            }
+            Some(c) if c.is_ascii_alphabetic() => {
+                self.text.push(c);
+                self.buffer.push(c.to_ascii_lowercase());
+            }
+            _ => self.again(otherwise),
+        }
+    }
+
     /// One turn of the state machine.
     fn step(&mut self) -> Option<Token> {
         let c = self.consume();
@@ -722,6 +737,119 @@ impl<'a> Tokenizer<'a> {
             },
             State::RawtextEndTagOpen => self.raw_end_tag_open(c, State::RawtextEndTagName, State::Rawtext),
             State::RawtextEndTagName => return self.raw_end_tag_name(c, State::Rawtext),
+            State::ScriptData => match c {
+                Some('<') => self.state = State::ScriptDataLessThan,
+                Some(c) => self.text_run(c, b"<"),
+                None => return self.eof(),
+            },
+            State::ScriptDataLessThan => match c {
+                Some('/') => self.state = State::ScriptDataEndTagOpen,
+                Some('!') => {
+                    self.text.push_str("<!");
+                    self.state = State::ScriptDataEscapeStart;
+                }
+                _ => {
+                    self.text.push('<');
+                    self.again(State::ScriptData);
+                }
+            },
+            State::ScriptDataEndTagOpen => self.raw_end_tag_open(c, State::ScriptDataEndTagName, State::ScriptData),
+            State::ScriptDataEndTagName => return self.raw_end_tag_name(c, State::ScriptData),
+            State::ScriptDataEscapeStart => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataEscapeStartDash;
+                }
+                _ => self.again(State::ScriptData),
+            },
+            State::ScriptDataEscapeStartDash => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataEscapedDashDash;
+                }
+                _ => self.again(State::ScriptData),
+            },
+            State::ScriptDataEscaped => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataEscapedDash;
+                }
+                Some('<') => self.state = State::ScriptDataEscapedLessThan,
+                Some(c) => self.text_run(c, b"-<"),
+                None => return self.eof(),
+            },
+            State::ScriptDataEscapedDash => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataEscapedDashDash;
+                }
+                _ => self.again(State::ScriptDataEscaped),
+            },
+            State::ScriptDataEscapedDashDash => match c {
+                Some('-') => self.text.push('-'),
+                Some('>') => {
+                    self.text.push('>');
+                    self.state = State::ScriptData;
+                }
+                _ => self.again(State::ScriptDataEscaped),
+            },
+            State::ScriptDataEscapedLessThan => match c {
+                Some('/') => self.state = State::ScriptDataEscapedEndTagOpen,
+                Some('a'..='z' | 'A'..='Z') => {
+                    self.buffer.clear();
+                    self.text.push('<');
+                    self.again(State::ScriptDataDoubleEscapeStart);
+                }
+                _ => {
+                    self.text.push('<');
+                    self.again(State::ScriptDataEscaped);
+                }
+            },
+            State::ScriptDataEscapedEndTagOpen => {
+                self.raw_end_tag_open(c, State::ScriptDataEscapedEndTagName, State::ScriptDataEscaped)
+            }
+            State::ScriptDataEscapedEndTagName => return self.raw_end_tag_name(c, State::ScriptDataEscaped),
+            State::ScriptDataDoubleEscapeStart => {
+                self.double_escape(c, State::ScriptDataDoubleEscaped, State::ScriptDataEscaped)
+            }
+            State::ScriptDataDoubleEscaped => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataDoubleEscapedDash;
+                }
+                Some('<') => {
+                    self.text.push('<');
+                    self.state = State::ScriptDataDoubleEscapedLessThan;
+                }
+                Some(c) => self.text_run(c, b"-<"),
+                None => return self.eof(),
+            },
+            State::ScriptDataDoubleEscapedDash => match c {
+                Some('-') => {
+                    self.text.push('-');
+                    self.state = State::ScriptDataDoubleEscapedDashDash;
+                }
+                _ => self.again(State::ScriptDataDoubleEscaped),
+            },
+            State::ScriptDataDoubleEscapedDashDash => match c {
+                Some('-') => self.text.push('-'),
+                Some('>') => {
+                    self.text.push('>');
+                    self.state = State::ScriptData;
+                }
+                _ => self.again(State::ScriptDataDoubleEscaped),
+            },
+            State::ScriptDataDoubleEscapedLessThan => match c {
+                Some('/') => {
+                    self.buffer.clear();
+                    self.text.push('/');
+                    self.state = State::ScriptDataDoubleEscapeEnd;
+                }
+                _ => self.again(State::ScriptDataDoubleEscaped),
+            },
+            State::ScriptDataDoubleEscapeEnd => {
+                self.double_escape(c, State::ScriptDataEscaped, State::ScriptDataDoubleEscaped)
+            }
             _ => todo!(),
         }
         None
