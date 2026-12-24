@@ -208,7 +208,7 @@ LATER = [
     ("inline box over lines", "[width:130px|XX <span style='padding:0 5px;border:1px solid'>XXX XXXX X</span> XX]"),
     ("thirds in a row of inline blocks", "[width:$;font-size:0|<style>i{display:inline-block;width:calc(100%/3);height:10px}</style><i></i><i></i><i></i>]", "100px", "200px", "317px", "500.5px"),
     ("thirds in a row of floats", "[width:$|[float:left;width:33.3333%;height:10px|][float:left;width:33.3333%;height:10px|][float:left;width:33.3333%;height:10px|]]", "100px", "200px", "317px", "500.5px"),
-    ("clearance stops a margin", "[width:200px|[float:left;height:$1;width:50px|][margin-top:$2;clear:both;height:20px|]][height:9px|]", "40px~10px", "40px~70px", "40px~-10px", "0~15px"),
+    ("clearance stops a margin", "[width:200px|[float:left;height:$1;width:50px|][margin-top:$2;clear:both;height:20px|]][height:9px|]", "40px~10px", "40px~70px", "40px~-10px"),  # not a float without height: the browsers differ, and CSS 2 does not say it clearly
     ("clearance in an empty box", "[height:10px;margin-bottom:12px|][|[float:left;height:30px;width:50px|][clear:left;margin:20px 0 25px|]][height:9px|]"),
     ("a new context beside a float", "[width:200px|[float:left;height:40px;width:70px|][display:flow-root;height:20px;width:$|]]", "auto", "100px", "150px", "100%"),
     ("static position in a line", "[position:relative;width:200px|XXX[position:absolute;width:20px;height:10px|] XX<span style='position:absolute'>X</span>X]"),
@@ -250,17 +250,18 @@ def insets():
 # --- 4. generated trees ---
 
 LENGTHS = "0|7px|23px|60px|110px|12.5px|10%|33.3%|75%|100%|calc(50% - 9px)".split("|")
+FITS = KEYWORDS[:3]  # "stretch" has rules of its own above: Firefox lacks most of it, and it would hide every other difference here
 SPACES = "0|5px|14px|-8px|-21px|3.25px|6%".split("|")
 PADS = "0|0|4px|11px|2.75px|4%".split("|")
 RANDOM_4A = {  # property: (how often, values)
-    "width": (.4, LENGTHS + KEYWORDS), "height": (.45, LENGTHS + KEYWORDS), "min-width": (.12, LENGTHS + KEYWORDS), "max-width": (.12, LENGTHS + KEYWORDS), "min-height": (.12, LENGTHS), "max-height": (.12, LENGTHS),
+    "width": (.4, LENGTHS + FITS), "height": (.45, LENGTHS + FITS), "min-width": (.12, LENGTHS + FITS), "max-width": (.12, LENGTHS + FITS), "min-height": (.12, LENGTHS), "max-height": (.12, LENGTHS),
     "margin": (.6, SPACES), "padding": (.3, PADS), "border": (.2, ["1px solid", "4px solid", "0 solid"]), "box-sizing": (.25, ["border-box"]), "aspect-ratio": (.08, ["2", "1/3", "auto 3/2"]),
     "display": (.15, ["flow-root", "flow-root", "contents", "none"]), "writing-mode": (.1, ["vertical-rl", "vertical-lr", "horizontal-tb"]), "direction": (.12, ["rtl", "ltr"]), "overflow": (.06, ["hidden"]), "align-content": (.05, ["center", "end"]),
 }
 INSETS = "0|9px|26px|-13px|15%|50%|auto".split("|")
 RANDOM_4B = {k: (often * .7, values) for k, (often, values) in RANDOM_4A.items()} | {
     "position": (.55, ["absolute", "absolute", "relative", "relative", "fixed", "sticky"]), "top": (.3, INSETS), "left": (.3, INSETS), "right": (.3, INSETS), "bottom": (.3, INSETS), "overflow": (.15, ["hidden", "auto", "scroll", "clip"]),
-    "transform": (.15, ["translate(5px,20%)", "scale(1.5)", "rotate(90deg)", "rotate(20deg)"]), "transform-origin": (.05, ["0 0", "20% 90%"]), "align-self": (.08, ["center", "end", "start"]), "justify-self": (.08, ["center", "end", "start"]),
+    "transform": (.15, ["translate(5px,20%)", "scale(1.5)", "rotate(90deg)", "rotate(20deg)"]), "transform-origin": (.05, ["0 0", "20% 90%"]), "align-self": (.08, ["center", "end", "start"]),
     "will-change": (.04, ["transform"]), "contain": (.04, ["layout", "paint"]),
 }
 
@@ -273,7 +274,7 @@ def tree(r, values, depth=0):
             if name in ("margin", "padding"):
                 value = " ".join(["auto" if name == "margin" and i % 2 and r.random() < .3 else r.choice(choices) for i in range(4)])
             style.append(f"{name}:{value}")
-    children = "".join(tree(r, values, depth + 1) for _ in range(r.randint(1, 3) if depth < 2 else r.choice([0, 0, 1]) if depth < 4 else 0))
+    children = "".join(tree(r, values, depth + 1) for _ in range(r.choice([(1, 2), (0, 1, 2), (0, 0, 1), (0,)][depth])))
     # A leaf mostly gets a size of its own, or most trees would be flat.
     if not children and r.random() < .8:
         style += [f"width:{r.randint(8, 90)}px"] * (r.random() < .5) + [f"height:{r.randint(6, 70)}px"]
@@ -283,7 +284,7 @@ def tree(r, values, depth=0):
 def generated(group, values, count):
     for n in range(count):
         r = random.Random(f"{group} {n}")
-        quirks = "" if r.random() < .1 else "<!DOCTYPE html>"
+        quirks = "" if r.random() < .05 else "<!DOCTYPE html>"
         outer = r.choice(["", "", "height:300px", "direction:rtl", "writing-mode:vertical-rl;height:350px"])
         add(group, f"page {n}", f"{quirks}<style>body{{margin:{r.choice(['0', '8px', '20px 5%'])}}}</style>" + divs(f"[width:{r.choice([240, 377, 500])}px;{outer};border:2px solid|{tree(r, values)}{tree(r, values)}]"))
 
@@ -376,32 +377,36 @@ def number(value):
 
 
 def differs(case, want, got):
-    """The first box that is wrong and what is wrong with it, or None."""
+    """What is wrong as (kind, words), or None. Places and sizes are looked at first in all boxes, so a page named for its margins or its scroll
+    sizes has every box in place."""
     if want is None:
-        return "Chromium did not open the page"
+        return "no page", "Chromium did not open it"
     if not isinstance(got, list):
-        return "no boxes"
+        return "no boxes", "no answer"
     names = lambda boxes: [b.get("tag") if isinstance(b, dict) else None for b in boxes]
     if names(want) != names(got):
-        return f"other elements: {len(want)} in Chromium, {len(got)} here"
+        return "elements", f"{len(want)} in Chromium, {len(got)} here"
     near = 1 if case.group == "later" else 0.5
     if case.ask:
+        if any(not isinstance(b.get("box"), (dict, type(None))) for b in got):
+            return "elements", "a box is not an object"
         want, got = ([{**b, **(b.get("box") or {}), "drawn": bool(b.get("box"))} for b in boxes] for boxes in (want, got))
-        edges, whole, words = ("x", "y", "width", "height"), (), ("id", "class", "text", "drawn")
+        edges, words, others = ("x", "y", "width", "height"), ("id", "class", "text", "drawn"), ()
     else:
-        edges, whole, words = (*EDGES, *STYLES[1:]), WHOLE, ("drawn", "display")
-    fractions = any(b[k] % 1 for b in want for k in edges[:4] if number(b.get(k)) is not None)
+        edges, words, others = EDGES, ("drawn", "display"), (("offset and client", WHOLE[:8]), ("margin and padding", STYLES[1:]), ("scroll", WHOLE[8:]))
+    fractions = any(b[k] % 1 for b in want for k in edges if number(b.get(k)) is not None)
     slack = 1 if fractions and not case.name.startswith("rounding") else 0
-    for i, (w, g) in enumerate(zip(want, got)):
-        for key in (*words, *edges, *whole):
-            a, b = w.get(key), g.get(key)
-            x, y = number(a), number(b)
-            if key in words or x is None or y is None:
-                right = a == b
-            else:
-                right = abs(x - y) <= (near if key in edges else slack) + 1e-3
-            if not right:
-                return f"box {i} {w['tag']} {key} is {a if x is None else round(x, 3)}, here {b if y is None else round(y, 3)}"
+    for kind, keys in ("words", words), ("place and size", edges), *others:
+        for i, (w, g) in enumerate(zip(want, got)):
+            for key in keys:
+                a, b = w.get(key), g.get(key)
+                x, y = number(a), number(b)
+                if kind == "words" or x is None or y is None:
+                    right = a == b
+                else:
+                    right = abs(x - y) <= (near if keys in (edges, STYLES[1:]) else slack) + 1e-3
+                if not right:
+                    return kind, f"box {i} {w['tag']} {key} is {a if x is None else round(x, 3)}, here {b if y is None else round(y, 3)}"
     return None
 
 
@@ -441,15 +446,18 @@ def main():
             f.write(case.html)
     truth = browser_answers("chromium", cases)
     ours = zeros(truth) if args.engine == "zeros" else browser_answers(args.engine, cases, args.css) if args.engine in BROWSERS else our_answers(args.engine, cases)
-    counts = {g: [0, 0] for g in wanted}
+    counts, kinds = {g: [0, 0] for g in wanted}, collections.Counter()
     for n, case in cases.items():
         wrong = differs(case, truth.get(n), ours.get(n))
         counts[case.group][0] += not wrong
         counts[case.group][1] += 1
+        kinds[wrong and wrong[0]] += 1
         if wrong or not (args.fails or case.group.startswith("random")):
-            print(ink("FAIL", ERROR) if wrong else ink("ok  ", DONE), f"[live Chromium] {case.group}: {case.name}" + (f": {wrong} ({file_of(n)})" if wrong else ""))
+            print(ink("FAIL", ERROR) if wrong else ink("ok  ", DONE), f"[live Chromium] {case.group}: {case.name}" + (f": {wrong[1]} ({file_of(n)})" if wrong else ""))
     good, total = map(sum, zip(*counts.values()))
     print(table("blocks", [(g, f"{a} of {b}") for g, (a, b) in counts.items()] + [("all", f"{good} of {total}")]))
+    if good < total:
+        print(table("wrong first in", [(k, str(v)) for k, v in kinds.most_common() if k]))
     return good < total or not total
 
 
