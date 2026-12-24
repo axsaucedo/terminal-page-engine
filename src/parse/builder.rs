@@ -319,6 +319,10 @@ const QUIRKS_PUBLIC_IDS: &[&str] = &[
     "-//WebTechs//DTD Mozilla HTML//",
 ];
 
+fn is_hidden_input(tag: &Tag) -> bool {
+    tag.attrs.iter().any(|attr| attr.name == n::TYPE && attr.value.eq_ignore_ascii_case("hidden"))
+}
+
 struct Builder<'a> {
     tree: Tree,
     tokens: Tokenizer<'a>,
@@ -1170,6 +1174,32 @@ impl<'a> Builder<'a> {
                 self.active.push(None);
                 self.frameset_ok = false;
             }
+            n::AREA | n::BR | n::EMBED | n::IMG | n::KEYGEN | n::WBR => {
+                self.reconstruct_active();
+                self.insert_void(tag);
+                self.frameset_ok = false;
+            }
+            n::INPUT => {
+                if self.context.is_some_and(|context| context.is(&[n::SELECT])) {
+                    return None;
+                }
+                if self.in_scope(Scope::Default, &[n::SELECT]) {
+                    self.pop_until(&[n::SELECT]);
+                }
+                self.reconstruct_active();
+                self.frameset_ok &= is_hidden_input(&tag);
+                self.insert_void(tag);
+            }
+            n::PARAM | n::SOURCE | n::TRACK => self.insert_void(tag),
+            n::HR => {
+                self.close_p();
+                if self.in_scope(Scope::Default, &[n::SELECT]) {
+                    self.generate_implied_end_tags(None);
+                }
+                self.insert_void(tag);
+                self.frameset_ok = false;
+            }
+            n::IMAGE => return self.in_body_start(Tag { name: n::IMG, ..tag }),
             _ => {
                 self.reconstruct_active();
                 self.insert_html(tag);
@@ -1265,6 +1295,7 @@ impl<'a> Builder<'a> {
                     self.clear_active_to_marker();
                 }
             }
+            n::BR => return self.in_body_start(Tag::new(n::BR)),
             _ => self.any_other_end_tag(name),
         }
         None
