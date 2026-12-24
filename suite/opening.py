@@ -5,7 +5,7 @@
 Every check names its source of truth. CHROMIUM is Chromium 159 run live on the same address with scripts off: the words of its tree, without
 white space, and the style sheets it asks for. CURL is /usr/bin/curl on the same address. RULE is only our own rule, ADR-001 or ADR-002.
 """
-import argparse, collections, gzip, http.server, os, pathlib, subprocess, sys, tempfile, threading, time, urllib.parse
+import argparse, collections, gzip, http.server, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse
 
 from engine import DATA, DEFAULT, HERE, Server
 
@@ -28,8 +28,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     """Files from the folder of the check, and the answers in ROUTES: status, headers and body, or a function that writes to the client."""
     routes, asked = {}, []
 
+    def log_request(self, code="-", size="-"):
+        self.asked.append((self.path, int(code)))
+
     def do_GET(self):
-        self.asked.append(self.path)
         answer = self.routes.get(self.path)
         if answer is None:
             return super().do_GET()
@@ -47,7 +49,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def squeeze(text):
-    return "".join(text.split())
+    """Without white space, and without the control characters that the command leaves out."""
+    return re.sub(r"[\s\0-\x1f\x7f-\x9f]", "", text)
 
 
 def bare(url):
@@ -90,20 +93,16 @@ def checks(o, folder, site, tab):
         check(truth, name, code == 0 and out == text and all(w in err for w in warned) and bool(err) == bool(warned), (args, code, out[:300], err))
 
     def like_chromium(name, address, *args):
-        """The same words, and the same style sheets asked for by the links of the page."""
-        sheets = set()
-        note = lambda request: request.resource_type == "stylesheet" and sheets.add(request.url)
-        tab.on("request", note)
+        """The same words, and the same style sheets for the links of the page. One that is missing has no sheet in Chromium."""
         tab.goto(address)
-        tab.wait_for_load_state()
-        tab.remove_listener("request", note)
         theirs = tab.evaluate(WORDS, LEFT_OUT)
+        sheets = tab.evaluate("[...document.styleSheets].filter(s => s.href && !s.ownerNode.relList.contains('alternate')).map(s => s.href)")
         Handler.asked.clear()
         code, ours, err = run("text", *(args or [address]))
         check(CHROMIUM, name + ", the words", code == 0 and squeeze(ours) == squeeze(theirs), (code, err, first_difference(squeeze(ours), squeeze(theirs))))
         if address.startswith("http"):
-            local = {bare(s) for s in sheets if s.startswith(site)}
-            check(CHROMIUM, name + ", the style sheets", local == {bare(a) for a in Handler.asked[1:]}, (local, Handler.asked))
+            theirs, ours = {bare(s) for s in sheets}, {bare(path) for path, _ in Handler.asked} - {bare(address), bare(tab.url)}
+            check(CHROMIUM, name + ", the style sheets", ours == theirs, (ours ^ theirs, Handler.asked))
 
     def put(name, content):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -187,7 +186,7 @@ def checks(o, folder, site, tab):
     routes["/spy"] = 200, html, f"<link rel=stylesheet href='{(folder / 'secret.css').as_uri()}'><p>x".encode()
     put("secret.css", "p{}")
     shows("a page from the network names a local file", ["text", site + "/spy"], "x\n", "secret.css")
-    routes["/braces/{a,b}[1-3]"] = 200, html, b"braces"
+    routes["/braces/%7Ba,b%7D[1-3]"] = 200, html, b"braces"
     shows("braces are only characters", ["text", site + "/braces/{a,b}[1-3]"], "braces\n")
     routes["/base"] = 200, html, b"<base href=/new/x/><link rel='alternate stylesheet' href=no.css><link rel=stylesheet href=../there.css><link rel=stylesheet type=text/x href=no2.css><template><link rel=stylesheet href=no3.css></template>"
     like_chromium("which links are style sheets", site + "/base")
