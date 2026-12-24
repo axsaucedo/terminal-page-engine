@@ -5,17 +5,20 @@
 Source of truth: published test data. html5lib-tests/tokenizer, WPT html/syntax/parsing/resources/*.dat and
 WPT url/resources/urltestdata.json, all under --refs. The engine never sees an expected answer.
 
-A command engine is started once per case, so that a crash or a hang costs one case. The input is on stdin:
+A command engine is one process for all cases. It reads one JSON request per line and answers each with one line of JSON:
 
-  CMD tokens [--state "RCDATA state"] [--last-start-tag xmp]   one JSON array per token and line, as in html5lib-tests
-  CMD tree [--fragment "svg path"] [--scripting]               the #document dump of the .dat files, "| <html>" and on
-  CMD url [--base URL]                                         one JSON object, href and its parts, or the word failure
+  {"kind": "tokens", "input": "...", "state": "RCDATA state", "last-start-tag": "xmp"}   a list of tokens, as in html5lib-tests
+  {"kind": "tree", "input": "...", "fragment": "svg path", "scripting": true}            the #document dump of the .dat files as a string
+  {"kind": "url", "input": "...", "base": "..."}                                         an object with href and its parts, or "failure"
+
+Keys that a case does not need are left out. On a crash, a hang or a line that is not JSON the case fails and the engine is started again.
 """
-import argparse, collections, glob, json, os, re, shlex, subprocess, sys
-from concurrent.futures import ThreadPoolExecutor
+import argparse, collections, glob, json, os, re, shlex, subprocess, sys, threading
 
 Case = collections.namedtuple("Case", "id input options expected")
 SECTIONS = "#description #data #errors #new-errors #document-fragment #script-on #script-off #document".split()
+TIMEOUT = 10  # seconds an engine gets for one case
+UNASKED = object()  # a browser cannot answer this case
 URL_KEYS = "href origin protocol username password host hostname port pathname search hash".split()
 
 
@@ -90,32 +93,54 @@ def url_cases(refs):
 
 def verdict(kind, case, output):
     """True, False, or None if this engine cannot be asked the question."""
-    if output is None:
+    if output is UNASKED:
         return None
     try:
         if kind == "tokens":
-            return join_text([json.loads(line) for line in output.split("\n") if line]) == case.expected
-        if kind == "tree":
-            return output.removesuffix("\n") == case.expected
-        if case.expected == "failure" or output.strip() == "failure":
-            return output.strip() == case.expected
-        got = json.loads(output)
-        return all(got.get(k) == v for k, v in case.expected.items())
-    except (ValueError, TypeError, AttributeError, LookupError):
+            return join_text(output) == case.expected
+        if kind == "tree" or "failure" in (case.expected, output):
+            return output == case.expected
+        return all(output.get(k) == v for k, v in case.expected.items())
+    except (TypeError, AttributeError, LookupError):
         return False
 
 
 def ask_command(command, kind, cases):
-    def one(case):
-        args = [a for k, v in case.options.items() for a in (["--" + k] if v is True else ["--" + k, v])]
-        try:
-            # surrogatepass: four tokenizer cases hold half of a pair, which plain UTF-8 cannot carry.
-            r = subprocess.run([*command, kind, *args], input=case.input.encode("utf-8", "surrogatepass"), capture_output=True, timeout=10)
-        except subprocess.TimeoutExpired:
-            return "timeout"
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else f"exit {r.returncode}"
-    with ThreadPoolExecutor(2) as pool:  # the machine is shared with other runs
-        return list(pool.map(one, cases))
+    out, process, silent = [], None, 0
+    for case in cases:
+        request = json.dumps({"kind": kind, "input": case.input, **case.options}).encode() + b"\n"
+        answer = None
+        # A timeout on a busy machine is asked once more, of a fresh process, before it counts.
+        for attempt in range(2):
+            if silent >= 20:
+                break  # an engine that never answers is not started thousands of times
+            if process is None:
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            timer = threading.Timer(TIMEOUT, process.kill)
+            timer.start()
+            try:
+                process.stdin.write(request)
+                process.stdin.flush()
+                answer, silent = json.loads(process.stdout.readline()), 0
+                break
+            except (OSError, ValueError):
+                silent += 1
+                hung = timer.finished.is_set()
+                process = stop(process)
+                print(f"no result: {case.id} {'timeout' if hung else 'crash or bad line'}", file=sys.stderr)
+                if not hung:
+                    break
+            finally:
+                timer.cancel()
+        out.append(answer)
+    stop(process)
+    return out
+
+
+def stop(process):
+    if process:
+        process.kill()
+        process.communicate()
 
 
 # A browser has no way to ask for its tokens. In a fragment the context element sets the tokenizer's first state,
@@ -156,7 +181,7 @@ async ([kind, cases]) => {
       if (!STATE[o.state] || o["last-start-tag"]) return null;
       const el = context(STATE[o.state]);
       el.innerHTML = input;
-      return [...el.childNodes].map(c => JSON.stringify([c.nodeType == 3 ? "Character" : c.nodeType == 8 ? "Comment" : "other", c.data ?? ""])).join("\n");
+      return [...el.childNodes].map(c => [c.nodeType == 3 ? "Character" : c.nodeType == 8 ? "Comment" : "other", c.data ?? ""]);
     },
     async tree(input, o) {
       if (o.fragment) {
@@ -180,7 +205,7 @@ async ([kind, cases]) => {
     async url(input, o) {
       let u;
       try { u = new URL(input, o.base); } catch { return "failure"; }
-      return JSON.stringify(Object.fromEntries(%s.map(k => [k, u[k]])));
+      return Object.fromEntries(%s.map(k => [k, u[k]]));
     },
   };
   const out = [];
@@ -204,7 +229,7 @@ def ask_browser(name, kind, cases):
         browser.close()
     if kind == "tokens":
         readable = lambda c: all(t[0] in ("Character", "Comment") and "\0" not in t[1] for t in c.expected)
-        out = [o if readable(c) else None for c, o in zip(cases, out)]
+        out = [o if readable(c) and o is not None else UNASKED for c, o in zip(cases, out)]
     return out
 
 
