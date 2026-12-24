@@ -83,6 +83,8 @@ def own_checks(o, sets):
     if "url" in sets:
         todo["pages open as in Chromium, and the commands keep their rules"] = [here + "/opening.py", "--pages", str(o.data / "pages")]
         todo["the look of the help"] = [here + "/look.py", "check", DEFAULT, "--help"]
+    if "style" in sets:
+        todo["computed styles equal Chromium's, at three widths, by parts, by value and at random"] = [here + "/style.py", "--pages", str(o.data / "pages")]
     if "layout" in sets:
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
     if not o.sets:  # a minute and a half, so only in the full form
