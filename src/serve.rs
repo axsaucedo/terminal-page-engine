@@ -9,7 +9,7 @@ use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// A hostile page may nest deep. This is only address space until a request uses it.
-const STACK: usize = 256 << 20;
+pub const STACK: usize = 256 << 20;
 
 pub fn serve() -> io::Result<()> {
     let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
