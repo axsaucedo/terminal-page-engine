@@ -834,10 +834,13 @@ impl<'a> Builder<'a> {
     /// Puts a node at the current place. Too deep, it goes beside the current node instead of into it.
     fn attach(&mut self, node: NodeId, depth: usize) {
         let mut place = self.place();
-        if depth > MAX_DEPTH
-            && let Some(parent) = self.tree[place.parent].parent
-        {
-            place = Place { parent, before: None };
+        if depth > MAX_DEPTH {
+            // What a template holds has no parent. The way up goes through the template itself.
+            let is_contents = matches!(self.tree[place.parent].data, Data::Contents);
+            let template = self.open.iter().rev().find(|open| is_contents && open.is(&[n::TEMPLATE]));
+            if let Some(parent) = self.tree[template.map_or(place.parent, |open| open.node)].parent {
+                place = Place { parent, before: None };
+            }
         }
         self.tree.insert(node, place.parent, place.before);
     }
