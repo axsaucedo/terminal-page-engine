@@ -850,6 +850,29 @@ impl<'a> Tokenizer<'a> {
             State::ScriptDataDoubleEscapeEnd => {
                 self.double_escape(c, State::ScriptDataEscaped, State::ScriptDataDoubleEscaped)
             }
+            State::CdataSection => match c {
+                Some(']') => self.state = State::CdataSectionBracket,
+                Some(c) => {
+                    self.text.push(c);
+                    copy_run(self.input, &mut self.pos, b"]", &mut self.text);
+                }
+                None => return self.eof(),
+            },
+            State::CdataSectionBracket => match c {
+                Some(']') => self.state = State::CdataSectionEnd,
+                _ => {
+                    self.text.push(']');
+                    self.again(State::CdataSection);
+                }
+            },
+            State::CdataSectionEnd => match c {
+                Some(']') => self.text.push(']'),
+                Some('>') => self.state = State::Data,
+                _ => {
+                    self.text.push_str("]]");
+                    self.again(State::CdataSection);
+                }
+            },
             _ => todo!(),
         }
         None
