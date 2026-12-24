@@ -196,6 +196,12 @@ fn drop_repeated(attrs: &mut Vec<(String, String)>) {
     }
 }
 
+/// What numeric references from 0x80 to 0x9F mean: windows-1252. A zero stays as it is.
+const WINDOWS_1252: [u16; 32] = [
+    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0, 0,
+    0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+];
+
 impl<'a> Tokenizer<'a> {
     pub fn new(input: &'a str, state: State) -> Self {
         Tokenizer {
@@ -393,6 +399,23 @@ impl<'a> Tokenizer<'a> {
         self.state = State::Data;
         let (target, data) = take(&mut self.instruction);
         Some(Token::Instruction(target, data))
+    }
+
+    /// "Flush code points consumed as a character reference", then go back to where it stood.
+    fn end_reference(&mut self, again: bool) {
+        let buffer = take(&mut self.buffer);
+        if self.in_attribute() { &mut self.attribute().1 } else { &mut self.text }.push_str(&buffer);
+        if again {
+            self.pos = self.last;
+        }
+        self.state = self.return_state;
+    }
+
+    fn in_attribute(&self) -> bool {
+        matches!(
+            self.return_state,
+            State::AttributeValueDoubleQuoted | State::AttributeValueSingleQuoted | State::AttributeValueUnquoted
+        )
     }
 
     /// One turn of the state machine.
@@ -921,6 +944,54 @@ impl<'a> Tokenizer<'a> {
                 }
                 None => return self.eof(),
             },
+            State::CharacterReference => {
+                self.buffer.clear();
+                self.buffer.push('&');
+                match c {
+                    Some(c) if c.is_ascii_alphanumeric() => self.again(State::NamedCharacterReference),
+                    Some('#') => {
+                        self.buffer.push('#');
+                        self.state = State::NumericCharacterReference;
+                    }
+                    _ => self.end_reference(true),
+                }
+            }
+            State::NumericCharacterReference => {
+                self.code = 0;
+                match c {
+                    Some(c @ ('x' | 'X')) => {
+                        self.buffer.push(c);
+                        self.state = State::HexadecimalReferenceStart;
+                    }
+                    Some('0'..='9') => self.again(State::DecimalReference),
+                    _ => self.end_reference(true),
+                }
+            }
+            State::HexadecimalReferenceStart => match c {
+                Some(c) if c.is_ascii_hexdigit() => self.again(State::HexadecimalReference),
+                _ => self.end_reference(true),
+            },
+            State::HexadecimalReference | State::DecimalReference => {
+                let base = if self.state == State::DecimalReference { 10 } else { 16 };
+                match c.and_then(|c| c.to_digit(base)) {
+                    Some(digit) => self.code = self.code.saturating_mul(base).saturating_add(digit),
+                    None if c == Some(';') => self.state = State::NumericReferenceEnd,
+                    None => self.again(State::NumericReferenceEnd),
+                }
+            }
+            State::NumericReferenceEnd => {
+                self.pos = self.last;
+                let code = match self.code {
+                    0x80..0xA0 if WINDOWS_1252[self.code as usize - 0x80] != 0 => {
+                        WINDOWS_1252[self.code as usize - 0x80].into()
+                    }
+                    code => code,
+                };
+                // from_u32 refuses what the standard replaces too: surrogates and all above 0x10FFFF.
+                let c = char::from_u32(code).filter(|&c| c != '\0').unwrap_or(REPLACEMENT);
+                self.buffer = c.to_string();
+                self.end_reference(false);
+            }
             _ => todo!(),
         }
         None
