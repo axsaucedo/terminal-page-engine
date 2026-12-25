@@ -72,28 +72,34 @@ struct Extent {
     all: Rect,
     /// The margins of what is in the flow.
     flow: Option<Rect>,
+    /// Whether left and right, and top and bottom, are scrolled from the far end.
+    far: Axes<bool>,
 }
 
 impl Extent {
-    fn new(layout: &Layout, flow: Flow) -> Extent {
+    /// The last is what runs in reverse in it, along its lines and across them.
+    fn new(layout: &Layout, flow: Flow, flipped: Axes<bool>) -> Extent {
         let (width, height) = flow.size(layout.size);
         let padding = Rect::new(0.0, 0.0, width as f64, height as f64).grown(layout.border.map(|b| -b as f64));
+        let far = flow.far();
+        let far = Axes::new(far.inline != flipped.inline, far.block != flipped.block).turned(flow.is_vertical());
         let all = layout.lines.map_or(padding, |end| {
             let (x, y) = flow.place(end, (0.0, 0.0), (width, height));
             padding.around_both(Rect::new(x as f64, y as f64, 0.0, 0.0))
         });
-        Extent { padding, all, flow: None }
+        Extent { padding, all, flow: None, far }
     }
 
-    /// The content of a box that scrolls ends with its padding.
-    fn close(&mut self, layout: &Layout, flow: Flow) {
+    /// The content of a box that scrolls ends with its padding. Items reach as far as they stand, on either side.
+    fn close(&mut self, layout: &Layout, flow: Flow, has_items: bool) {
         let size = flow.size(layout.size);
         let reach = flow.place(Axes::new(0.0, layout.reach), (0.0, 0.0), size);
         let start = Rect::new(0.0, 0.0, size.0 as f64, size.1 as f64)
             .grown(std::array::from_fn(|i| -(layout.border[i] + layout.padding[i]) as f64));
         let mut inside = self.flow.map_or(start, |flow| flow.around_both(start));
         let (x, y) = (reach.0 as f64, reach.1 as f64);
-        if flow.is_vertical() {
+        if has_items {
+        } else if flow.is_vertical() {
             (inside.left, inside.right) =
                 if flow.far().block { (x.min(inside.left), start.right) } else { (start.left, x.max(inside.right)) };
         } else {
@@ -101,15 +107,15 @@ impl Extent {
         }
         // In a box without any area nothing can be scrolled.
         let region = self.all.around_both(inside.grown(layout.padding.map(|side| side as f64)));
-        let region = region.within(self.reachable(flow));
+        let region = region.within(self.reachable());
         if region.width() > 0.0 && region.height() > 0.0 {
             self.all = region;
         }
     }
 
     /// All that lies behind the start of a box that scrolls.
-    fn reachable(&self, flow: Flow) -> Rect {
-        let far = flow.far().turned(flow.is_vertical());
+    fn reachable(&self) -> Rect {
+        let far = self.far;
         let Rect { left, top, right, bottom } = self.padding;
         const ALL: f64 = f64::INFINITY;
         let (left, right) = if far.inline { (-ALL, right) } else { (left, ALL) };
@@ -119,8 +125,10 @@ impl Extent {
 
     /// Only what lies behind the start of the box can be scrolled to. A box that does not scroll starts at its top, whatever its lines do.
     fn scroll(&self, flow: Flow, is_scroller: bool) -> (f64, f64) {
-        let mut far = flow.far().turned(flow.is_vertical());
-        far.block &= is_scroller;
+        let mut far = self.far;
+        if !is_scroller {
+            far = Axes::new(flow.far().turned(flow.is_vertical()).inline, false);
+        }
         let (seen, all) = (self.padding, self.all);
         (
             if far.inline { seen.right - all.left.min(seen.left) } else { all.right.max(seen.right) - seen.left },
@@ -228,7 +236,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             size,
             own: if boxed.kind == Kind::Inline { None } else { transform::of(&boxed.style, size) },
             eye: None,
-            extent: Extent::new(&placed.layout, own),
+            extent: Extent::new(&placed.layout, own, super::flex::reversed(&boxed.style, boxed.kind)),
         });
     }
     let has_box: HashSet<NodeId> = boxes.boxes.iter().filter_map(|boxed| boxed.node).collect();
@@ -243,11 +251,11 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         }
     }
     // From the inside out: how far each box reaches.
-    let mut page = Extent::new(window, flow);
+    let mut page = Extent::new(window, flow, Axes::default());
     for i in (0..spots.len()).rev() {
         if scrolls(spots[i].style) {
-            let (layout, flow) = (&spots[i].placed.layout, spots[i].flow);
-            spots[i].extent.close(layout, flow);
+            let (layout, flow, has_items) = (&spots[i].placed.layout, spots[i].flow, spots[i].kind == Kind::Flex);
+            spots[i].extent.close(layout, flow, has_items);
         }
         let spot = &spots[i];
         let mut rect = seen(spot);
@@ -276,13 +284,10 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         // The window itself does not scroll what is fixed to it.
         let is_fixed = spot.parent.is_none() && spot.style.layout.position == Position::Fixed;
         // Of a box that scrolls only one side can be reached, and what lies on the other counts nothing.
-        let scroller = match spot.parent {
-            Some(parent) => Some(spots[parent].flow).filter(|_| scrolls(spots[parent].style)),
-            None => Some(flow),
-        };
+        let is_scrolled = spot.parent.is_none_or(|parent| scrolls(spots[parent].style));
         let extent = spot.parent.map_or(&mut page, |parent| &mut spots[parent].extent);
-        if let Some(flow) = scroller {
-            rect = rect.within(extent.reachable(flow));
+        if is_scrolled {
+            rect = rect.within(extent.reachable());
         }
         if !is_fixed {
             extent.all = extent.all.with(rect);
@@ -291,7 +296,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             extent.flow = Some(extent.flow.map_or(in_flow, |flow| flow.around_both(in_flow)));
         }
     }
-    page.close(window, flow);
+    page.close(window, flow, false);
     // From the outside in: the place of each box on the page.
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
@@ -317,7 +322,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             place.scroller = if is_scroller { Some(parent) } else { around.scroller };
         }
         if spot.style.layout.position == Position::Sticky {
-            let (x, y) = stick(spot, &place, &spots, &places, page.all.within(page.reachable(flow)), page.padding);
+            let (x, y) = stick(spot, &place, &spots, &places, page.all.within(page.reachable()), page.padding);
             (place.x, place.y) = (place.x + x, place.y + y);
         }
         if let Some(own) = spot.own {
@@ -402,8 +407,8 @@ fn stick(spot: &Spot, place: &Place, spots: &[Spot], places: &[Place], page: Rec
         spots[i].extent.padding.grown(padding).moved(places[i].x, places[i].y)
     });
     let around = spot.parent.map_or(page, |i| {
-        let Spot { extent, style, placed, flow, .. } = &spots[i];
-        let of = if scrolls(style) { extent.all.within(extent.reachable(*flow)) } else { extent.padding };
+        let Spot { extent, style, placed, .. } = &spots[i];
+        let of = if scrolls(style) { extent.all.within(extent.reachable()) } else { extent.padding };
         of.grown(placed.layout.padding.map(|side| -side as f64)).moved(places[i].x, places[i].y)
     });
     let l = &spot.style.layout;

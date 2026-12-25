@@ -2,7 +2,9 @@ bash-params boxes
 bash-params lines
 css21-box lines
 docker-file lines
+docusaurus boxes
 docusaurus lines
+effective-go boxes
 effective-go lines
 git-rebase boxes
 git-rebase lines
@@ -11,10 +13,13 @@ lua-manual lines
 nginx-guide boxes
 nginx-guide lines
 openbsd-ls lines
+redis-set boxes
+redis-set lines
 report-plain lines
 rfc8259 boxes
 rfc8259 lines
 rust-book boxes
 rust-book lines
+rustdoc-vec lines
 sqlite-select boxes
 sqlite-select lines

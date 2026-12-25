@@ -353,6 +353,8 @@ impl Work<'_> {
                         basis: Axes::default(),
                         stretch: Axes::default(),
                         parent: flow.mode,
+                        is_loose: false,
+                        whole: None,
                     };
                     edge(&self.inline_frame(item.id, &space, flow), item.part)
                 }

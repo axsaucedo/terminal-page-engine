@@ -2,12 +2,13 @@
 
 use super::geometry::{Axes, Flow};
 use super::position::{Edge, Waiting, edge, moved};
+use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::floats::clears;
 use super::{At, Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, TextAlign};
-use crate::style::values::snap;
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign};
+use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
 /// Margins that touch: the largest and the most negative one count.
@@ -90,8 +91,11 @@ impl Work<'_> {
             origin: Axes::new(edge.inline_start, edge.block_start),
             inline: (inline - edge.inline()).max(0.0),
             block,
-            basis: block.or_else(|| self.passed_basis(id, space)),
+            basis: space.whole.map(within).or(block.filter(|_| !space.is_loose)).or_else(|| self.passed_basis(id, space)),
             most: self.most_block(id, space, frame).map(within),
+            // What the box would be without any content.
+            least: within(self.block_size(id, space, frame, Some(inline), Some(edge.block())).unwrap_or(0.0)),
+            grows: settled < self.block_size(id, space, frame, Some(inline), Some(f32::INFINITY)),
             joins: (false, false),
             at: At::default(),
         };
@@ -101,6 +105,8 @@ impl Work<'_> {
         inner.origin.block += taken;
         inner.block = inner.block.map(|block| (block - taken).max(0.0));
         inner.basis = inner.basis.map(|block| (block - taken).max(0.0));
+        inner.most = inner.most.map(|block| (block - taken).max(0.0));
+        inner.least = (inner.least - taken).max(0.0);
         let (starts_open, ends_open) =
             (open.is_some() && edge.block_start == 0.0, open.is_some() && edge.block_end == 0.0);
         inner.joins = (starts_open, ends_open);
@@ -136,7 +142,9 @@ impl Work<'_> {
         let end = frame.margin.block_end;
         let is_usual = self.quirks && Flow::of(self.style(id)).sides(self.usual_margins(id)).block_end;
         let given = open.unwrap_or_default();
-        let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block() + taken;
+        // What the content asks for is no less than the marker beside it, and the legend counts too.
+        let asked = (self.asked_block(id, inline, reach.max(0.0), frame) + taken).max(content.least);
+        let mut natural = asked;
         if let Some(room) = filling {
             let rise = if starts_open { content.rise.unwrap_or(content.open.sum()) } else { given.sum() };
             let margins = if open.is_none() {
@@ -147,7 +155,6 @@ impl Work<'_> {
             };
             natural = natural.max(room - margins);
         }
-        natural = natural.max(content.least);
         let least = if legend.is_some() { edge.block() + taken } else { content.least };
         let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0).max(least);
         let size = Axes::new(inline, block);
@@ -163,7 +170,8 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and_either(end, is_usual))
             }
         };
-        let shift = self.content_shift(id, block - edge.block() - taken - reach.max(0.0));
+        let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
+        let shift = if is_flex { 0.0 } else { self.content_shift(id, block - edge.block() - taken - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -173,6 +181,9 @@ impl Work<'_> {
             content.baselines[1] = Some(block - above);
         }
         content.children.extend(legend.map(|(legend, _)| legend));
+        let gap = &self.style(id).flex.row_gap.0;
+        let hangs = is_flex && !matches!(gap, None | Some(Length::Px(_)))
+            || content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -182,8 +193,11 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            reach: edge.block_start + taken + shift + flowing,
+            // How far the items of a flexbox reach is seen from where they stand, because they can run in reverse.
+            reach: edge.block_start + if is_flex { 0.0 } else { taken + shift + flowing },
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
+            hangs,
+            natural: asked,
             children: content.children,
             waiting,
             border: frame.border,
@@ -199,6 +213,8 @@ impl Work<'_> {
             available: Axes::new(Available::Length(inner.inline), Available::Max),
             forced: Axes::default(),
             stretch: Axes::default(),
+            is_loose: false,
+            whole: None,
             basis: Axes::new(Some(inner.inline), None),
             parent: inner.flow.mode,
         };
@@ -229,6 +245,8 @@ impl Work<'_> {
             available: Axes::new(Available::Max, Available::Max),
             forced: Axes::default(),
             stretch: Axes::default(),
+            is_loose: false,
+            whole: None,
             basis: Axes::default(),
             parent: inner.flow.mode,
         };
@@ -267,6 +285,30 @@ impl Work<'_> {
         content
     }
 
+    /// Whether a box has to be laid out again once its height is settled, because this child takes a size from that height.
+    fn hangs(&self, around: BoxId, child: &Placed) -> bool {
+        let style = self.style(around);
+        let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
+        let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
+        (is_flex || !is_across) && self.is_part(around, child)
+            || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.is_full(Flow::of(style), child))
+    }
+
+    /// Whether the style of a child asks for all of the height of its parent.
+    fn is_full(&self, around: Flow, child: &Placed) -> bool {
+        let style = self.style(child.id);
+        asked(style).turned(Flow::of(style).is_across(around)).block.contains(&&Size::Stretch)
+    }
+
+    /// Whether the style of a child asks for a part of the height of its parent.
+    pub fn is_part(&self, around: BoxId, child: &Placed) -> bool {
+        let style = self.style(child.id);
+        let flow = Flow::of(self.style(around));
+        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
+        self.is_column(around) && is_part(&style.flex.flex_basis)
+            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_part)
+    }
+
     /// How far align-content moves the whole content down, if this much is free below it.
     fn content_shift(&self, id: BoxId, free: f32) -> f32 {
         use AlignWord::*;
@@ -293,7 +335,7 @@ impl Work<'_> {
     fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
-        // STAND-IN for the phases 6a and 7a, which know where their items stand.
+        // STAND-IN for phase 7a: the items of a grid stand in their areas.
         if around.is_some_and(|around| around.layout.blockifies) {
             return (0.0, Axes::default());
         }
@@ -559,10 +601,12 @@ impl Work<'_> {
         Space {
             available: Axes::new(
                 Available::Length(inner.inline),
-                inner.block.or(around).map_or(Available::Max, Available::Length),
+                inner.block.and(inner.basis).or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
+            is_loose: false,
+            whole: None,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }

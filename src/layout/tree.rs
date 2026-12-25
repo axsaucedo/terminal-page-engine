@@ -362,7 +362,10 @@ impl Builder<'_> {
         // What is out of the flow stands in a line only if one is open there.
         let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
         let is_float = !is_away(style) && style.layout.float != Float::None;
-        if is_inline_level(style.layout.display) || is_float || is_away(style) && is_in_line {
+        // Among items everything but text is a block, whatever stands before it.
+        if content.style.layout.blockifies {
+            self.block(id, content);
+        } else if is_inline_level(style.layout.display) || is_float || is_away(style) && is_in_line {
             self.put(id, content);
         } else {
             self.block(id, content);
@@ -544,7 +547,12 @@ impl Builder<'_> {
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
     fn wrap(&mut self, content: &mut Children) {
         let line = std::mem::take(&mut content.line);
-        if self.is_blank(&line) {
+        let is_white = |id: &BoxId| match self.boxes[*id].kind {
+            Kind::Text(node) => matches!(&self.tree[node].data, Data::Text(text) if text.chars().all(|c| c.is_ascii_whitespace())),
+            _ => false,
+        };
+        // White space makes no item, not even where it is kept.
+        if self.is_blank(&line) || content.style.layout.blockifies && line.iter().all(is_white) {
             // Floats without words around them are blocks.
             content.blocks.extend(line.into_iter().filter(|id| !matches!(self.boxes[*id].kind, Kind::Text(_) | Kind::Generated(_))));
             return;
