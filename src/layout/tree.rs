@@ -131,6 +131,8 @@ impl Builder<'_> {
             };
             match style.layout.display {
                 Display::None => {}
+                // Only a place where a line may end.
+                _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {}
                 Display::Contents => self.children(node, content),
                 Display::Inline | Display::Ruby | Display::RubyText | Display::Math
                     if !matches!(self.kind(node, &style), Kind::Replaced(_)) =>

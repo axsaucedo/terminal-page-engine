@@ -3,7 +3,7 @@
   blocks.py [--pages DIR] [--engine PROGRAM] [--only WORD] [--cases N] [--keep DIR]
 
 document  one written page of nested blocks, with and without a doctype: every number of every box
-real      the open real pages: the same elements in the same order, and the same of them without a box
+real      the open real pages: the same elements in the same order, and the same of them without a box. What is inside an svg is drawn and not laid out
 command   "boxes PAGE SELECTOR" as a person types it, exit codes and messages (RULE: ADR-002) and the boxes of the document
 random    random trees of nested blocks with a fixed seed, every number of every box
 deep      20,000 blocks beside and inside each other in under a second (RULE), and 1,400 levels
@@ -18,7 +18,7 @@ RULE, CHROMIUM = "our own rule", "Chromium run live"
 NUMBERS = "offsetLeft offsetTop offsetWidth offsetHeight clientLeft clientTop clientWidth clientHeight rectX rectY rectWidth rectHeight".split()
 SPACE = [side + end for side in ("padding", "margin") for end in ("Top", "Right", "Bottom", "Left")]
 READ = """([numbers, space]) => [...document.querySelectorAll('*')].map(e => {
-  const r = e.getBoundingClientRect(), s = getComputedStyle(e), o = {tag: e.localName, drawn: e.getClientRects().length > 0,
+  const r = e.getBoundingClientRect(), s = getComputedStyle(e), o = {tag: e.localName, isShape: !!e.ownerSVGElement, drawn: e.getClientRects().length > 0,
     rectX: r.x + scrollX, rectY: r.y + scrollY, rectWidth: r.width, rectHeight: r.height};
   for (const k of numbers) if (!k.startsWith('rect')) o[k] = e[k] ?? 0;
   for (const k of space) o[k] = s[k];
@@ -111,7 +111,7 @@ def real(o):
         want = right[name + "/index.html"] or []
         ours = program.ask({"kind": "boxes", "page": name + "/index.html", "width": 1000, "height": 800}, 60) or []
         check(CHROMIUM, f"real {name}: the same elements in the same order", want and [b["tag"] for b in want] == [b.get("tag") for b in ours], f"{len(want)} and {len(ours)}")
-        off = [(i, w["tag"], "a box" if w["drawn"] else "no box") for i, (w, b) in enumerate(zip(want, ours)) if w["drawn"] != b.get("drawn")]
+        off = [(i, w["tag"], "a box" if w["drawn"] else "no box") for i, (w, b) in enumerate(zip(want, ours)) if not w["isShape"] and w["drawn"] != b.get("drawn")]
         check(CHROMIUM, f"real {name}: the same elements have no box", want and ours and not off, f"{len(off)}: Chromium has {off[:8]}")
     program.stop()
 

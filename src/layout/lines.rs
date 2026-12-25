@@ -44,7 +44,13 @@ impl Work<'_> {
             let space = self.space_in(inner, is_across);
             match boxed.kind {
                 Kind::Text(text) => line.is_there |= !is_white(self.tree, text, &boxed.style),
-                Kind::Break => line.is_there = true,
+                Kind::Break => {
+                    line.is_there = true;
+                    let metrics = self.fonts.metrics(&boxed.style.font);
+                    let size = Axes::new(0.0, (metrics.ascent + metrics.descent) as f32);
+                    let layout = Rc::new(Layout { size, ..Layout::default() });
+                    out.children.push(Placed { id, offset: here, margin: [0.0; 4], layout });
+                }
                 Kind::Inline => {
                     let frame = self.frame(id, &space);
                     line.is_there |= frame.edge.inline() != 0.0 || frame.margin.inline() != 0.0;

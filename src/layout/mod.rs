@@ -44,6 +44,7 @@ pub struct Layout {
     /// From the start of the box to its first and its last baseline.
     pub baselines: [Option<f32>; 2],
     /// How far its contents reach from its own start corner.
+    #[allow(dead_code)] // Phase 4b makes scroll sizes of it.
     pub overflow: Axes<f32>,
     pub children: Vec<Placed>,
     /// The absolute boxes in it that have not met the box that holds them.

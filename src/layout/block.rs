@@ -16,6 +16,7 @@ pub struct Margins {
     least: f32,
     /// The largest that comes from the browser. Without a doctype it counts nothing at the start of the page.
     usual: f32,
+    is_page_start: bool,
 }
 
 impl Margins {
@@ -28,7 +29,7 @@ impl Margins {
     }
 
     pub fn sum(self) -> f32 {
-        self.most.max(self.usual) + self.least
+        self.most.max(if self.is_page_start { 0.0 } else { self.usual }) + self.least
     }
 }
 
@@ -143,9 +144,13 @@ impl Work<'_> {
     ) -> Content {
         let boxes = self.boxes;
         let around_style = around.map(|id| &*boxes.boxes[id].style);
+        let is_page_start = self.quirks && around.is_some_and(|id| self.drops_usual(id));
         let mut out = Content {
             rise: if open.is_some() { None } else { Some(0.0) },
-            open: open.unwrap_or_default(),
+            open: Margins {
+                is_page_start: is_page_start || open.is_some_and(|open| open.is_page_start),
+                ..open.unwrap_or_default()
+            },
             ..Content::default()
         };
         for &id in children {
@@ -170,10 +175,7 @@ impl Work<'_> {
                 *room += if inner.joins.1 { margin.block_end } else { 0.0 };
             }
             let usual = if self.quirks { inner.flow.sides(self.usual_margins(id)) } else { Default::default() };
-            let is_page_start =
-                usual.block_start && out.rise.is_none() && around.is_some_and(|id| self.drops_usual(id));
             let open = match () {
-                _ if is_page_start => out.open,
                 _ if usual.block_start => out.open.and_usual(margin.block_start),
                 _ => out.open.and(margin.block_start),
             };
@@ -201,8 +203,9 @@ impl Work<'_> {
                 out.block += top + size.block;
             }
             out.open = flowed.open;
-            for (to, from) in out.baselines.iter_mut().zip(flowed.layout.baselines) {
-                let _ = (to, from);
+            if !is_across {
+                let [first, last] = flowed.layout.baselines.map(|line| line.map(|line| offset.block + line));
+                out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1])];
             }
             let away = lifted(&flowed.layout, own, offset, inner.flow);
             out.waiting.extend(away);

@@ -38,10 +38,6 @@ impl Sides<f32> {
     pub fn block(&self) -> f32 {
         self.block_start + self.block_end
     }
-
-    pub fn sum(&self) -> Axes<f32> {
-        Axes::new(self.inline(), self.block())
-    }
 }
 
 /// The way lines run and stack in a box.
