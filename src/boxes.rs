@@ -1,7 +1,7 @@
 //! What a script would read of the boxes of a page: all of it for the test runners, and the rectangles for `page-engine boxes PAGE SELECTOR`.
 
 use crate::json::Json;
-use crate::layout::inline::up;
+use crate::layout::inline::{gaps, up};
 use crate::layout::{self, Found, Shown, tree::BoxTree, tree::is_away};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Quirks, Tree};
@@ -89,16 +89,18 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
     let layout::Text { from, to, gap, .. } = piece.text;
     let mode = boxes.boxes[piece.text.lines].style.text.writing_mode;
     let is_vertical = mode != WritingMode::HorizontalTb;
-    let (mut out, mut start, mut gaps) = (Vec::new(), None, 0.0);
+    let (mut out, mut start, mut wider) = (Vec::new(), None, 0.0);
     for i in from..=to {
         let is_word = i < to && !content.text[i].is_whitespace();
         if is_word && start.is_none() {
-            start = Some((i, up(content.reach(from, to, i)) + gaps));
+            start = Some((i, up(content.reach(from, to, i)) + wider, wider));
         }
-        if let (false, Some((first, at))) = (is_word, start) {
+        if let (false, Some((first, at, had))) = (is_word, start) {
             // A soft hyphen shows at the end of a line.
             let is_hyphen = i == to && content.text[i - 1] == '\u{AD}' && !is_vertical;
-            let width = if is_hyphen { piece.width - at } else { up(content.reach(from, to, i) - content.reach(from, to, first)) };
+            let width = if is_hyphen { piece.width - at } else { up(content.reach(from, to, i) - content.reach(from, to, first)) + wider - had };
+            // The last gap of a line stays as it is.
+            let width = if gap > 0.0 { width.min(piece.width - at) } else { width };
             let word: String = content.text[first..i].iter().collect();
             let place = match mode {
                 WritingMode::HorizontalTb => [piece.x + at, piece.y, width, piece.height],
@@ -108,8 +110,8 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
             out.push(Json::List(place.into_iter().map(|v| Json::Number(v as f64)).chain([Json::Text(word)]).collect()));
             start = None;
         }
-        if i < to && matches!(content.text[i], ' ' | '\u{A0}') {
-            gaps += gap;
+        if i < to && gap > 0.0 {
+            wider += gap * gaps(&content.text, i) as f32;
         }
     }
     out

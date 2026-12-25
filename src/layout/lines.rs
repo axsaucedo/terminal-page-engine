@@ -2,7 +2,7 @@
 
 use super::block::{Content as Flow_, Margins};
 use super::geometry::{Axes, Flow, Sides};
-use super::inline::{Content, Item, Part, hangs, is_tab, may_split, vanishes};
+use super::inline::{Content, Item, Part, gaps, hangs, is_tab, may_split, vanishes};
 use super::tree::{BoxId, Kind, is_inline_display};
 use super::{Frame, Inner, Layout, Placed, Text, Waiting, Work, lifted, scrolls};
 use crate::parse::tree::Quirks;
@@ -281,6 +281,8 @@ impl Work<'_> {
         let mut opened = 0usize;
         // The spaces at the end so far, and whether a box in the line is the last thing on it.
         let (mut tail, mut is_boxed) = (0.0, false);
+        // Whether the last character lets a line end after it.
+        let mut last_wraps = false;
         let mut index = start.item;
         while let Some(item) = items.get(index) {
             let boxed = &self.boxes.boxes[item.id];
@@ -309,7 +311,7 @@ impl Work<'_> {
                         item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
                     });
                     if width - tail > room && widths[index] > 0.0 && is_after_text {
-                        if breaks.get(item.to) == Some(&true) {
+                        if tail > 0.0 && breaks.get(item.to) == Some(&true) {
                             line.next = after_closes(items, &mut line.pieces, index + 1, widths);
                             line.is_ended = false;
                             break;
@@ -326,7 +328,7 @@ impl Work<'_> {
                         end = best;
                     }
                     whole(&mut line);
-                    (opened, tail, is_boxed) = (0, 0.0, true);
+                    (opened, tail, is_boxed, last_wraps) = (0, 0.0, true, true);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
                 Part::Break if width - tail > room && (is_boxed || best.is_some()) => end = if is_boxed { point } else { best },
@@ -353,7 +355,7 @@ impl Work<'_> {
                     for i in from..item.to {
                         let c = text[i];
                         // The edges of an inline box, or a box, were too much already.
-                        if i == from && width > room && !for_width {
+                        if i == from && width > room && !for_width && style.text.text_wrap_mode == TextWrapMode::Wrap {
                             end = match best {
                                 _ if is_boxed && !vanishes(c, style) => point,
                                 _ if tail > 0.0 || !hangs(c, style) => None,
@@ -398,7 +400,7 @@ impl Work<'_> {
                         if width > room && !hangs(c, style) {
                             end = best;
                             let is_start = i == 0 || !is_joined(text[i - 1], c);
-                            if end.is_none() && is_split && is_start && point.is_some() {
+                            if end.is_none() && is_split && is_start && last_wraps {
                                 end = point;
                             }
                             if end.is_some() {
@@ -413,6 +415,7 @@ impl Work<'_> {
                         let had = tail;
                         tail = if hangs(c, style) { had + width - reached } else { 0.0 };
                         (reached, is_boxed) = (width, false);
+                        last_wraps = style.text.text_wrap_mode == TextWrapMode::Wrap;
                         let next = if i + 1 == item.to { Place { item: index + 1, at: i + 1 } } else { Place { item: index, at: i + 1 } };
                         let is_hyphen = c == '\u{AD}';
                         opened = 0;
@@ -446,7 +449,7 @@ impl Work<'_> {
         for piece in line.pieces.iter_mut().rev() {
             let item = &content.items[piece.item];
             match item.part {
-                Part::Open | Part::Close | Part::Away => continue,
+                Part::Open | Part::Close | Part::Away | Part::Chance => continue,
                 Part::Text => {}
                 Part::Break if piece.width == 0.0 => continue,
                 _ => break,
@@ -907,17 +910,13 @@ fn is_clamped(style: &Computed) -> bool {
         && style.flex.box_orient == BoxOrient::Vertical
 }
 
-fn is_gap(c: char) -> bool {
-    matches!(c, ' ' | '\u{A0}')
-}
-
 /// How many places in a piece of text a justified line makes wider.
 fn gaps_in(content: &Content, piece: &Piece) -> usize {
-    content.text[piece.from..piece.to].iter().filter(|c| is_gap(**c)).count()
+    (piece.from..piece.to).map(|i| gaps(&content.text, i)).sum()
 }
 
 /// A gap that is the last on the line stays as it is.
 fn gap_at_end(content: &Content, line: &Line) -> usize {
     let last = line.pieces.iter().rev().find(|piece| piece.from < piece.to);
-    last.map_or(0, |piece| is_gap(content.text[piece.to - 1]) as usize)
+    last.map_or(0, |piece| gaps(&content.text, piece.to - 1).min(1))
 }

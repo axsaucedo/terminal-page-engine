@@ -66,6 +66,7 @@ impl Content {
         // Spaces that fold vanish at the start of the lines.
         let mut state = State { after_space: true, after_letter: false };
         out.add(tree, boxes, id, &mut state);
+        out.trim(boxes);
         out
     }
 
@@ -74,8 +75,16 @@ impl Content {
         let mut owners = vec![id; out.text.len()];
         let mut widths = Vec::with_capacity(out.text.len());
         let mut language = (None, None);
+        let mut around = vec![id];
         for item in &out.items {
-            owners[item.from..item.to].fill(item.id);
+            match item.part {
+                Part::Open => around.push(item.id),
+                Part::Close => _ = around.pop(),
+                _ => {}
+            }
+            // What stands beside a box in the line is up to the element around it.
+            let owner = if item.part == Part::Text { item.id } else { around.last().copied().unwrap_or(id) };
+            owners[item.from..item.to].fill(owner);
             let boxed = &boxes.boxes[item.id];
             if let Kind::Text(node) = boxed.kind {
                 let parent = tree[node].parent;
@@ -95,13 +104,14 @@ impl Content {
         out.breaks = opportunities(&out.text, |i| (style(i).word_break, style(i).line_break));
         for i in 1..out.text.len() {
             // The text before the place decides whether a line may end there.
-            let before = if out.text[i - 1] == '\u{FFFC}' { &boxes.boxes[id].style.text } else { style(i - 1) };
+            let before = style(i - 1);
             let is_hyphen = out.text[i - 1] == '\u{AD}' && before.hyphens == Hyphens::None;
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
             // A space that wraps lets go of one that does not.
             let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
             out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
+        out.chances.extend(out.items.iter().filter(|item| item.part == Part::Chance).map(|item| item.to));
         for i in std::mem::take(&mut out.chances) {
             if i > 0 && out.text.get(i).is_some_and(|c| !c.is_whitespace()) {
                 out.breaks[i] = true;
@@ -132,6 +142,20 @@ impl Content {
         up(self.reach(from, to, to))
     }
 
+    /// Takes away a space that folds and is the last of a block or stands before a break.
+    fn trim(&mut self, boxes: &BoxTree) {
+        let end = self.text.len();
+        let Some(last) = self.items.iter().rposition(|item| item.from < item.to) else { return };
+        let item = self.items[last];
+        if item.part == Part::Text && self.text[end - 1] == ' ' && vanishes(' ', &boxes.boxes[item.id].style) {
+            self.text.pop();
+            self.items[last].to -= 1;
+            for item in &mut self.items[last + 1..] {
+                (item.from, item.to) = (end - 1, end - 1);
+            }
+        }
+    }
+
     fn add(&mut self, tree: &Tree, boxes: &BoxTree, parent: BoxId, state: &mut State) {
         for &id in &boxes.boxes[parent].children {
             let boxed = &boxes.boxes[id];
@@ -145,6 +169,9 @@ impl Content {
                     item(self, Part::Text);
                 }
                 Kind::Break => {
+                    self.trim(boxes);
+                    let from = self.text.len();
+                    let item = |out: &mut Content, part| out.items.push(Item { part, id, from, to: out.text.len() });
                     self.text.push('\n');
                     item(self, Part::Break);
                     *state = State { after_space: true, after_letter: false };
@@ -216,7 +243,7 @@ impl Content {
     fn transform(&mut self, c: char, how: TextTransform, state: &mut State) {
         let is_first = !state.after_letter;
         // An apostrophe is in a word.
-        state.after_letter = c.is_alphanumeric() || state.after_letter && (matches!(c, '\'' | '\u{2019}' | '\u{AD}') || class(c) == b'M');
+        state.after_letter = c.is_alphanumeric() && !is_east(c) || state.after_letter && (matches!(c, '\'' | '\u{2019}' | '\u{AD}') || class(c) == b'M');
         match how {
             TextTransform::Uppercase => self.text.extend(c.to_uppercase()),
             TextTransform::Lowercase => self.text.extend(c.to_lowercase()),
@@ -267,6 +294,21 @@ pub fn hangs(c: char, style: &Computed) -> bool {
 /// Whether a space at the end of a line goes away.
 pub fn vanishes(c: char, style: &Computed) -> bool {
     c == ' ' && matches!(style.text.white_space_collapse, WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks)
+}
+
+/// Whether a character is of the kind that Chinese and Japanese set without spaces.
+fn is_east(c: char) -> bool {
+    matches!(c, '\u{2E80}'..='\u{A4CF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// How many places at a character a justified line makes wider: at a space, and on both sides of a Chinese letter.
+pub fn gaps(text: &[char], i: usize) -> usize {
+    let is_space = |c: char| matches!(c, ' ' | '\u{A0}');
+    if !is_east(text[i]) {
+        return is_space(text[i]) as usize;
+    }
+    let is_alone = i > 0 && !is_east(text[i - 1]) && !is_space(text[i - 1]) && !text[i - 1].is_control();
+    1 + is_alone as usize
 }
 
 pub fn is_tab(c: char) -> bool {

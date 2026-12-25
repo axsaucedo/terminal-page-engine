@@ -2,6 +2,7 @@
 
 use super::breaks::{class, is_joined};
 use super::font::{Faces, Fonts, Metrics};
+use crate::style::values::Length;
 use crate::style::properties::{Computed, Font, FontCaps, FontKerning, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
 
 /// The widths of the characters, and the fonts that stand in for those that lack some.
@@ -63,8 +64,9 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
         piece(fonts, faces, face.1, &text[from..to], from, style, language, face.0, &mut out);
         from = to;
     }
-    let spaces = style.text.word_spacing.0.resolve(0.0) as f64;
-    let letters = style.text.letter_spacing.0.resolve(0.0) as f64;
+    // These are not snapped as other lengths are.
+    let spacing = |length: &Length| if let Length::Px(px) = length { *px as f64 } else { length.resolve(font.font_size) as f64 };
+    let (spaces, letters) = (spacing(&style.text.word_spacing.0), spacing(&style.text.letter_spacing.0));
     for (i, c) in text.iter().enumerate() {
         if is_cut(*c) || !(letters != 0.0 || spaces != 0.0) {
             continue;
