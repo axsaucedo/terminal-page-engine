@@ -293,6 +293,8 @@ properties! {
         // It is such a child itself.
         is_item: bool = false;
         is_hidden: bool = false;
+        // The top, right, bottom and left margins that come from the browser and not from the page. Filled in only without a doctype.
+        usual_margins: [bool; 4] = [false; 4];
         outer_mode: WritingMode = WritingMode::HorizontalTb;
     ]
     own Border border {

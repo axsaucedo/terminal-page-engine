@@ -14,15 +14,21 @@ use std::rc::Rc;
 pub struct Margins {
     most: f32,
     least: f32,
+    /// The largest that comes from the browser. Without a doctype it counts nothing at the start of the page.
+    usual: f32,
 }
 
 impl Margins {
     fn and(self, margin: f32) -> Margins {
-        Margins { most: self.most.max(margin), least: self.least.min(margin) }
+        Margins { most: self.most.max(margin), least: self.least.min(margin), ..self }
+    }
+
+    fn and_usual(self, margin: f32) -> Margins {
+        Margins { usual: self.usual.max(margin), ..self }
     }
 
     pub fn sum(self) -> f32 {
-        self.most + self.least
+        self.most.max(self.usual) + self.least
     }
 }
 
@@ -56,20 +62,26 @@ impl Work<'_> {
         self.calls += 1;
         let edge = &frame.edge;
         let settled = self.block_size(id, space, frame, Some(inline), None);
-        let filling = self.filling(id, space, frame);
+        let filling = self.filling(id, space);
         let within = |block: f32| (block - edge.block()).max(0.0);
-        let block = settled.or(filling).map(within);
-        // Without a doctype a percentage looks further out for a height, past blocks that have none.
-        let is_passed = self.quirks && open.is_some() && Flow::of(self.style(id)).mode == space.parent;
-        let inner = Inner {
+        let block = match self.page_room(id, space).map(|room| room - frame.margin.block()) {
+            // A page as high as its content is not settled, whatever else it says.
+            Some(room) if filling.is_none() => Some(room),
+            room => settled.or(room),
+        }
+        .map(within);
+        let mut inner = Inner {
             flow: Flow::of(self.style(id)),
             origin: Axes::new(edge.inline_start, edge.block_start),
             inline: (inline - edge.inline()).max(0.0),
             block,
-            basis: block.or(space.basis.block.filter(|_| is_passed)),
+            basis: block.or_else(|| self.passed_basis(id, space)),
+            most: self.most_block(id, space, frame).map(within),
+            joins: (false, false),
         };
         let (starts_open, ends_open) =
             (open.is_some() && edge.block_start == 0.0, open.is_some() && edge.block_end == 0.0);
+        inner.joins = (starts_open, ends_open);
         let mut content = if self.is_over() {
             Content::default()
         } else {
@@ -82,17 +94,29 @@ impl Work<'_> {
         if !ends_open && content.rise.is_some() {
             reach += content.open.sum();
         }
-        let block = self.block_size(id, space, frame, Some(inline), Some(reach.max(0.0) + edge.block())).unwrap_or(0.0);
-        let size = Axes::new(inline, block);
         let end = frame.margin.block_end;
-        let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let given = open.unwrap_or_default();
+        let mut natural = if self.is_contained(id).block { 0.0 } else { reach.max(0.0) } + edge.block();
+        if let Some(room) = filling {
+            let rise = if starts_open { content.rise.unwrap_or(content.open.sum()) } else { given.sum() };
+            let margins = if open.is_none() {
+                frame.margin.block()
+            } else {
+                let is_last_open = ends_open && content.rise.is_some();
+                rise + if is_last_open { content.open.and(end).sum() } else { end }
+            };
+            natural = natural.max(room - margins);
+        }
+        let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0);
+        let size = Axes::new(inline, block);
+        let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let (rise, open) = match content.rise {
             _ if is_through => (content.open.sum(), content.open.and(end)),
+            None if filling.is_some() => (content.open.sum(), content.open.and(end)),
             None => (content.open.sum(), Margins::default().and(end)),
             Some(rise) => {
                 // The margin of the last child sticks out only of a box that ends where the child does.
-                let sticks_out = ends_open && settled.is_none() && block <= reach.max(0.0) + edge.block();
+                let sticks_out = ends_open && settled.is_none() && block == natural;
                 let open = if sticks_out { content.open } else { Margins::default() };
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
@@ -118,7 +142,7 @@ impl Work<'_> {
         open: Option<Margins>,
     ) -> Content {
         let boxes = self.boxes;
-        let around = around.map(|id| &*boxes.boxes[id].style);
+        let around_style = around.map(|id| &*boxes.boxes[id].style);
         let mut out = Content {
             rise: if open.is_some() { None } else { Some(0.0) },
             open: open.unwrap_or_default(),
@@ -139,8 +163,21 @@ impl Work<'_> {
             let mut space = self.space_in(inner, is_across);
             let frame = self.frame(id, &space);
             let margin = inner.flow.sides(own.edges(frame.margin));
-            let open = out.open.and(margin.block_start);
-            let flowed = if self.starts_context(id, around) {
+            // A height of stretch passes over the margins that could stick out of the parent.
+            let height = if is_across { &mut space.available.inline } else { &mut space.available.block };
+            if let Available::Length(room) = height {
+                *room += if inner.joins.0 { margin.block_start } else { 0.0 };
+                *room += if inner.joins.1 { margin.block_end } else { 0.0 };
+            }
+            let usual = if self.quirks { inner.flow.sides(self.usual_margins(id)) } else { Default::default() };
+            let is_page_start =
+                usual.block_start && out.rise.is_none() && around.is_some_and(|id| self.drops_usual(id));
+            let open = match () {
+                _ if is_page_start => out.open,
+                _ if usual.block_start => out.open.and_usual(margin.block_start),
+                _ => out.open.and(margin.block_start),
+            };
+            let flowed = if self.starts_context(id, around_style) {
                 if !is_across {
                     let auto = if self.shrinks(id) { Auto::Fit } else { Auto::Stretch };
                     space.forced.inline = Some(self.inline_size(id, &space, &frame, auto));
@@ -156,7 +193,7 @@ impl Work<'_> {
                 self.boxed(id, &space, &frame, inline, Some(open))
             };
             let size = flowed.layout.size.turned(is_across);
-            let (inline, margin) = self.across(id, around, inner, size.inline, margin);
+            let (inline, margin) = self.across(id, around_style, inner, size.inline, margin);
             let top = if out.rise.is_none() { 0.0 } else { flowed.rise };
             let offset = Axes::new(inline, start + top);
             if !flowed.is_through {
@@ -174,15 +211,30 @@ impl Work<'_> {
         out
     }
 
+    /// Which margins of an element the browser gives and a page start can do without.
+    fn usual_margins(&self, id: BoxId) -> [bool; 4] {
+        let is_firm = [n::HR, n::FIGURE, n::BODY].into_iter().any(|name| self.is_page_part(id, name));
+        if is_firm { [false; 4] } else { self.style(id).layout.usual_margins }
+    }
+
+    fn drops_usual(&self, id: BoxId) -> bool {
+        [n::BODY, n::TD, n::TH].into_iter().any(|name| self.is_page_part(id, name))
+    }
+
     /// The space for a child of a box, in the axes of the child.
     pub fn space_in(&self, inner: &Inner, is_across: bool) -> Space {
+        // Lines that run across have the most height there can be.
+        let around = is_across.then(|| {
+            let view = self.view_across(inner.flow);
+            inner.most.map_or(view, |most| most.min(view))
+        });
         Space {
             available: Axes::new(
                 Available::Length(inner.inline),
-                inner.block.map_or(self.room_across(is_across), Available::Length),
+                inner.block.or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
-            basis: Axes::new(Some(inner.inline), inner.basis),
+            basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }
         .turned(is_across)
@@ -205,15 +257,16 @@ impl Work<'_> {
         match (auto.inline_start, auto.inline_end) {
             (true, true) => {
                 margin.inline_start = snap(free.max(0.0) as f64 / 2.0);
-                margin.inline_end = free.max(0.0) - margin.inline_start;
+                margin.inline_end = free - margin.inline_start;
             }
             (true, false) => margin.inline_start = free.max(0.0),
-            (false, true) => margin.inline_end = free.max(0.0),
+            (false, true) => margin.inline_end = free,
             // The old attributes place the boxes too.
             (false, false) => {
+                let free = free.max(0.0);
                 let is_rtl = around.is_some_and(|style| style.text.direction == Direction::Rtl);
                 shift = match around.map(|style| style.text.text_align) {
-                    Some(TextAlign::WebkitCenter) => snap(free.max(0.0) as f64 / 2.0),
+                    Some(TextAlign::WebkitCenter) => snap(free as f64 / 2.0),
                     Some(TextAlign::WebkitLeft) if is_rtl => free,
                     Some(TextAlign::WebkitRight) if !is_rtl => free,
                     _ => 0.0,

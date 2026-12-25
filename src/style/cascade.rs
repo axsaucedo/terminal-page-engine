@@ -762,6 +762,20 @@ impl Rules<'_> {
             winners = self.winners(runs, Some((style.text.writing_mode, style.text.direction)));
         }
 
+        if self.facts.quirks {
+            // Layout passes over some margins if the page has not set them itself.
+            let is_usual = |prop: Prop| {
+                winners[prop as usize].as_ref().is_some_and(|(_, value)| {
+                    let usual = runs.iter().filter(|run| run.origin == Origin::Browser);
+                    usual.flat_map(|run| run.block.iter()).any(|d| std::ptr::eq(&d.value, *value))
+                })
+            };
+            let sides = [Prop::MarginTop, Prop::MarginRight, Prop::MarginBottom, Prop::MarginLeft].map(is_usual);
+            if sides != [false; 4] {
+                Rc::make_mut(&mut style.layout).usual_margins = sides;
+            }
+        }
+
         // The font itself is measured in the font of the parent, and all else in the new one.
         let mut around: Rc<Font> = parent.font.clone();
         let mut root = root;

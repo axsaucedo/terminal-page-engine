@@ -27,7 +27,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         let is_window = element.name == n::HTML && tree.quirks != Quirks::Yes
             || element.name == n::BODY && tree.quirks == Quirks::Yes;
         let client = match () {
-            _ if is_window && place.is_some() => view,
+            _ if is_window => view,
             _ if b.is_inline => (0.0, 0.0),
             _ => (b.width - b.border[1] - b.border[3], b.height - b.border[0] - b.border[2]),
         };
@@ -78,13 +78,21 @@ fn offset(tree: &Tree, styles: &Styles, found: &[Option<Found>], node: NodeId, b
         return (0.0, 0.0);
     }
     let mut parent = tree[node].parent;
+    let mut is_away_from_root = is_away(own);
     while let Some(at) = parent {
         parent = tree[at].parent;
         let (Some(style), Some(place)) = (styles.get(at), &found[at.index()]) else { continue };
-        let is_holder = holds(style) || own.layout.position == Position::Static && is(at, &[n::TD, n::TH, n::TABLE]);
-        if is(at, &[n::BODY]) && !holds(style) {
-            break;
+        let is_body = is(at, &[n::BODY]);
+        let is_placed = style.layout.position != Position::Static;
+        let is_holder = is_placed
+            || !is_body && holds(style)
+            || own.layout.position == Position::Static && is(at, &[n::TD, n::TH, n::TABLE]);
+        if is_body && !is_holder {
+            // An old habit of browsers: from the element html, unless the box is placed in the window itself.
+            let root = parent.and_then(|root| found[root.index()].as_ref()).filter(|_| !is_away_from_root);
+            return root.map_or((b.x, b.y), |root| (b.x - root.x, b.y - root.y));
         }
+        is_away_from_root |= is_away(style);
         if is_holder {
             return (b.x - place.x - place.border[3], b.y - place.y - place.border[0]);
         }

@@ -59,7 +59,7 @@ def random_page(rng):
     px = lambda low, high: f"{pick(rng.randint(low, high), rng.randint(low, high), round(rng.uniform(low, high), 2))}px"
     size = lambda: pick(px(0, 300), px(0, 300), f"{rng.randint(0, 130)}%", "auto", "min-content", "max-content", "fit-content", "stretch", f"calc({rng.randint(0, 90)}% + 7px)")
 
-    def style():
+    def style(is_page=False):
         out = []
         for name, chance, value in (
             ("margin", .5, lambda: " ".join(pick(px(-20, 40), px(0, 40), "0", "auto", "5%") for _ in range(rng.randint(1, 4)))), ("padding", .25, lambda: " ".join(pick(px(0, 20), "0", "3%") for _ in range(rng.randint(1, 4)))),
@@ -69,13 +69,16 @@ def random_page(rng):
             ("contain", .04, lambda: pick("size", "layout", "inline-size")), ("text-align", .04, lambda: pick("-webkit-center", "-webkit-right"))):
             if rng.random() < chance:
                 out.append(f"{name}: {value()}")
-        return "; ".join(out)
+        # Two things are left out where Chromium does not agree with itself: percentages around lines that run across, and a body that has no box.
+        if any(s.startswith("writing-mode") for s in out):
+            out = [s for s in out if "%" not in s or not s.startswith(("margin", "padding"))]
+        return "; ".join(s for s in out if not (is_page and s == "display: contents"))
 
     def tree(depth):
         inside = "".join(tree(depth - 1) for _ in range(rng.randint(0, 3) if depth else 0))
         return f'<div style="{style()}">{inside}</div>'
     head = pick("<!doctype html>", "<!doctype html>", "<!doctype html>", "")
-    return f"{head}<html style='{style() if rng.random() < .15 else ''}'><body style='{style() if rng.random() < .3 else ''}'>{''.join(tree(4) for _ in range(3))}"
+    return f"{head}<html style='{style(True) if rng.random() < .15 else ''}'><body style='{style(True) if rng.random() < .3 else ''}'>{''.join(tree(4) for _ in range(3))}"
 
 
 async def chromium(folder, names):

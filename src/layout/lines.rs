@@ -80,7 +80,7 @@ impl Work<'_> {
         }
     }
 
-    pub fn width_of_lines(&mut self, id: BoxId, block: Option<f32>, is_widest: bool) -> f32 {
+    pub fn width_of_lines(&mut self, id: BoxId, block: [Option<f32>; 2], is_widest: bool) -> f32 {
         let boxes = self.boxes;
         let (mut sum, mut most) = (0.0f32, 0.0f32);
         for &child in &boxes.boxes[id].children {

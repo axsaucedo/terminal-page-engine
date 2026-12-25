@@ -91,6 +91,10 @@ pub struct Inner {
     pub block: Option<f32>,
     /// What the heights of the children are a percentage of. It is the height, but without a doctype it can come from further out.
     pub basis: Option<f32>,
+    /// The most height that the content can have, if that is known.
+    pub most: Option<f32>,
+    /// Whether the margins of the first and the last child touch those of the box itself.
+    pub joins: (bool, bool),
 }
 
 /// More calls than this are too much work for one page. It is a count and no time, so a busy machine changes nothing.
@@ -104,8 +108,8 @@ pub struct Work<'a> {
     pub fonts: Fonts,
     pub calls: usize,
     kept: HashMap<(BoxId, [u32; 7]), Rc<Layout>>,
-    /// The widths of contents, by box, min or max, and the height that is known.
-    widths: HashMap<(BoxId, bool, u32), f32>,
+    /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
+    widths: HashMap<(BoxId, bool, u32, u32), f32>,
 }
 
 /// The layout of the window, with the root element in it. The view is its width and height.
@@ -142,6 +146,8 @@ impl Work<'_> {
             inline: self.view.inline,
             block: Some(self.view.block),
             basis: Some(self.view.block),
+            most: None,
+            joins: (false, false),
         };
         let content = self.blocks(&[root], None, &inner, None);
         let mut children = content.children;

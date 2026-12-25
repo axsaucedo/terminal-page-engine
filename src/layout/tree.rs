@@ -3,7 +3,7 @@
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::style::Styles;
-use crate::style::properties::{Computed, Display, Float, Position, WhiteSpaceCollapse};
+use crate::style::properties::{Computed, Display, Float, Overflow, Position, WhiteSpaceCollapse};
 use std::rc::Rc;
 
 pub type BoxId = usize;
@@ -46,10 +46,28 @@ pub struct BoxTree {
 pub const MOST_BOXES: usize = 5_000_000;
 
 pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
-    let mut builder = Builder { tree, styles, first: Computed::first(), boxes: Vec::new() };
+    let mut builder = Builder { tree, styles, first: Computed::first(), boxes: Vec::new(), scrolled_by_window: None };
     let root = tree.children(DOCUMENT).find(|node| tree.element(*node).is_some());
     let style = root.and_then(|root| styles.get(root)).filter(|style| style.layout.display != Display::None);
-    let root = style.map(|style| builder.element(root.unwrap_or(DOCUMENT), style.clone()));
+    let root = style.map(|style| {
+        let root = root.unwrap_or(DOCUMENT);
+        let body = tree.children(root).find(|node| tree.element(*node).is_some_and(|e| e.name == n::BODY));
+        let mut style = style.clone();
+        // The lines of the whole page run as those of the body do.
+        if let Some(body) = body.and_then(|body| styles.get(body)) {
+            let is_shown = !matches!(body.layout.display, Display::None | Display::Contents);
+            if is_shown && *body.paint.contain.0 == *"none" && *style.paint.contain.0 == *"none" {
+                let text = Rc::make_mut(&mut Rc::make_mut(&mut style).text);
+                (text.writing_mode, text.direction) = (body.text.writing_mode, body.text.direction);
+            }
+        }
+        // The window takes what the body says of scroll bars if the root element says nothing, and the body does not scroll itself then.
+        if style.layout.overflow_x == Overflow::Visible {
+            let is_free = |node| styles.get(node).is_some_and(|s| *s.paint.contain.0 == *"none");
+            builder.scrolled_by_window = body.filter(|body| is_free(root) && is_free(*body));
+        }
+        builder.element(root, style)
+    });
     BoxTree { boxes: builder.boxes, root }
 }
 
@@ -58,6 +76,7 @@ struct Builder<'a> {
     styles: &'a Styles,
     first: Computed,
     boxes: Vec<Box>,
+    scrolled_by_window: Option<NodeId>,
 }
 
 /// The children of one box while they are sorted into blocks and lines.
@@ -76,7 +95,11 @@ impl Builder<'_> {
         self.boxes.len() - 1
     }
 
-    fn element(&mut self, node: NodeId, style: Rc<Computed>) -> BoxId {
+    fn element(&mut self, node: NodeId, mut style: Rc<Computed>) -> BoxId {
+        if self.scrolled_by_window == Some(node) {
+            let layout = Rc::make_mut(&mut Rc::make_mut(&mut style).layout);
+            (layout.overflow_x, layout.overflow_y) = (Overflow::Visible, Overflow::Visible);
+        }
         let kind = self.kind(node, &style);
         let id = self.add(style.clone(), Some(node), kind);
         if matches!(kind, Kind::Replaced(_)) {
