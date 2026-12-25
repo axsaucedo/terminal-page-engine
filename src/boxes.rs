@@ -33,7 +33,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
             _ => (b.flat.width() - side(b, 1) - side(b, 3), b.flat.height() - side(b, 0) - side(b, 2)),
         };
         let scroll = match () {
-            _ if is_window => page,
+            _ if is_window && !(b.is_scroller && element.name == n::BODY) => page,
             _ if b.is_inline => (0.0, 0.0),
             _ => b.scroll,
         };

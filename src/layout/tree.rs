@@ -1,5 +1,6 @@
 //! From elements to boxes: which there are, what is inside which, and what kind each is.
 
+use super::geometry::{Axes, Flow};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::style::properties::{Computed, Display, Float, Overflow, Position, TransformStyle, WhiteSpaceCollapse};
@@ -19,6 +20,8 @@ pub struct Box {
     pub inside: Vec<BoxId>,
     /// For an absolute box what it is placed in. None is the window.
     pub holder: Option<Holder>,
+    /// The axes in which its own style lets it scroll, also if the window does it in its place.
+    pub scrolled: Axes<bool>,
 }
 
 /// The box that an absolute box is placed in, or an inline element whose lines stand in that box.
@@ -73,19 +76,25 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
         let root = root.unwrap_or(DOCUMENT);
         let body = tree.children(root).find(|node| tree.element(*node).is_some_and(|e| e.name == n::BODY));
         let mut style = style.clone();
+        let is_free = |s: &Computed| {
+            let kind = &s.layout.container_type;
+            *s.paint.contain.0 == *"none" && !kind.has("size") && !kind.has("inline-size")
+        };
         // The lines of the whole page run as those of the body do.
         if let Some(body) = body.and_then(|body| styles.get(body)) {
             let is_shown = !matches!(body.layout.display, Display::None | Display::Contents);
-            if is_shown && *body.paint.contain.0 == *"none" && *style.paint.contain.0 == *"none" {
+            if is_shown && is_free(body) && is_free(&style) {
                 let text = Rc::make_mut(&mut Rc::make_mut(&mut style).text);
                 (text.writing_mode, text.direction) = (body.text.writing_mode, body.text.direction);
             }
         }
-        // The window takes what the body says of scroll bars if the root element says nothing, and the body does not scroll itself then.
-        if style.layout.overflow_x == Overflow::Visible {
-            let is_free = |node| styles.get(node).is_some_and(|s| *s.paint.contain.0 == *"none");
-            builder.scrolled_by_window = body.filter(|body| is_free(root) && is_free(*body));
-        }
+        // The window takes what the root element says of scroll bars, or the body if that says nothing. The one it takes from does not scroll.
+        let is_silent = style.layout.overflow_x == Overflow::Visible;
+        builder.scrolled_by_window = if is_silent && is_free(&style) {
+            body.filter(|body| styles.get(*body).is_some_and(|body| is_free(body)))
+        } else {
+            Some(root)
+        };
         builder.element(root, style)
     });
     BoxTree { boxes: builder.boxes, root }
@@ -114,17 +123,20 @@ struct Content {
 
 impl Builder<'_> {
     fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new(), holder: None });
+        let scrolled = scrolled(&style);
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new(), holder: None, scrolled });
         self.boxes.len() - 1
     }
 
     fn element(&mut self, node: NodeId, mut style: Rc<Computed>) -> BoxId {
+        let own = scrolled(&style);
         if self.scrolled_by_window == Some(node) {
             let layout = Rc::make_mut(&mut Rc::make_mut(&mut style).layout);
             (layout.overflow_x, layout.overflow_y) = (Overflow::Visible, Overflow::Visible);
         }
         let kind = self.kind(node, &style);
         let id = self.add(style.clone(), Some(node), kind);
+        self.boxes[id].scrolled = own;
         self.boxes[id].holder = self.holders[(style.layout.position == Position::Fixed) as usize];
         if matches!(kind, Kind::Replaced(_)) {
             return id;
@@ -272,6 +284,11 @@ impl Builder<'_> {
     fn kind(&self, node: NodeId, style: &Computed) -> Kind {
         natural_size(self.tree, node).map_or(kind_of(style.layout.display), Kind::Replaced)
     }
+}
+
+fn scrolled(style: &Computed) -> Axes<bool> {
+    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
+    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
 }
 
 fn kind_of(display: Display) -> Kind {

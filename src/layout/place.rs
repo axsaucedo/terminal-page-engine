@@ -24,6 +24,7 @@ pub struct Found {
     pub padding: [f32; 4],
     pub margin: [f32; 4],
     pub is_inline: bool,
+    pub is_scroller: bool,
 }
 
 /// A box on its way to its place. Every rectangle counts from its own top left corner.
@@ -69,12 +70,14 @@ impl Extent {
         let mut inside = self.flow.map_or(start, |flow| flow.around_both(start));
         let (x, y) = (reach.0 as f64, reach.1 as f64);
         if flow.is_vertical() {
-            (inside.left, inside.right) = if flow.far().block { (x, start.right) } else { (start.left, x) };
+            (inside.left, inside.right) =
+                if flow.far().block { (x.min(inside.left), start.right) } else { (start.left, x.max(inside.right)) };
         } else {
-            (inside.top, inside.bottom) = (start.top, y);
+            (inside.top, inside.bottom) = (start.top, y.max(inside.bottom));
         }
         // In a box without any area nothing can be scrolled.
         let region = self.all.around_both(inside.grown(layout.padding.map(|side| side as f64)));
+        let region = region.within(self.reachable(flow));
         if region.width() > 0.0 && region.height() > 0.0 {
             self.all = region;
         }
@@ -204,12 +207,16 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         if !is_away(spot.style) && spot.kind != Kind::Inline {
             let (x, y) = (spot.at.0 - spot.moved.0, spot.at.1 - spot.moved.1);
             let whole = Rect::new(x, y, spot.size.0 as f64, spot.size.1 as f64);
-            // An auto margin takes nothing away, and no margin more than the box itself.
+            // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
+            let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
+            let height = if is_vertical { whole.width() } else { whole.height() };
             let l = &spot.style.layout;
             let is_auto = [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|m| *m == Auto::Auto);
             let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
             in_flow = Some(whole.grown(std::array::from_fn(|side| {
-                (spot.placed.margin[side] as f64).max(if is_auto[side] { 0.0 } else { least[side] })
+                let is_across = (side % 2 == 0) != is_vertical;
+                let margin = if is_across && height == 0.0 { 0.0 } else { spot.placed.margin[side] as f64 };
+                margin.max(if is_auto[side] { 0.0 } else { least[side] })
             })));
         }
         // The window itself does not scroll what is fixed to it.
@@ -273,6 +280,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
             padding,
             margin: spot.placed.margin,
             is_inline,
+            is_scroller: scrolls(spot.style),
         };
         for inside in &boxes.boxes[spot.placed.id].inside {
             // An inline element reaches from side to side where a block breaks it.

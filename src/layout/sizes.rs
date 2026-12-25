@@ -4,7 +4,7 @@ use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Overflow, Px, Size};
+use crate::style::properties::{BoxSizing, Computed, Px, Size};
 use crate::style::values::{Length, snap};
 
 /// The preferred width for each pixel of height, in the axes of the box.
@@ -39,12 +39,6 @@ fn asked(style: &Computed) -> Axes<[&Size; 3]> {
     let l = &style.layout;
     Axes::new([&l.width, &l.min_width, &l.max_width], [&l.height, &l.min_height, &l.max_height])
         .turned(Flow::of(style).is_vertical())
-}
-
-/// The axes in which what does not fit can be scrolled to.
-fn scrolled(style: &Computed) -> Axes<bool> {
-    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
-    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
 }
 
 /// A length, or None if it is a word or a percentage of nothing known.
@@ -160,7 +154,7 @@ impl Work<'_> {
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
         let most_size = word(self, most);
-        let scrolls = scrolled(style);
+        let scrolls = boxes.boxes[id].scrolled;
         let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
         if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
@@ -201,7 +195,7 @@ impl Work<'_> {
             size => length(size, space.basis.block).map(outer),
         };
         let is_word = matches!(size, Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent);
-        let scrolls = scrolled(style);
+        let scrolls = self.boxes.boxes[id].scrolled;
         let wanted = word(size).or(by_ratio).or(content.map(|content| natural.unwrap_or(content)))?;
         let most = word(most).unwrap_or(f32::INFINITY);
         let mut least_size = length_or_zero(least, space.basis.block).map(outer).or_else(|| word(least)).unwrap_or(0.0);
