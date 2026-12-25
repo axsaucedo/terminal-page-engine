@@ -133,7 +133,7 @@ def command(o, folder, right):
     check(RULE, "command: a list of selectors gives each match once, in document order", code == 0 and [g["id"] for g in got] == ["one", "two", "three", "", "", "", "", ""] and got[0]["class"] == "first one", out)
     check(RULE, "command: one object on each line", len(lines) == len(got) + 2 and lines[0] == "[" and lines[-1] == "]" and json.loads(lines[1].rstrip(",")) == got[0], out)
     check(RULE, "command: the keys", all(list(g) == ["tag", "id", "class", "text", "box"] for g in got), got[0])
-    check(RULE, "command: no box is null", run("boxes", page, ".none")[:2] == (0, '[\n{"tag":"div","id":"","class":"none","text":"","box":null}\n]\n'), run("boxes", page, ".none"))
+    check(RULE, "command: no box is null", run("boxes", page, ".none")[:2] == (0, '[\n{"tag": "div", "id": "", "class": "none", "text": "", "box": null}\n]\n'), run("boxes", page, ".none"))
     check(RULE, "command: nothing matches", run("boxes", page, "table") == (1, "[]\n", ""), run("boxes", page, "table"))
     text = "  one\n<b>two</b>  " + "x" * 100
     check(RULE, "command: the text", json.loads(run("boxes", "-", "div", stdin=f"<div>{text}</div>".encode())[1])[0]["text"] == "one two " + "x" * 72)

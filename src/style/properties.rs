@@ -13,7 +13,7 @@ pub trait Print {
 /// Words that stand for themselves. More words after a = mean the same as the first.
 macro_rules! keywords {
     ($($name:ident { $($word:ident $text:literal $(= $other:literal)*,)* })*) => { $(
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[allow(dead_code)] // Layout asks for the words that it treats apart from the others.
         pub enum $name { $($word,)* }
         impl $name {
