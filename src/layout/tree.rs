@@ -1,9 +1,10 @@
 //! From elements to boxes: which there are, what is inside which, and what kind each is.
 
+use super::geometry::{Axes, Flow};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
-use crate::style::Styles;
-use crate::style::properties::{Computed, Display, Float, Overflow, Position, WhiteSpaceCollapse};
+use crate::style::properties::{Computed, Display, Float, Overflow, Position, TransformStyle, WhiteSpaceCollapse};
+use crate::style::{Pseudo, Styles};
 use std::rc::Rc;
 
 pub type BoxId = usize;
@@ -15,8 +16,19 @@ pub struct Box {
     pub kind: Kind,
     /// Of the kind Block these are all blocks, and of the kind Lines none is.
     pub children: Vec<BoxId>,
-    /// The inline elements around a block, whose rectangle holds it too.
-    pub inside: Vec<NodeId>,
+    /// The inline boxes around a block, whose rectangle holds it too.
+    pub inside: Vec<BoxId>,
+    /// For an absolute box what it is placed in. None is the window.
+    pub holder: Option<Holder>,
+    /// The axes in which its own style lets it scroll, also if the window does it in its place.
+    pub scrolled: Axes<bool>,
+}
+
+/// The box that an absolute box is placed in, or an inline element whose lines stand in that box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Holder {
+    pub block: BoxId,
+    pub inline: Option<NodeId>,
 }
 
 /// How the inside of a box is laid out.
@@ -57,26 +69,32 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
     ] {
         width.0 = 0.0;
     }
-    let mut builder = Builder { tree, styles, first, boxes: Vec::new(), scrolled_by_window: None };
+    let mut builder = Builder { tree, styles, first, boxes: Vec::new(), scrolled_by_window: None, holders: [None; 2] };
     let root = tree.children(DOCUMENT).find(|node| tree.element(*node).is_some());
     let style = root.and_then(|root| styles.get(root)).filter(|style| style.layout.display != Display::None);
     let root = style.map(|style| {
         let root = root.unwrap_or(DOCUMENT);
         let body = tree.children(root).find(|node| tree.element(*node).is_some_and(|e| e.name == n::BODY));
         let mut style = style.clone();
+        let is_free = |s: &Computed| {
+            let kind = &s.layout.container_type;
+            *s.paint.contain.0 == *"none" && !kind.has("size") && !kind.has("inline-size")
+        };
         // The lines of the whole page run as those of the body do.
         if let Some(body) = body.and_then(|body| styles.get(body)) {
             let is_shown = !matches!(body.layout.display, Display::None | Display::Contents);
-            if is_shown && *body.paint.contain.0 == *"none" && *style.paint.contain.0 == *"none" {
+            if is_shown && is_free(body) && is_free(&style) {
                 let text = Rc::make_mut(&mut Rc::make_mut(&mut style).text);
                 (text.writing_mode, text.direction) = (body.text.writing_mode, body.text.direction);
             }
         }
-        // The window takes what the body says of scroll bars if the root element says nothing, and the body does not scroll itself then.
-        if style.layout.overflow_x == Overflow::Visible {
-            let is_free = |node| styles.get(node).is_some_and(|s| *s.paint.contain.0 == *"none");
-            builder.scrolled_by_window = body.filter(|body| is_free(root) && is_free(*body));
-        }
+        // The window takes what the root element says of scroll bars, or the body if that says nothing. The one it takes from does not scroll.
+        let is_silent = style.layout.overflow_x == Overflow::Visible;
+        builder.scrolled_by_window = if is_silent && is_free(&style) {
+            body.filter(|body| styles.get(*body).is_some_and(|body| is_free(body)))
+        } else {
+            Some(root)
+        };
         builder.element(root, style)
     });
     BoxTree { boxes: builder.boxes, root }
@@ -88,10 +106,13 @@ struct Builder<'a> {
     first: Computed,
     boxes: Vec<Box>,
     scrolled_by_window: Option<NodeId>,
+    /// What an absolute box would be placed in at this point, and a fixed one.
+    holders: [Option<Holder>; 2],
 }
 
 /// The children of one box while they are sorted into blocks and lines.
 struct Content {
+    of: BoxId,
     /// The style that a box without an element takes after.
     style: Rc<Computed>,
     blocks: Vec<BoxId>,
@@ -102,22 +123,28 @@ struct Content {
 
 impl Builder<'_> {
     fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new() });
+        let scrolled = scrolled(&style);
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new(), holder: None, scrolled });
         self.boxes.len() - 1
     }
 
     fn element(&mut self, node: NodeId, mut style: Rc<Computed>) -> BoxId {
+        let own = scrolled(&style);
         if self.scrolled_by_window == Some(node) {
             let layout = Rc::make_mut(&mut Rc::make_mut(&mut style).layout);
             (layout.overflow_x, layout.overflow_y) = (Overflow::Visible, Overflow::Visible);
         }
         let kind = self.kind(node, &style);
         let id = self.add(style.clone(), Some(node), kind);
+        self.boxes[id].scrolled = own;
+        self.boxes[id].holder = self.holders[(style.layout.position == Position::Fixed) as usize];
         if matches!(kind, Kind::Replaced(_)) {
             return id;
         }
-        let mut content = Content { style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+        let before = self.hold(&style, Holder { block: id, inline: None });
+        let mut content = Content { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
         self.children(node, &mut content);
+        self.holders = before;
         if content.blocks.is_empty() && kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
             self.boxes[id].children = content.line;
@@ -128,7 +155,19 @@ impl Builder<'_> {
         id
     }
 
+    /// Makes a box the holder of the absolute boxes in it, if it is one. Gives back what was there before.
+    fn hold(&mut self, style: &Computed, holder: Holder) -> [Option<Holder>; 2] {
+        let before = self.holders;
+        for (place, is_holder) in self.holders.iter_mut().zip(holds(style, holder.inline.is_some())) {
+            if is_holder {
+                *place = Some(holder);
+            }
+        }
+        before
+    }
+
     fn children(&mut self, parent: NodeId, content: &mut Content) {
+        self.generated(parent, Pseudo::Before, content);
         for node in self.tree.children(parent) {
             if self.boxes.len() > MOST_BOXES {
                 return;
@@ -149,22 +188,49 @@ impl Builder<'_> {
                     if !matches!(self.kind(node, &style), Kind::Replaced(_)) =>
                 {
                     let is_break = self.tree.element(node).is_some_and(|e| e.name == n::BR);
+                    let before = self.hold(&style, Holder { block: content.of, inline: Some(node) });
                     let id = self.add(style, Some(node), if is_break { Kind::Break } else { Kind::Inline });
                     self.put(id, content);
                     content.open.push(id);
                     self.children(node, content);
                     content.open.pop();
+                    self.holders = before;
                 }
                 _ => {
-                    let id = self.element(node, style.clone());
-                    // What is out of the flow stands in a line only if one is open there.
-                    let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
-                    if is_inline_level(&style) || is_out_of_flow(&style) && is_in_line {
-                        self.put(id, content);
-                    } else {
-                        self.block(id, content);
-                    }
+                    let id = self.element(node, style);
+                    self.whole(id, content);
                 }
+            }
+        }
+        self.generated(parent, Pseudo::After, content);
+    }
+
+    /// A box that is laid out on its own, in a line or as a block.
+    fn whole(&mut self, id: BoxId, content: &mut Content) {
+        let style = &self.boxes[id].style;
+        // What is out of the flow stands in a line only if one is open there.
+        let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
+        if is_inline_level(style.layout.display) || is_out_of_flow(style) && is_in_line {
+            self.put(id, content);
+        } else {
+            self.block(id, content);
+        }
+    }
+
+    /// STAND-IN for phase 5b: the box of ::before or ::after, without the text or picture in it.
+    fn generated(&mut self, parent: NodeId, which: Pseudo, content: &mut Content) {
+        let Some(style) = self.styles.pseudo.get(&(parent, which)).cloned() else { return };
+        match style.layout.display {
+            Display::None | Display::Contents => {}
+            Display::Inline => {
+                let id = self.add(style, None, Kind::Inline);
+                self.put(id, content);
+            }
+            display => {
+                let holder = self.holders[(style.layout.position == Position::Fixed) as usize];
+                let id = self.add(style, None, kind_of(display));
+                self.boxes[id].holder = holder;
+                self.whole(id, content);
             }
         }
     }
@@ -179,7 +245,7 @@ impl Builder<'_> {
 
     /// A block among the lines. It ends the line, and the inline boxes around it go on after it as new pieces.
     fn block(&mut self, id: BoxId, content: &mut Content) {
-        self.boxes[id].inside = content.open.iter().filter_map(|open| self.boxes[*open].node).collect();
+        self.boxes[id].inside = content.open.clone();
         self.wrap(content);
         content.blocks.push(id);
         let mut around: Option<BoxId> = None;
@@ -216,16 +282,22 @@ impl Builder<'_> {
     }
 
     fn kind(&self, node: NodeId, style: &Computed) -> Kind {
-        use Display::*;
-        if let Some(size) = natural_size(self.tree, node) {
-            return Kind::Replaced(size);
-        }
-        match style.layout.display {
-            Flex | InlineFlex => Kind::Flex,
-            Grid | InlineGrid => Kind::Grid,
-            Table | InlineTable => Kind::Table,
-            _ => Kind::Block,
-        }
+        natural_size(self.tree, node).map_or(kind_of(style.layout.display), Kind::Replaced)
+    }
+}
+
+fn scrolled(style: &Computed) -> Axes<bool> {
+    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
+    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
+}
+
+fn kind_of(display: Display) -> Kind {
+    use Display::*;
+    match display {
+        Flex | InlineFlex => Kind::Flex,
+        Grid | InlineGrid => Kind::Grid,
+        Table | InlineTable => Kind::Table,
+        _ => Kind::Block,
     }
 }
 
@@ -239,10 +311,10 @@ pub fn is_white(tree: &Tree, text: NodeId, style: &Computed) -> bool {
     text.chars().all(|c| c.is_ascii_whitespace() && !is_kept(c))
 }
 
-pub fn is_inline_level(style: &Computed) -> bool {
+pub fn is_inline_level(display: Display) -> bool {
     use Display::*;
     matches!(
-        style.layout.display,
+        display,
         Inline
             | InlineBlock
             | InlineFlex
@@ -255,6 +327,30 @@ pub fn is_inline_level(style: &Computed) -> bool {
             | RubyText
             | Math
     )
+}
+
+/// Whether absolute boxes in it are placed in this box, and whether fixed ones are.
+pub fn holds(style: &Computed, is_inline: bool) -> [bool; 2] {
+    let p = &style.paint;
+    let will = |names: &[&str]| *p.will_change.0 != *"auto" && names.iter().any(|name| p.will_change.has(name));
+    let contains = |word| p.contain.has(word);
+    let visibility = &style.extra.content_visibility;
+    let is_any = p.filter.is_some() || p.backdrop_filter.is_some() || will(&["filter", "backdrop-filter"]);
+    // These mean nothing for an inline element.
+    let is_block = !is_inline
+        && (is_transformed(style)
+            || p.perspective.is_some()
+            || p.transform_style == TransformStyle::Preserve3d
+            || will(&["transform", "translate", "rotate", "scale", "perspective", "contain"])
+            || *p.contain.0 != *"none" && ["layout", "paint", "content", "strict"].into_iter().any(contains)
+            || visibility.has("auto"));
+    let for_fixed = is_any || is_block;
+    [for_fixed || style.layout.position != Position::Static || will(&["position"]), for_fixed]
+}
+
+pub fn is_transformed(style: &Computed) -> bool {
+    let p = &style.paint;
+    !p.transform.0.is_empty() || p.translate.is_some() || p.rotate.is_some() || p.scale.is_some()
 }
 
 /// Absolute and fixed boxes. They wait for the box that holds them.

@@ -4,16 +4,20 @@
 mod block;
 pub mod geometry;
 mod lines;
+pub mod place;
+mod position;
 mod sizes;
+mod transform;
 pub mod tree;
 
 use crate::parse::names as n;
-use crate::parse::tree::{NodeId, Quirks, Tree};
+use crate::parse::tree::{Quirks, Tree};
 use crate::style::Styles;
 use crate::style::font::Fonts;
 use crate::style::properties::{Auto, Computed, Overflow, Px, WritingMode};
 use crate::style::values::Length;
 use geometry::{Axes, Flow, Sides};
+use position::Waiting;
 use std::collections::HashMap;
 use std::rc::Rc;
 use tree::{BoxId, BoxTree, Kind};
@@ -32,6 +36,8 @@ pub struct Space {
     pub available: Axes<Available>,
     /// A size that the parent has settled.
     pub forced: Axes<Option<f32>>,
+    /// Whether a size of auto fills the room, as far as the least and the most size let it. Else it is as large as the content.
+    pub stretch: Axes<bool>,
     /// What percentages are of. None if that is not known, or hangs on the box itself.
     pub basis: Axes<Option<f32>>,
     pub parent: WritingMode,
@@ -43,9 +49,8 @@ pub struct Layout {
     pub size: Axes<f32>,
     /// From the start of the box to its first and its last baseline.
     pub baselines: [Option<f32>; 2],
-    /// How far its contents reach from its own start corner.
-    #[allow(dead_code)] // Phase 4b makes scroll sizes of it.
-    pub overflow: Axes<f32>,
+    /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
+    pub reach: f32,
     pub children: Vec<Placed>,
     /// The absolute boxes in it that have not met the box that holds them.
     pub waiting: Vec<Waiting>,
@@ -59,16 +64,11 @@ pub struct Placed {
     pub id: BoxId,
     /// From the start corner of the parent to that of the child, in the axes of the parent.
     pub offset: Axes<f32>,
+    /// The part of it by which a relative box is moved.
+    pub moved: Axes<f32>,
     /// Top, right, bottom and left, with auto worked out.
     pub margin: [f32; 4],
     pub layout: Rc<Layout>,
-}
-
-/// Where an absolute box would stand if it were not absolute, in the axes of the box that carries it.
-#[derive(Clone, Debug)]
-pub struct Waiting {
-    pub id: BoxId,
-    pub offset: Axes<f32>,
 }
 
 /// The lines around the content of a box, in its own axes. Margins that are auto count nothing here.
@@ -98,8 +98,10 @@ pub struct Inner {
     pub joins: (bool, bool),
 }
 
-/// More calls than this are too much work for one page. It is a count and no time, so a busy machine changes nothing.
-const MOST_CALLS: usize = 20_000_000;
+/// More calls than this for each box are too much work for one page, but a small page may have the least number. It is a count and no time, so a
+/// busy machine changes nothing.
+const CALLS_FOR_EACH: usize = 200;
+const LEAST_CALLS: usize = 1_000_000;
 
 pub struct Work<'a> {
     pub tree: &'a Tree,
@@ -108,7 +110,8 @@ pub struct Work<'a> {
     pub quirks: bool,
     pub fonts: Fonts,
     pub calls: usize,
-    kept: HashMap<(BoxId, [u32; 7]), Rc<Layout>>,
+    most_calls: usize,
+    kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
     widths: HashMap<(BoxId, bool, u32, u32), f32>,
 }
@@ -129,12 +132,13 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         quirks: tree.quirks == Quirks::Yes,
         fonts: Fonts::default(),
         calls: 0,
+        most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),
         widths: HashMap::new(),
     };
     let window = work.window(root, flow);
-    if work.calls > MOST_CALLS {
-        return Err(format!("too much work: more than {MOST_CALLS} boxes laid out"));
+    if work.is_over() {
+        return Err(format!("too much work: more than {} boxes laid out", work.most_calls));
     }
     Ok((boxes, flow, window))
 }
@@ -152,27 +156,8 @@ impl Work<'_> {
         };
         let content = self.blocks(&[root], None, &inner, None);
         let mut children = content.children;
-        self.place_waiting(&content.waiting, flow, &mut children);
-        Layout { size: self.view, overflow: self.view, children, ..Layout::default() }
-    }
-
-    /// STAND-IN for phase 4b: absolute boxes stand where they would without being absolute, as wide as their content.
-    fn place_waiting(&mut self, waiting: &[Waiting], flow: Flow, children: &mut Vec<Placed>) {
-        let mut waiting = waiting.to_vec();
-        while let Some(Waiting { id, offset }) = waiting.pop() {
-            let own = Flow::of(self.style(id));
-            let space = Space {
-                available: Axes::new(Available::Length(self.view.inline), Available::Length(self.view.block)),
-                forced: Axes::default(),
-                basis: Axes::new(Some(self.view.inline), Some(self.view.block)),
-                parent: flow.mode,
-            }
-            .turned(own.is_across(flow));
-            let layout = self.lay(id, &space);
-            let margin = own.edges(self.frame(id, &space).margin);
-            waiting.extend(lifted(&layout, own, offset, flow));
-            children.push(Placed { id, offset, margin, layout });
-        }
+        self.place_waiting(None, flow, (Axes::default(), self.view), content.waiting, &mut children);
+        Layout { size: self.view, reach: content.block + content.open.sum(), children, ..Layout::default() }
     }
 
     /// Lays out a box that starts its own formatting context. The same question is answered only once.
@@ -182,7 +167,7 @@ impl Work<'_> {
             return kept.clone();
         }
         let frame = self.frame(id, space);
-        let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, &frame, sizes::Auto::Fit));
+        let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, &frame));
         let layout = self.boxed(id, space, &frame, inline, None).layout;
         self.kept.insert(key, layout.clone());
         layout
@@ -206,7 +191,7 @@ impl Work<'_> {
 
     /// No more is laid out once this is true.
     fn is_over(&self) -> bool {
-        self.calls > MOST_CALLS
+        self.calls > self.most_calls
     }
 
     pub fn frame(&self, id: BoxId, space: &Space) -> Frame {
@@ -241,12 +226,13 @@ impl Space {
         Space {
             available: self.available.turned(is_across),
             forced: self.forced.turned(is_across),
+            stretch: self.stretch.turned(is_across),
             basis: self.basis.turned(is_across),
             parent: self.parent,
         }
     }
 
-    fn key(&self) -> [u32; 7] {
+    fn key(&self) -> [u32; 8] {
         // Bit patterns of numbers that no length is.
         let available = |available| match available {
             Available::Length(length) => f32::to_bits(length),
@@ -261,6 +247,7 @@ impl Space {
             bits(self.basis.inline),
             bits(self.basis.block),
             self.parent as u32,
+            self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]
     }
 }
@@ -276,84 +263,4 @@ pub fn is_vertical(mode: WritingMode) -> bool {
 pub fn scrolls(style: &Computed) -> bool {
     !matches!(style.layout.overflow_x, Overflow::Visible | Overflow::Clip)
         || !matches!(style.layout.overflow_y, Overflow::Visible | Overflow::Clip)
-}
-
-/// The waiting boxes of a child, seen from its parent.
-fn lifted(child: &Layout, own: Flow, offset: Axes<f32>, flow: Flow) -> Vec<Waiting> {
-    let lift = |waiting: &Waiting| {
-        let (width, height) = own.size(child.size);
-        let place = own.place(waiting.offset, (0.0, 0.0), (width, height));
-        let inside = flow.unplace(place, (width, height));
-        Waiting { id: waiting.id, offset: Axes::new(offset.inline + inside.inline, offset.block + inside.block) }
-    };
-    child.waiting.iter().map(lift).collect()
-}
-
-/// What an element became on the page, in pixels from the top left of the document.
-#[derive(Clone, Debug, Default)]
-pub struct Found {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    /// Left and top of its first piece.
-    pub start: (f32, f32),
-    /// Top, right, bottom and left, as for the next two.
-    pub border: [f32; 4],
-    pub padding: [f32; 4],
-    pub margin: [f32; 4],
-    pub is_inline: bool,
-}
-
-/// The rectangle of every element that has a box, by the number of its node.
-pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Vec<Option<Found>> {
-    let mut out: Vec<Option<Found>> = vec![None; tree.len()];
-    let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
-        Some(old) => {
-            let right = (old.x + old.width).max(new.x + new.width);
-            let bottom = (old.y + old.height).max(new.y + new.height);
-            (old.x, old.y) = (old.x.min(new.x), old.y.min(new.y));
-            (old.width, old.height) = (right - old.x, bottom - old.y);
-        }
-        empty => *empty = Some(new),
-    };
-    // In the order of the page, because the first piece of an inline element is the one that has its place.
-    let mut open: Vec<_> = window.children.iter().rev().map(|child| (child, window, flow, (0.0, 0.0))).collect();
-    while let Some((child, parent, flow, (left, top))) = open.pop() {
-        let boxed = &boxes.boxes[child.id];
-        let own = Flow::of(&boxed.style);
-        let (size, around) = (own.size(child.layout.size), flow.size(parent.size));
-        let (x, y) = flow.place(child.offset, size, around);
-        let start = (left + x, top + y);
-        let Layout { border, padding, .. } = *child.layout;
-        let is_inline = boxed.kind == Kind::Inline;
-        let found = Found {
-            x: start.0,
-            y: start.1,
-            width: size.0,
-            height: size.1,
-            start,
-            border,
-            padding,
-            margin: child.margin,
-            is_inline,
-        };
-        for node in &boxed.inside {
-            // An inline element reaches from side to side where a block breaks it.
-            let edge = |side: usize| parent.border[side] + parent.padding[side];
-            let mut piece = Found { is_inline: true, ..found.clone() };
-            if flow.is_vertical() {
-                (piece.y, piece.height) = (top + edge(0), around.1 - edge(0) - edge(2));
-            } else {
-                (piece.x, piece.width) = (left + edge(3), around.0 - edge(1) - edge(3));
-            }
-            piece.start = (piece.x, piece.y);
-            join(*node, piece);
-        }
-        if let Some(node) = boxed.node {
-            join(node, found);
-        }
-        open.extend(child.layout.children.iter().rev().map(|inner| (inner, &*child.layout, own, start)));
-    }
-    out
 }

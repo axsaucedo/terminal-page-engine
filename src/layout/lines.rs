@@ -3,8 +3,9 @@
 
 use super::block::{Content, Margins};
 use super::geometry::{Axes, Flow};
+use super::position::{Waiting, moved};
 use super::tree::{BoxId, Kind, is_away, is_white};
-use super::{Inner, Layout, Placed, Waiting, Work, lifted};
+use super::{Inner, Layout, Placed, Work};
 use crate::style::properties::LineHeight;
 use std::rc::Rc;
 
@@ -45,6 +46,8 @@ impl Work<'_> {
             let own = Flow::of(&boxed.style);
             let is_across = own.is_across(inner.flow);
             let space = self.space_in(inner, is_across);
+            let moved = moved(&boxed.style, inner.flow, Axes::new(Some(inner.inline), inner.basis));
+            let zero = Axes::default();
             match boxed.kind {
                 Kind::Text(text) => line.is_there |= !is_white(self.tree, text, &boxed.style),
                 Kind::Break => {
@@ -52,12 +55,12 @@ impl Work<'_> {
                     let metrics = self.fonts.metrics(&boxed.style.font);
                     let size = Axes::new(0.0, (metrics.ascent + metrics.descent) as f32);
                     let layout = Rc::new(Layout { size, ..Layout::default() });
-                    out.children.push(Placed { id, offset: here, margin: [0.0; 4], layout });
+                    out.children.push(Placed { id, offset: here, moved: zero, margin: [0.0; 4], layout });
                 }
                 Kind::Inline => {
                     let frame = self.frame(id, &space);
                     line.is_there |= frame.edge.inline() != 0.0 || frame.margin.inline() != 0.0;
-                    let from = line.at;
+                    let (from, children, waiting) = (line.at, out.children.len(), out.waiting.len());
                     line.at += frame.margin.inline_start + frame.edge.inline_start;
                     self.put(id, inner, line, out);
                     line.at += frame.edge.inline_end;
@@ -70,20 +73,26 @@ impl Work<'_> {
                     let layout = Layout { size, border: frame.border, padding: frame.padding, ..Layout::default() };
                     let offset =
                         Axes::new(here.inline + frame.margin.inline_start, here.block - frame.edge.block_start);
-                    out.children.push(Placed { id, offset, margin: own.edges(frame.margin), layout: Rc::new(layout) });
+                    let margin = own.edges(frame.margin);
+                    out.children.push(Placed { id, offset, moved: zero, margin, layout: Rc::new(layout) });
+                    for child in &mut out.children[children..] {
+                        (child.offset, child.moved) = (child.offset.plus(moved), child.moved.plus(moved));
+                    }
+                    out.waiting[waiting..].iter_mut().for_each(|w| w.offset = w.offset.plus(moved));
                 }
-                _ if is_away(&boxed.style) => out.waiting.push(Waiting { id, offset: here }),
+                _ if is_away(&boxed.style) => out.waiting.push(Waiting { id, offset: here, edge: Default::default() }),
                 _ => {
                     let frame = self.frame(id, &space);
                     let layout = self.lay(id, &space);
                     let margin = inner.flow.sides(own.edges(frame.margin));
                     let size = layout.size.turned(is_across);
-                    let offset = Axes::new(here.inline + margin.inline_start, here.block + margin.block_start);
+                    let place = Axes::new(here.inline + margin.inline_start, here.block + margin.block_start);
+                    let offset = place.plus(moved);
                     line.at += size.inline + margin.inline();
                     line.height = line.height.max(size.block + margin.block());
                     line.is_there = true;
-                    out.waiting.extend(lifted(&layout, own, offset, inner.flow));
-                    out.children.push(Placed { id, offset, margin: own.edges(frame.margin), layout });
+                    out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));
+                    out.children.push(Placed { id, offset, moved, margin: own.edges(frame.margin), layout });
                 }
             }
         }

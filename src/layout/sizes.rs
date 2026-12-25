@@ -4,17 +4,8 @@ use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Overflow, Size};
+use crate::style::properties::{BoxSizing, Computed, Px, Size};
 use crate::style::values::{Length, snap};
-
-/// What a width of auto means.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Auto {
-    /// All the room there is.
-    Stretch,
-    /// As much as the content wants, within the room.
-    Fit,
-}
 
 /// The preferred width for each pixel of height, in the axes of the box.
 #[derive(Clone, Copy)]
@@ -50,12 +41,6 @@ fn asked(style: &Computed) -> Axes<[&Size; 3]> {
         .turned(Flow::of(style).is_vertical())
 }
 
-/// The axes in which what does not fit can be scrolled to.
-fn scrolled(style: &Computed) -> Axes<bool> {
-    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
-    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
-}
-
 /// A length, or None if it is a word or a percentage of nothing known.
 fn length(size: &Size, basis: Option<f32>) -> Option<f32> {
     match size {
@@ -75,7 +60,8 @@ impl Work<'_> {
     fn ratio(&self, id: BoxId) -> Option<Ratio> {
         let boxed = &self.boxes.boxes[id];
         let layout = &boxed.style.layout;
-        let natural = if let Kind::Replaced(size) = boxed.kind { size } else { None };
+        let is_free = self.contained(id) == Axes::default();
+        let natural = if let Kind::Replaced(size) = boxed.kind { size.filter(|_| is_free) } else { None };
         let (asked, has_auto) = (&layout.aspect_ratio.ratio, layout.aspect_ratio.has_auto);
         let (width, height) = natural.filter(|_| has_auto).or(*asked)?;
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -93,15 +79,24 @@ impl Work<'_> {
         Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
     }
 
-    /// Whether the content counts nothing for the size, in each axis.
-    pub fn is_contained(&self, id: BoxId) -> Axes<bool> {
-        let contain = &self.style(id).paint.contain;
-        let is_all = contain.has("size") || contain.has("strict");
-        Axes::new(is_all || contain.has("inline-size"), is_all)
+    /// The size that stands for the content where the content itself counts nothing, in each axis.
+    pub fn contained(&self, id: BoxId) -> Axes<Option<f32>> {
+        let style = self.style(id);
+        let (contain, layout) = (&style.paint.contain, &style.layout);
+        let is_all = contain.has("size") || contain.has("strict") || layout.container_type.has("size");
+        let is_inline = is_all || contain.has("inline-size") || layout.container_type.has("inline-size");
+        let size = Axes::new(layout.contain_intrinsic_width, layout.contain_intrinsic_height)
+            .turned(Flow::of(style).is_vertical());
+        let known = |size: Option<Px>| snap(size.map_or(0.0, |Px(px)| px) as f64);
+        Axes::new(is_inline.then(|| known(size.inline)), is_all.then(|| known(size.block)))
+    }
+
+    pub fn has_ratio(&self, id: BoxId) -> bool {
+        self.ratio(id).is_some()
     }
 
     /// The width of the border box.
-    pub fn inline_size(&mut self, id: BoxId, space: &Space, frame: &Frame, auto: Auto) -> f32 {
+    pub fn inline_size(&mut self, id: BoxId, space: &Space, frame: &Frame) -> f32 {
         let boxes = self.boxes;
         let style = &boxes.boxes[id].style;
         let [size, least, most] = asked(style).inline;
@@ -148,17 +143,21 @@ impl Work<'_> {
             Size::Stretch => room,
             size => length(size, space.basis.inline).map(outer),
         };
-        let wanted = word(self, size).or(by_ratio);
+        // Two sides that are told to fill the room do so, whatever the ratio says.
+        let fills = space.stretch == Axes::new(true, true) && *size == Size::Auto;
+        let wanted = word(self, if fills { &Size::Stretch } else { size }).or(by_ratio);
         let is_loose = is_word(size) || length(size, space.basis.inline).is_none();
         let wanted = match wanted {
             Some(wanted) => wanted,
-            None if auto == Auto::Stretch && room.is_some() => limited(room.unwrap_or(0.0)),
+            None if space.stretch.inline && room.is_some() => limited(room.unwrap_or(0.0)),
             None => word(self, &Size::FitContent).unwrap_or(0.0),
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
         let most_size = word(self, most);
-        let scrolls = scrolled(style);
+        let scrolls = boxes.boxes[id].scrolled;
         let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
+        // Chromium asks this of an absolute box also if its width is given.
+        let is_loose = is_loose || super::tree::is_away(style);
         if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
@@ -180,12 +179,14 @@ impl Work<'_> {
         }
         let style = self.style(id);
         let [size, least, most] = asked(style).block;
+        let size = if space.stretch.block && *size == Size::Auto { &Size::Stretch } else { size };
         let edge = frame.edge.block();
         let outer = |length: f32| {
             if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
         };
-        let content = if self.is_contained(id).block { content.map(|_| edge) } else { content };
-        let natural = self.natural(id).map(|natural| natural.block + edge);
+        let contained = self.contained(id).block.map(|size| size + edge);
+        let content = content.map(|content| contained.unwrap_or(content));
+        let natural = self.natural(id).filter(|_| contained.is_none()).map(|natural| natural.block + edge);
         let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
         let word = |size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
@@ -196,7 +197,7 @@ impl Work<'_> {
             size => length(size, space.basis.block).map(outer),
         };
         let is_word = matches!(size, Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent);
-        let scrolls = scrolled(style);
+        let scrolls = self.boxes.boxes[id].scrolled;
         let wanted = word(size).or(by_ratio).or(content.map(|content| natural.unwrap_or(content)))?;
         let most = word(most).unwrap_or(f32::INFINITY);
         let mut least_size = length_or_zero(least, space.basis.block).map(outer).or_else(|| word(least)).unwrap_or(0.0);
@@ -247,8 +248,8 @@ impl Work<'_> {
     /// The width of the border box that the content asks for: without any break if it is the widest, else with every break.
     fn content_size(&mut self, id: BoxId, space: &Space, frame: &Frame, is_widest: bool) -> f32 {
         let edge = frame.edge.inline();
-        if self.is_contained(id).inline {
-            return edge;
+        if let Some(size) = self.contained(id).inline {
+            return size + edge;
         }
         if let Some(natural) = self.natural(id) {
             return natural.inline + edge;
@@ -299,6 +300,7 @@ impl Work<'_> {
                 block.or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
+            stretch: Axes::default(),
             basis: Axes::new(None, basis.or(around)),
             parent: flow.mode,
         }
@@ -307,7 +309,7 @@ impl Work<'_> {
         if is_across {
             self.lay(child, &space).size.block + frame.margin.block()
         } else {
-            self.inline_size(child, &space, &frame, Auto::Fit) + frame.margin.inline()
+            self.inline_size(child, &space, &frame) + frame.margin.inline()
         }
     }
 

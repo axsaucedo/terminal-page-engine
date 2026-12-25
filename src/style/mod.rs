@@ -11,6 +11,7 @@ mod syntax;
 pub mod values;
 
 pub use cascade::{Styles, compute};
+pub use selectors::Pseudo;
 
 use crate::parse::tree::{DOCUMENT, NodeId, Tree};
 use properties::{Computed, LONGHANDS, TextWrapMode, WhiteSpaceCollapse};
