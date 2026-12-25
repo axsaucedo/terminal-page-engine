@@ -906,7 +906,7 @@ fn indent(style: &Computed, room: f32, is_first: bool) -> f32 {
 pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
     match style.font.line_height {
         LineHeight::Normal => metrics.line(),
-        LineHeight::Number(factor) => snap(factor as f64 * style.font.font_size as f64),
+        LineHeight::Number(factor) => snap((factor * style.font.font_size) as f64),
         LineHeight::Px(px) => (px * 64.0).round() / 64.0,
     }
 }
