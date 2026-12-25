@@ -6,7 +6,9 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, VerticalAlign};
+use crate::style::properties::{
+    self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, TrackItem, VerticalAlign,
+};
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
@@ -137,7 +139,12 @@ impl Work<'_> {
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
         let gap = &self.style(id).flex.row_gap.0;
-        let hangs = has_items && !matches!(gap, None | Some(Length::Px(_)))
+        // How often rows repeat to fill the height is only known with the height.
+        let rows = &self.style(id).flex.grid_template_rows.items;
+        let has_filled_rows = self.boxes.boxes[id].kind == Kind::Grid
+            && rows.iter().any(|row| matches!(row, TrackItem::Repeat(properties::Times::Fill | properties::Times::Fit, _)));
+        let hangs = has_filled_rows
+            || has_items && !matches!(gap, None | Some(Length::Px(_)))
             || content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
@@ -210,7 +217,10 @@ impl Work<'_> {
     /// What justify-self says of a block, or justify-items of the box around it.
     fn justified(&self, id: BoxId, around: Option<&Computed>) -> Align {
         let own = self.style(id).flex.justify_self;
-        if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own }
+        let align =
+            if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own };
+        // Blocks share no baseline along their lines, so Chromium leaves them at the start.
+        if align.word == AlignWord::LastBaseline { Align { word: AlignWord::Baseline, ..align } } else { align }
     }
 
     /// Where an absolute box would stand among the blocks, from the start of the lines.
