@@ -131,9 +131,14 @@ CELL = {"width": (.25, ["50px", "20%", "0", "35%", "110px"]), "height": (.12, ["
         "font-size": (.1, ["10px", "33px"]), "writing-mode": (.03, ["vertical-lr"]), "display": (.02, ["none", "block"]), "overflow": (.04, ["hidden"]), "position": (.04, ["relative;top:5px"]), "box-sizing": (.08, ["border-box"])}
 
 
+def some(r, values):
+    """Most rows and cells are plain, as in real tables. With a style on each of them hardly a page would be right before all are."""
+    return styled(r, values) if r.random() < .3 else ""
+
+
 def row(r, columns, child):
-    cells = "".join(f'<{r.choice(["td", "td", "td", "th"])} colspan={r.choice([1] * 7 + [2, 3])} rowspan={r.choice([1] * 7 + [2, 0])} style="{styled(r, CELL)}">{child() if r.random() < .3 else " ".join("X" * r.randint(1, 5) for _ in range(r.randint(0, 4)))}' for _ in range(r.choice([columns] * 4 + [1, columns + 1])))
-    return f'<tr style="{styled(r, ROW)}">{cells}'
+    cells = "".join(f'<{r.choice(["td", "td", "td", "th"])} colspan={r.choice([1] * 7 + [2, 3])} rowspan={r.choice([1] * 7 + [2, 0])} style="{some(r, CELL)}">{child() if r.random() < .3 else " ".join("X" * r.randint(1, 5) for _ in range(r.randint(0, 4)))}' for _ in range(r.choice([columns] * 4 + [1, columns + 1])))
+    return f'<tr style="{some(r, ROW)}">{cells}'
 
 
 def table_box(r, style, child):
