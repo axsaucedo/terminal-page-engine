@@ -1,16 +1,18 @@
 """A stand-in for the pane, only to show that the checks in pane.py can pass and can fail. Chromium paints the page, and show.py's way shows it.
 
-  viewer.py [--break NAME] PAGE      each NAME is one fault: see the uses of "broken" below
+  viewer.py --prepare                records every page and size that pane.py uses, with one browser. Once is enough until the pages change
+  viewer.py [--break NAME] PAGE      each NAME is one fault: see the uses of "broken" below. Starts no browser. A page without a record does not load
 """
-import base64, fcntl, os, re, select, shutil, signal, struct, sys, tempfile, termios, textwrap, time, tty, io
+import base64, fcntl, hashlib, json, os, re, select, shutil, signal, struct, sys, tempfile, termios, textwrap, time, tty
 from urllib.parse import urljoin
 from PIL import Image
-from playwright.sync_api import Error, sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT + "/suite", ROOT + "/.github/adrs/001-page-engine/research/spikes/pane"]
 from look import DEEP, DIM, ERROR, NEON, TEXT, field
 from show import MARKS, PLACE, ROWS
+
+RECORDS = ROOT + "/tmp/viewer"
 
 broken = sys.argv.pop(1) if sys.argv[1:2] == ["--break"] and sys.argv.pop(1) else ""
 READ = """() => { const links = [...document.links].map(a => { const r = a.getClientRects()[0]; return r && {x: r.x, y: r.y + scrollY, href: a.getAttribute('href'), text: a.innerText}; }).filter(Boolean);
@@ -19,7 +21,40 @@ READ = """() => { const links = [...document.links].map(a => { const r = a.getCl
     const r = range.getClientRects()[0]; if (r && r.width) words.push([m[0], r.x, r.y + scrollY]); }
   const has = s => document.querySelector(s) !== null;
   const tops = [...document.body.querySelectorAll('*')].filter(e => !e.children.length).map(e => e.getBoundingClientRect().y + scrollY);
-  return {links, words, tops, text: document.body.innerText, notes: ['script', 'form', 'video'].filter(has), targets: Object.fromEntries([...document.querySelectorAll('[id]')].map(e => [e.id, e.getBoundingClientRect().y + scrollY]))}; }"""
+  return {title: document.title, links, words, tops, text: document.body.innerText, notes: ['script', 'form', 'video'].filter(has), targets: Object.fromEntries([...document.querySelectorAll('[id]')].map(e => [e.id, e.getBoundingClientRect().y + scrollY]))}; }"""
+
+
+def record_of(address, wide, view, scale):
+    """The name of a record. The port of our server differs at every run."""
+    address = re.sub(r":\d{4,}/", "/", re.split("[?#]", address)[0])
+    return f"{RECORDS}/{hashlib.md5(f'{address} {wide} {view} {scale}'.encode()).hexdigest()}"
+
+
+def prepare():
+    import pane
+    from playwright.sync_api import sync_playwright
+    pane.BASE = pane.serve(pane.DIR + "/pages/reports")
+    pane.write_pages()
+    shutil.rmtree(RECORDS, ignore_errors=True)
+    os.makedirs(RECORDS)
+    usual, sharp = (100, 30, 8, 16), (100, 30, 16, 32)
+    wanted = [(pane.own(n), usual) for n in "harbour second many flow empty wide evil busy web story".split()] + [(pane.own(n), sharp) for n in ("harbour", "second")] + [(pane.own("flow"), (70, 20, 8, 16)), (pane.BASE + "gone.html", usual)]
+    wanted += [(pane.own("harbour"), size) for size in ((20, 5, 8, 16), (3, 2, 8, 16), (1, 1, 8, 16), (400, 110, 4, 8))] + [(pane.own(n), size) for n in ("story", "second") for size in ((60, 20, 8, 16), (40, 12, 8, 16))]
+    wanted += [(f"{pane.MAIN}/tmp/refs/pages/rust-book/index.html", size) for size in (usual, (80, 24, 8, 16))] + [(f"{pane.DIR}/pages/reports/report-{n}.html", (90, 12, 8, 16)) for n in ("plain", "tests")]
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for page, (cols, rows, wide, high) in wanted:
+            scale, view = 2 if high >= 24 else 1, max(1, rows - 1)
+            address = page if "://" in page else "file://" + page
+            context = browser.new_context(java_script_enabled=False, device_scale_factor=scale, viewport={"width": cols * wide // scale, "height": view * high // scale})
+            tab = context.new_page()
+            answer = tab.goto(address)
+            name = record_of(address, cols * wide // scale, view * high // scale, scale)
+            tab.screenshot(full_page=True, path=name + ".png")
+            with open(name + ".json", "w") as f:
+                json.dump(tab.evaluate(READ) | {"status": answer.status if answer and answer.status >= 400 else 0}, f)
+            context.close()
+        browser.close()
 
 
 def clean(text):
@@ -27,8 +62,8 @@ def clean(text):
 
 
 class Viewer:
-    def __init__(self, tab, fd):
-        self.tab, self.fd, self.folder, self.past, self.number, self.sent = tab, fd, tempfile.mkdtemp(), [], 0, {}
+    def __init__(self, fd):
+        self.fd, self.folder, self.past, self.number, self.sent = fd, tempfile.mkdtemp(), [], 0, {}
         self.top, self.goal, self.move, self.note, self.mode, self.typed, self.found, self.labels, self.keys = 0, 0, None, "", "", "", [], {}, b""
         os.write(fd, b"\x1b[16t\x1b_Ga=q,U=1,i=1,s=1,v=1,f=24;AAAA\x1b\\\x1b[c")
         got, until = b"", time.time() + 2
@@ -50,20 +85,21 @@ class Viewer:
             data = data[os.write(self.fd, data):]
 
     def open(self, address):
-        answer = self.tab.goto(address)
-        self.address, self.status = address, answer.status if answer and answer.status >= 400 else 0
-        self.layout()
+        self.layout(address)
+        self.address = address
         self.top = self.goal = self.rows_to(self.page["targets"].get(address.partition("#")[2], 0)) if "#" in address else 0
 
-    def layout(self):
-        self.cols, self.rows, _ = self.window()
-        self.view, (wide, high) = max(1, self.rows - 1), self.cell
-        self.tab.set_viewport_size({"width": max(1, self.cols * wide // self.scale), "height": self.view * high // self.scale})
-        self.page = self.tab.evaluate(READ)
-        self.title = self.tab.title() if broken == "leak" else clean(self.tab.title())
+    def layout(self, address):
+        cols, rows, _ = self.window()
+        view, (wide, high) = max(1, rows - 1), self.cell
+        name = record_of(address, cols * wide // self.scale, view * high // self.scale, self.scale)
+        with open(name + ".json") as f:
+            self.page = json.load(f)
+        self.cols, self.rows, self.view, self.status = cols, rows, view, self.page["status"]
+        self.title = self.page["title"] if broken == "leak" else clean(self.page["title"])
         self.found, self.labels = [], {}
         if self.pictures:
-            image = Image.open(io.BytesIO(self.tab.screenshot(full_page=True))).convert("RGBA")
+            image = Image.open(name + ".png").convert("RGBA")
             image = image if broken != "colours" else Image.merge("RGBA", [image.split()[i] for i in (2, 1, 0, 3)])
             self.total = -(-image.height // high)
             self.image = Image.new("RGBA", (self.cols * wide, max(self.total, self.view + ROWS) * high), image.getpixel((image.width - 1, image.height - 1)))
@@ -156,12 +192,8 @@ class Viewer:
         try:
             self.open(address)
             self.past.append(old)
-        except Error:
+        except OSError:
             self.note = f"could not load {link['href']}"
-            self.tab.wait_for_timeout(300)  # Chromium is still showing its own page about the error
-            self.tab.goto(old[0])
-            self.address = old[0]
-            self.layout()
 
     def key(self, key):
         self.note = ""
@@ -217,7 +249,7 @@ class Viewer:
         first = min((y for y in self.page["tops"] if y * self.scale >= self.top * self.cell[1]), default=0)
         index = self.page["tops"].index(first) if first in self.page["tops"] else None
         lead, old = int(first * self.scale // self.cell[1]) - self.top, self.top
-        self.layout()
+        self.layout(self.address)
         self.top = self.goal = max(0, min(self.last(), old if broken == "resize" or index is None or not self.pictures else self.rows_to(self.page["tops"][index]) - lead))
 
     def run(self, address):
@@ -255,28 +287,23 @@ def main():
     if address.startswith("file:") and not os.path.exists(address[7:].partition("#")[0]):
         print(f"page-engine: {page}: no such file", file=sys.stderr)
         return 2
-    with sync_playwright() as p:
-        browser = p.chromium.launch(handle_sigterm=False, handle_sighup=False, handle_sigint=False)
-        if not sys.stdout.isatty() or sys.argv[1] == "text":
-            tab = browser.new_context(java_script_enabled=False, viewport={"width": 1000, "height": 800}).new_page()
-            tab.goto(address)
-            print("\n".join(clean_lines(tab.evaluate("document.body.innerText"))))
-            return 0
-        fd = os.open("/dev/tty", os.O_RDWR)
-        saved = termios.tcgetattr(fd)
-        viewer = None
-        try:
-            tty.setraw(fd)
-            viewer = Viewer(None, fd)
-            viewer.tab = browser.new_context(java_script_enabled=False, device_scale_factor=viewer.scale).new_page()
-            viewer.run(address)
-        finally:
-            if broken != "restore":
-                os.write(fd, b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[23;2t\x1b[0m\x1b[?25h\x1b[?1049l")
-                termios.tcsetattr(fd, termios.TCSANOW, saved)
-            if viewer and broken != "files":
-                shutil.rmtree(viewer.folder)
+    if not sys.stdout.isatty() or sys.argv[1] == "text":
+        with open(record_of(address, 800, 464, 1) + ".json") as f:
+            print("\n".join(clean_lines(json.load(f)["text"])))
+        return 0
+    fd = os.open("/dev/tty", os.O_RDWR)
+    saved, viewer = termios.tcgetattr(fd), None
+    try:
+        tty.setraw(fd)
+        viewer = Viewer(fd)
+        viewer.run(address)
+    finally:
+        if broken != "restore":
+            os.write(fd, b"\x1b_Ga=d,d=A,q=2\x1b\\\x1b[23;2t\x1b[0m\x1b[?25h\x1b[?1049l")
+            termios.tcsetattr(fd, termios.TCSANOW, saved)
+        if viewer and broken != "files":
+            shutil.rmtree(viewer.folder)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(prepare() if sys.argv[1:] == ["--prepare"] else main())
