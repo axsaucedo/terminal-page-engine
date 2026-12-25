@@ -7,8 +7,10 @@ docker-file null
 docker-file order
 docusaurus null
 docusaurus order
+docusaurus place
 effective-go null
 effective-go order
+effective-go place
 ghpages-nlohmann null
 ghpages-nlohmann order
 git-rebase null
@@ -24,12 +26,15 @@ nginx-guide order
 nginx-guide place
 openbsd-ls null
 openbsd-ls order
+openbsd-ls place
 postgres-select null
 postgres-select order
+postgres-select place
 python-json null
 python-json order
 redis-set null
 redis-set order
+redis-set place
 report-plain null
 report-plain order
 report-review null
@@ -44,6 +49,7 @@ rust-book order
 rust-book place
 rustdoc-vec null
 rustdoc-vec order
+rustdoc-vec place
 sqlite-select null
 sqlite-select order
 sqlite-select place
