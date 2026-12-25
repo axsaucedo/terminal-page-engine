@@ -313,8 +313,10 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     // the start of its cells is laid out by it.
     for row in 1..rows {
         let (end, start) = ((row - 1) * (columns + 1) + columns, row * (columns + 1));
-        let goes_on = grid.cells.iter().any(|cell| cell.columns.end == columns && cell.rows.contains(&(row - 1)) && cell.rows.contains(&row));
-        if along[end] == 0.0 && !goes_on {
+        let is_long = |cell: &Cell| {
+            cell.columns.end == columns && cell.rows.contains(&(row - 1)) && cell.rows.len() + cell.columns.len() > 2
+        };
+        if along[end] == 0.0 && !grid.cells.iter().any(is_long) {
             along[end] = along[start];
         }
     }
@@ -359,7 +361,8 @@ fn percents(tracks: &[Track]) -> Vec<Option<f32>> {
 }
 
 /// Shares a width among columns: first each has its least, then the percentages are met, then the widths that are given, then all have their most.
-fn share(tracks: &[Track], width: f32) -> Vec<f32> {
+/// A cell that spans columns takes what they do not have from those without a width first, and widens those with one only if it must.
+fn share(tracks: &[Track], width: f32, span: Option<bool>) -> Vec<f32> {
     let percents = percents(tracks);
     let guess = |step: usize| -> Vec<f32> {
         let one = |(track, percent): (&Track, &Option<f32>)| match percent {
@@ -390,11 +393,16 @@ fn share(tracks: &[Track], width: f32) -> Vec<f32> {
     let of = |is_fixed: bool| {
         move |at: usize| if tracks[at].percent.is_none() && tracks[at].is_fixed == is_fixed { tracks[at].most } else { 0.0 }
     };
-    let weights = pick(&of(false))
-        .or_else(|| pick(&of(true)))
-        .or_else(|| pick(&|at| percents[at].unwrap_or(0.0)))
-        .or_else(|| pick(&|at| if tracks[at].percent.is_none() && !tracks[at].is_fixed { 1.0 } else { 0.0 }))
-        .unwrap_or_else(|| vec![1.0; tracks.len()]);
+    let open = |at: usize| if tracks[at].percent.is_none() && !tracks[at].is_fixed { 1.0 } else { 0.0 };
+    let part = |at: usize| percents[at].unwrap_or(0.0);
+    let weights = match span {
+        None => pick(&of(false)).or_else(|| pick(&of(true))).or_else(|| pick(&part)).or_else(|| pick(&open)),
+        Some(_) => pick(&of(false)).or_else(|| pick(&open)).or_else(|| pick(&part)).or_else(|| pick(&of(true))),
+    };
+    if span == Some(false) && tracks.iter().all(|track| track.percent.is_none() && track.is_fixed) {
+        return sizes;
+    }
+    let weights = weights.unwrap_or_else(|| vec![1.0; tracks.len()]);
     let room = width - sizes.iter().sum::<f32>();
     spread(&mut sizes, &weights, room);
     sizes
@@ -595,12 +603,11 @@ impl Work<'_> {
                 break;
             }
             let own = self.track_of(cell.id, id);
-            let columns = shown(cell);
-            let [column] = columns[..] else {
-                spans.push((columns, own));
+            if cell.columns.len() > 1 {
+                spans.push((shown(cell), own));
                 continue;
-            };
-            let track = &mut tracks[column];
+            }
+            let track = &mut tracks[cell.columns.start];
             track.least = track.least.max(own.least);
             track.percent = match (track.percent, own.percent) {
                 (Some(one), Some(other)) => Some(one.max(other)),
@@ -632,10 +639,10 @@ impl Work<'_> {
                 }
             }
             let gaps = gap * (columns.len() as f32 - 1.0);
-            let least = share(&inside, own.least - gaps);
+            let least = share(&inside, own.least - gaps, Some(true));
             inside.iter_mut().zip(least).for_each(|(track, least)| track.least = track.least.max(least));
             inside.iter_mut().for_each(|track| track.most = track.most.max(track.least));
-            let most = share(&inside, own.most - gaps);
+            let most = share(&inside, own.most - gaps, Some(false));
             inside.iter_mut().zip(most).for_each(|(track, most)| track.most = track.most.max(most));
             columns.into_iter().zip(inside).for_each(|(at, track)| tracks[at] = track);
         }
@@ -732,7 +739,7 @@ impl Work<'_> {
         let shown: Vec<usize> = (0..tracks.len()).filter(|at| !grid.is_merged[*at]).collect();
         let own: Vec<Track> = shown.iter().map(|at| tracks[*at]).collect();
         let room = inline - edge.inline() - self.gaps_inline(id, &grid);
-        let widths = if is_fixed(&style) { share_fixed(&own, room) } else { share(&own, room) };
+        let widths = if is_fixed(&style) { share_fixed(&own, room) } else { share(&own, room, None) };
         let mut sizes = vec![0.0; tracks.len()];
         shown.iter().zip(widths).for_each(|(at, width)| sizes[*at] = width);
         let full = Line::new(sizes.clone(), grid.is_merged.clone(), gap.inline, &[]);
