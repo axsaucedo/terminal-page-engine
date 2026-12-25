@@ -3,7 +3,7 @@
 use super::geometry::{Axes, Flow};
 use super::transform::{self, Matrix, Rect};
 use super::tree::{BoxTree, Kind, is_away};
-use super::{Layout, Placed, scrolls};
+use super::{Layout, Placed, Text, scrolls};
 use crate::parse::tree::{NodeId, Tree};
 use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
 use crate::style::values::Length;
@@ -26,6 +26,23 @@ pub struct Found {
     pub margin: [f32; 4],
     pub is_inline: bool,
     pub is_scroller: bool,
+}
+
+/// A piece of a text on a line, before transforms.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub node: NodeId,
+    pub text: Text,
+    pub flat: Rect,
+}
+
+/// All that is known once each box has its place.
+pub struct Page {
+    /// Every element that has a box, by the number of its node.
+    pub found: Vec<Option<Found>>,
+    pub shown: Vec<Shown>,
+    /// What the window can scroll to.
+    pub scroll: (f64, f64),
 }
 
 /// A box on its way to its place. Every rectangle counts from its own top left corner.
@@ -170,8 +187,7 @@ fn stuck(insets: [Option<f64>; 2], own: [f64; 2], room: [f64; 2], around: [f64; 
     by
 }
 
-/// Every element that has a box, by the number of its node, and the size of what the window can scroll to.
-pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<Option<Found>>, (f64, f64)) {
+pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page {
     // In the order of the page, because the first piece of an inline element is the one that has its place.
     let mut spots: Vec<Spot> = Vec::with_capacity(boxes.boxes.len());
     let mut open: Vec<_> = window.children.iter().rev().map(|child| (child, None, flow, window)).collect();
@@ -261,9 +277,13 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
     // From the outside in: the place of each box on the page.
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
+        // As in Chromium, a piece without any area counts only if there is nothing else.
+        Some(_) if new.flat.width() == 0.0 || new.flat.height() == 0.0 => {}
+        Some(old) if old.flat.width() == 0.0 || old.flat.height() == 0.0 => (old.rect, old.flat) = (new.rect, new.flat),
         Some(old) => (old.rect, old.flat) = (old.rect.around_both(new.rect), old.flat.around_both(new.flat)),
         empty => *empty = Some(new),
     };
+    let mut shown = Vec::new();
     let mut places: Vec<Place> = Vec::with_capacity(spots.len());
     for spot in &spots {
         let mut place = Place { x: spot.at.0, y: spot.at.1, all: None, inside: None, scroller: None };
@@ -290,6 +310,9 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         let Layout { border, padding, .. } = *spot.placed.layout;
         let is_inline = spot.kind == Kind::Inline;
         let flat = Rect::new(place.x, place.y, spot.size.0 as f64, spot.size.1 as f64);
+        if let (Kind::Text(node), Some(text)) = (spot.kind, spot.placed.layout.text) {
+            shown.push(Shown { node, text, flat });
+        }
         let seen = |flat: Rect| place.all.map_or(flat, |all| all.rect(flat));
         let found = Found {
             rect: seen(flat),
@@ -328,7 +351,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         }
         places.push(place);
     }
-    (out, page.scroll(flow, true))
+    Page { found: out, shown, scroll: page.scroll(flow, true) }
 }
 
 /// A box with its place on the page, before transforms.

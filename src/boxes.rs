@@ -1,21 +1,35 @@
 //! What a script would read of the boxes of a page: all of it for the test runners, and the rectangles for `page-engine boxes PAGE SELECTOR`.
 
 use crate::json::Json;
-use crate::layout;
-use crate::layout::place::{Found, found};
-use crate::layout::tree::{holds, is_away};
+use crate::layout::inline::{gaps, up};
+use crate::layout::place::{Found, Shown, found};
+use crate::layout::tree::{BoxTree, holds, is_away};
+use crate::layout::{self, place::Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Quirks, Tree};
-use crate::style::properties::{Display, Position};
+use crate::style::properties::{Display, Position, WritingMode};
 use crate::style::values::print_px;
 use crate::style::{self, Styles};
+use std::collections::HashSet;
 
-/// One object for each element, in the order of the page.
-pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, String> {
+/// One object for each element, in the order of the page. With words it also has the place of each word in the text directly in it.
+pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> Result<Json, String> {
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
     let view = (view.0 as f64, view.1 as f64);
-    let (mut found, page) = found(tree, &boxes, flow, &window);
+    let Page { mut found, shown, scroll: page } = found(tree, &boxes, flow, &window);
     shapes(tree, styles, &mut found);
+    // The tops of the lines, and the words, by the element around the text.
+    let mut tops: Vec<HashSet<i64>> = vec![HashSet::new(); tree.len()];
+    let mut words: Vec<Vec<Json>> = vec![Vec::new(); if with_words { tree.len() } else { 0 }];
+    for piece in &shown {
+        let Some(parent) = tree[piece.node].parent.map(NodeId::index) else { continue };
+        if piece.flat.width() > 0.0 {
+            tops[parent].insert((piece.flat.top + 0.5).floor() as i64);
+        }
+        if with_words {
+            words[parent].extend(words_in(&boxes, piece));
+        }
+    }
     let mut out = Vec::new();
     for node in tree.descendants(DOCUMENT) {
         let (Some(element), Some(style)) = (tree.element(node), styles.get(node)) else { continue };
@@ -56,6 +70,10 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         for (name, value) in ["rectX", "rectY", "rectWidth", "rectHeight"].into_iter().zip(sides(b)) {
             add(name, Json::Number(value));
         }
+        add("lines", Json::Number(tops[node.index()].len() as f64));
+        if with_words {
+            add("words", Json::List(std::mem::take(&mut words[node.index()])));
+        }
         add("drawn", Json::Bool(place.is_some()));
         add("display", style::print(style, "display").map_or(Json::Null, Json::Text));
         for (kind, sides) in [("padding", &b.padding), ("margin", &b.margin)] {
@@ -68,6 +86,49 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         out.push(Json::Object(object));
     }
     Ok(Json::List(out))
+}
+
+/// Left, top, width and height of each word on a line, and the word.
+fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
+    let known = boxes.inline.borrow();
+    let Some(content) = known.get(&piece.text.lines) else { return Vec::new() };
+    let layout::Text { from, to, gap, .. } = piece.text;
+    let mode = boxes.boxes[piece.text.lines].style.text.writing_mode;
+    let is_vertical = mode != WritingMode::HorizontalTb;
+    let [x, y, wide, high] = [piece.flat.left, piece.flat.top, piece.flat.width(), piece.flat.height()];
+    let length = if is_vertical { high } else { wide } as f32;
+    let (mut out, mut start, mut wider) = (Vec::new(), None, 0.0);
+    for i in from..=to {
+        let is_word = i < to && !content.text[i].is_whitespace();
+        if is_word && start.is_none() {
+            start = Some((i, up(content.reach(from, to, i)) + wider, wider));
+        }
+        if let (false, Some((first, at, had))) = (is_word, start) {
+            let width = up(content.reach(from, to, i) - content.reach(from, to, first)) + wider - had;
+            // The last gap of a line stays as it is.
+            let width = if gap > 0.0 { width.min(length - at) } else { width };
+            let word: String = content.text[first..i].iter().collect();
+            let mut add = |at: f32, width: f32| {
+                let (at, width) = (at as f64, width as f64);
+                let place = match mode {
+                    WritingMode::HorizontalTb => [x + at, y, width, high],
+                    WritingMode::SidewaysLr => [x, y + high - at - width, wide, width],
+                    _ => [x, y + at, wide, width],
+                };
+                out.push(Json::List(place.into_iter().map(Json::Number).chain([Json::Text(word.clone())]).collect()));
+            };
+            add(at, width);
+            // A soft hyphen that shows at the end of a line is a piece of its own in Chromium.
+            if i == to && content.text[i - 1] == '\u{AD}' && length - at - width > 1.0 / 32.0 {
+                add(at + width, length - at - width);
+            }
+            start = None;
+        }
+        if i < to && gap > 0.0 {
+            wider += gap * gaps(&content.text, i) as f32;
+        }
+    }
+    out
 }
 
 /// STAND-IN for phase 7b: what is drawn in a picture made of shapes has a box, and until the shapes are known it is that of the whole picture.
@@ -146,7 +207,7 @@ pub fn chosen(tree: &Tree, styles: &Styles, view: (u32, u32), selector: &str) ->
         return Ok(("[]\n".into(), false));
     }
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
-    let (mut found, _) = found(tree, &boxes, flow, &window);
+    let mut found = found(tree, &boxes, flow, &window).found;
     shapes(tree, styles, &mut found);
     let line = |node: &NodeId| {
         let attr = |name| Json::Text(tree.attr(*node, name).unwrap_or_default().to_string());

@@ -3,6 +3,7 @@
 
 mod block;
 pub mod geometry;
+pub mod inline;
 mod lines;
 pub mod place;
 mod position;
@@ -57,6 +58,17 @@ pub struct Layout {
     /// Top, right, bottom and left.
     pub border: [f32; 4],
     pub padding: [f32; 4],
+    /// Only for a piece of text on a line.
+    pub text: Option<Text>,
+}
+
+/// Which characters of a box of lines stand here, and how much wider each space is because the line is justified.
+#[derive(Clone, Copy, Debug)]
+pub struct Text {
+    pub lines: BoxId,
+    pub from: usize,
+    pub to: usize,
+    pub gap: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -72,7 +84,7 @@ pub struct Placed {
 }
 
 /// The lines around the content of a box, in its own axes. Margins that are auto count nothing here.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     pub margin: Sides<f32>,
     pub border: [f32; 4],
@@ -108,7 +120,7 @@ pub struct Work<'a> {
     pub boxes: &'a BoxTree,
     pub view: Axes<f32>,
     pub quirks: bool,
-    pub fonts: Fonts,
+    pub fonts: &'a Fonts,
     pub calls: usize,
     most_calls: usize,
     kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
@@ -130,7 +142,7 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         boxes: &boxes,
         view,
         quirks: tree.quirks == Quirks::Yes,
-        fonts: Fonts::default(),
+        fonts: &styles.fonts,
         calls: 0,
         most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),

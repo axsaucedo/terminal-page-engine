@@ -1,10 +1,14 @@
 //! From elements to boxes: which there are, what is inside which, and what kind each is.
 
 use super::geometry::{Axes, Flow};
+use super::inline::{Content, generated};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
-use crate::style::properties::{Computed, Display, Float, Overflow, Position, TransformStyle, WhiteSpaceCollapse};
+use crate::style::properties::{Computed, Display, Float, Overflow, Position, Size, TransformStyle, WhiteSpaceCollapse};
+use crate::style::values::Length;
 use crate::style::{Pseudo, Styles};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub type BoxId = usize;
@@ -16,6 +20,8 @@ pub struct Box {
     pub kind: Kind,
     /// Of the kind Block these are all blocks, and of the kind Lines none is.
     pub children: Vec<BoxId>,
+    /// For an inline box that a block breaks in pieces: whether this one goes on from another, and whether another goes on from it.
+    pub is_cut: [bool; 2],
     /// The inline boxes around a block, whose rectangle holds it too.
     pub inside: Vec<BoxId>,
     /// For an absolute box what it is placed in. None is the window.
@@ -46,11 +52,18 @@ pub enum Kind {
     /// An inline element. It stands only in lines.
     Inline,
     Text(NodeId),
+    /// The text of ::before or ::after, which its style holds.
+    Generated,
     Break,
+    /// A place where a line may end.
+    Chance,
 }
 
+#[derive(Default)]
 pub struct BoxTree {
     pub boxes: Vec<Box>,
+    /// The letters of each box of the kind Lines, once they are measured.
+    pub inline: RefCell<HashMap<BoxId, Rc<Content>>>,
     pub root: Option<BoxId>,
 }
 
@@ -97,7 +110,7 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
         };
         builder.element(root, style)
     });
-    BoxTree { boxes: builder.boxes, root }
+    BoxTree { boxes: builder.boxes, root, ..BoxTree::default() }
 }
 
 struct Builder<'a> {
@@ -111,7 +124,7 @@ struct Builder<'a> {
 }
 
 /// The children of one box while they are sorted into blocks and lines.
-struct Content {
+struct Children {
     of: BoxId,
     /// The style that a box without an element takes after.
     style: Rc<Computed>,
@@ -124,7 +137,7 @@ struct Content {
 impl Builder<'_> {
     fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
         let scrolled = scrolled(&style);
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new(), holder: None, scrolled });
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new(), holder: None, scrolled });
         self.boxes.len() - 1
     }
 
@@ -142,17 +155,21 @@ impl Builder<'_> {
             return id;
         }
         let before = self.hold(&style, Holder { block: id, inline: None });
-        let mut content = Content { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+        let mut content = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
         self.children(node, &mut content);
         self.holders = before;
-        if content.blocks.is_empty() && kind == Kind::Block && !self.is_blank(&content.line) {
+        self.fill(id, content);
+        id
+    }
+
+    fn fill(&mut self, id: BoxId, mut content: Children) {
+        if content.blocks.is_empty() && self.boxes[id].kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
             self.boxes[id].children = content.line;
         } else {
             self.wrap(&mut content);
             self.boxes[id].children = content.blocks;
         }
-        id
     }
 
     /// Makes a box the holder of the absolute boxes in it, if it is one. Gives back what was there before.
@@ -166,9 +183,30 @@ impl Builder<'_> {
         before
     }
 
-    fn children(&mut self, parent: NodeId, content: &mut Content) {
+    fn children(&mut self, parent: NodeId, content: &mut Children) {
         self.generated(parent, Pseudo::Before, content);
-        for node in self.tree.children(parent) {
+        let (tree, summary) = (self.tree, summary_of_closed(self.tree, parent));
+        if let Some(summary) = summary {
+            self.some(tree.children(parent).filter(|node| Some(*node) == summary), parent, content);
+            // Chromium lays out what is closed, but its box has no height.
+            let mut style = Computed::child_of(&content.style, &self.first);
+            let layout = Rc::make_mut(&mut style.layout);
+            (layout.display, layout.height) = (Display::Block, Size::Length(Length::Px(0.0)));
+            (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
+            let style = Rc::new(style);
+            let id = self.add(style.clone(), None, Kind::Block);
+            let mut closed = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+            self.some(tree.children(parent).filter(|node| Some(*node) != summary), parent, &mut closed);
+            self.fill(id, closed);
+            self.whole(id, content);
+        } else {
+            self.some(tree.children(parent), parent, content);
+        }
+        self.generated(parent, Pseudo::After, content);
+    }
+
+    fn some(&mut self, nodes: impl Iterator<Item = NodeId>, parent: NodeId, content: &mut Children) {
+        for node in nodes {
             if self.boxes.len() > MOST_BOXES {
                 return;
             }
@@ -181,8 +219,10 @@ impl Builder<'_> {
             };
             match style.layout.display {
                 Display::None => {}
-                // Only a place where a line may end.
-                _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {}
+                _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
+                    let id = self.add(style, None, Kind::Chance);
+                    self.put(id, content);
+                }
                 Display::Contents => self.children(node, content),
                 Display::Inline | Display::Ruby | Display::RubyText | Display::Math
                     if !matches!(self.kind(node, &style), Kind::Replaced(_)) =>
@@ -202,11 +242,10 @@ impl Builder<'_> {
                 }
             }
         }
-        self.generated(parent, Pseudo::After, content);
     }
 
     /// A box that is laid out on its own, in a line or as a block.
-    fn whole(&mut self, id: BoxId, content: &mut Content) {
+    fn whole(&mut self, id: BoxId, content: &mut Children) {
         let style = &self.boxes[id].style;
         // What is out of the flow stands in a line only if one is open there.
         let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
@@ -217,26 +256,36 @@ impl Builder<'_> {
         }
     }
 
-    /// STAND-IN for phase 5b: the box of ::before or ::after, without the text or picture in it.
-    fn generated(&mut self, parent: NodeId, which: Pseudo, content: &mut Content) {
+    /// The box of ::before or ::after. STAND-IN for phase 5b: only its texts are in it, and no counters, quotes or pictures.
+    fn generated(&mut self, parent: NodeId, which: Pseudo, content: &mut Children) {
         let Some(style) = self.styles.pseudo.get(&(parent, which)).cloned() else { return };
         match style.layout.display {
             Display::None | Display::Contents => {}
             Display::Inline => {
+                let text = self.add(style.clone(), None, Kind::Generated);
                 let id = self.add(style, None, Kind::Inline);
+                self.boxes[id].children.push(text);
                 self.put(id, content);
             }
             display => {
                 let holder = self.holders[(style.layout.position == Position::Fixed) as usize];
-                let id = self.add(style, None, kind_of(display));
+                let text = self.add(style.clone(), None, Kind::Generated);
+                let mut kind = kind_of(display);
+                if kind == Kind::Block && !self.is_blank(&[text]) {
+                    kind = Kind::Lines;
+                }
+                let id = self.add(style, None, kind);
                 self.boxes[id].holder = holder;
+                if kind == Kind::Lines {
+                    self.boxes[id].children.push(text);
+                }
                 self.whole(id, content);
             }
         }
     }
 
     /// A piece of a line, in the innermost inline box.
-    fn put(&mut self, id: BoxId, content: &mut Content) {
+    fn put(&mut self, id: BoxId, content: &mut Children) {
         match content.open.last() {
             Some(open) => self.boxes[*open].children.push(id),
             None => content.line.push(id),
@@ -244,14 +293,16 @@ impl Builder<'_> {
     }
 
     /// A block among the lines. It ends the line, and the inline boxes around it go on after it as new pieces.
-    fn block(&mut self, id: BoxId, content: &mut Content) {
+    fn block(&mut self, id: BoxId, content: &mut Children) {
         self.boxes[id].inside = content.open.clone();
         self.wrap(content);
         content.blocks.push(id);
         let mut around: Option<BoxId> = None;
         for open in &mut content.open {
             let (style, node) = (self.boxes[*open].style.clone(), self.boxes[*open].node);
+            self.boxes[*open].is_cut[1] = true;
             *open = self.add(style, node, Kind::Inline);
+            self.boxes[*open].is_cut[0] = true;
             match around {
                 Some(around) => self.boxes[around].children.push(*open),
                 None => content.line.push(*open),
@@ -261,7 +312,7 @@ impl Builder<'_> {
     }
 
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
-    fn wrap(&mut self, content: &mut Content) {
+    fn wrap(&mut self, content: &mut Children) {
         let line = std::mem::take(&mut content.line);
         if self.is_blank(&line) {
             return;
@@ -276,7 +327,11 @@ impl Builder<'_> {
     /// Nothing but white space that disappears.
     fn is_blank(&self, line: &[BoxId]) -> bool {
         line.iter().all(|id| match self.boxes[*id].kind {
-            Kind::Text(node) => is_white(self.tree, node, &self.boxes[*id].style),
+            Kind::Text(node) => match &self.tree[node].data {
+                Data::Text(text) => is_white(text, &self.boxes[*id].style),
+                _ => true,
+            },
+            Kind::Generated => is_white(&generated(&self.boxes[*id].style), &self.boxes[*id].style),
             _ => false,
         })
     }
@@ -301,8 +356,14 @@ fn kind_of(display: Display) -> Kind {
     }
 }
 
-pub fn is_white(tree: &Tree, text: NodeId, style: &Computed) -> bool {
-    let Data::Text(text) = &tree[text].data else { return true };
+/// For a details element that is not open, the child that still shows, if there is one.
+pub fn summary_of_closed(tree: &Tree, node: NodeId) -> Option<Option<NodeId>> {
+    let is = |node: NodeId, name| tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name);
+    (is(node, n::DETAILS) && tree.attr(node, n::OPEN).is_none())
+        .then(|| tree.children(node).find(|child| is(*child, n::SUMMARY)))
+}
+
+fn is_white(text: &str, style: &Computed) -> bool {
     let is_kept = |c: char| match style.text.white_space_collapse {
         WhiteSpaceCollapse::Collapse => false,
         WhiteSpaceCollapse::PreserveBreaks => c == '\n',

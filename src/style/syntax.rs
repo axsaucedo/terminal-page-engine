@@ -319,7 +319,19 @@ impl Sheet {
             text.to_string()
         };
         let mut reader = Reader { text: &text, at: 0 };
-        let tokens: Vec<Token> = std::iter::from_fn(|| reader.token()).collect();
+        let mut tokens: Vec<Token> = Vec::new();
+        while let Some(token) = reader.token() {
+            tokens.push(token);
+            // U+1E00-1EFF would be the number 1 and more. This descriptor is kept as it is written.
+            if let [.., Token::Ident(name), Token::Colon] = &tokens[..]
+                && name.eq_ignore_ascii_case("unicode-range")
+            {
+                let rest = &text[reader.at..];
+                let end = rest.find([';', '}']).unwrap_or(rest.len());
+                tokens.push(Token::Text(rest[..end].into()));
+                reader.at += end;
+            }
+        }
         // A closing mark that fits no open block is a token like any other.
         let (mut ends, mut open): (Vec<usize>, Vec<(usize, char)>) = (vec![0; tokens.len()], Vec::new());
         for (i, token) in tokens.iter().enumerate() {

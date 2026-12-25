@@ -1,0 +1,7 @@
+//! Letters: which font draws them, how wide they are and where a line may end.
+
+mod break_table;
+pub mod breaks;
+pub mod font;
+pub mod plain;
+pub mod shape;

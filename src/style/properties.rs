@@ -414,7 +414,7 @@ pub enum Auto<T> {
     Is(T),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
     /// Also a name that was written with quotes.
     Name(Rc<str>),

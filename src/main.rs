@@ -6,15 +6,12 @@ mod mac;
 mod parse;
 mod serve;
 mod style;
+mod text;
 
-use parse::names as n;
-use parse::tree::{DOCUMENT, Data, NodeId, Tree};
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::exit;
-use style::Styles;
-use style::properties::{Display, WhiteSpaceCollapse};
 
 const USAGE: &str = "usage: page-engine [text] PAGE | boxes PAGE SELECTOR | serve ROOT | --help";
 const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
@@ -105,17 +102,14 @@ fn run(args: Vec<OsString>) -> Result<bool, String> {
     }
 }
 
-/// The words of the page, until there are lines to lay them out in.
 fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
     let mut page = load::open(page)?;
+    page.is_plain = true;
     let styles = style::compute(&mut page, size);
     for warning in &page.warnings {
         complain(warning, &glow);
     }
-    let mut out = Words { text: String::new(), space: false };
-    out.add(&page.tree, &styles, DOCUMENT);
-    out.end_line();
-    print(&out.text).map(|()| true)
+    print(&text::plain::plain(&page.tree, &styles)?).map(|()| true)
 }
 
 fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, String> {
@@ -126,91 +120,6 @@ fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, Stri
         complain(warning, &glow);
     }
     print(&text).map(|()| is_any)
-}
-
-struct Words {
-    text: String,
-    /// White space that counts only if a word follows on the same line.
-    space: bool,
-}
-
-impl Words {
-    fn at_line_start(&self) -> bool {
-        self.text.is_empty() || self.text.ends_with('\n')
-    }
-
-    fn end_line(&mut self) {
-        if !self.at_line_start() {
-            self.text.push('\n');
-        }
-        self.space = false;
-    }
-
-    fn add(&mut self, tree: &Tree, styles: &Styles, parent: NodeId) {
-        let is_pre =
-            styles.get(parent).is_some_and(|style| style.text.white_space_collapse == WhiteSpaceCollapse::Preserve);
-        for node in tree.children(parent) {
-            match &tree[node].data {
-                Data::Text(text) => text.chars().for_each(|c| self.add_char(c, is_pre)),
-                Data::Element(element) if is_left_out(element.name) => {}
-                Data::Element(element) if element.name == n::BR => {
-                    self.text.push('\n');
-                    self.space = false;
-                }
-                Data::Element(_) => {
-                    use Display::*;
-                    // What is not displayed is still a word of the page, and gets a line of its own.
-                    let display = styles.get(node).map_or(Inline, |style| style.layout.display);
-                    let is_block = !matches!(
-                        display,
-                        Inline
-                            | InlineBlock
-                            | InlineFlex
-                            | InlineGrid
-                            | InlineTable
-                            | InlineListItem
-                            | InlineBlockListItem
-                            | WebkitInlineBox
-                            | Contents
-                            | TableCell
-                            | Ruby
-                            | RubyText
-                            | Math
-                    );
-                    if is_block {
-                        self.end_line();
-                    }
-                    if display == TableCell && !self.at_line_start() {
-                        self.text.push('\t');
-                        self.space = false;
-                    }
-                    self.add(tree, styles, node);
-                    if is_block {
-                        self.end_line();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn add_char(&mut self, c: char, is_pre: bool) {
-        if !is_pre && c.is_ascii_whitespace() {
-            self.space = true;
-        } else if !c.is_control() || c == '\n' || c == '\t' {
-            // A page must not drive the terminal, so no other control character gets here.
-            if self.space && !self.at_line_start() {
-                self.text.push(' ');
-            }
-            self.space = false;
-            self.text.push(c);
-        }
-    }
-}
-
-#[rustfmt::skip]
-fn is_left_out(name: n::Name) -> bool {
-    matches!(name, n::SCRIPT | n::STYLE | n::TITLE | n::TEMPLATE | n::DATALIST | n::IFRAME | n::NOEMBED | n::NOFRAMES)
 }
 
 /// A reader that has seen enough, such as `head`, is no error.

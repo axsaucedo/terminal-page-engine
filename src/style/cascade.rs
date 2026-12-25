@@ -2,7 +2,7 @@
 
 use super::conditions::{self, Support};
 use super::declarations::{self, Declaration, Names, Target, Value, Wide};
-use super::font::Fonts;
+use super::font::{Fonts, Load, Source, WebFont};
 use super::hints;
 use super::properties::{
     Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, LineHeight, Overflow,
@@ -24,9 +24,7 @@ pub struct Styles {
     elements: Vec<Option<Rc<Computed>>>,
     /// Only those that a rule speaks of. ::before and ::after are here only if they have content.
     pub pseudo: HashMap<(NodeId, Pseudo), Rc<Computed>>,
-    /// Every @font-face, for the time when fonts are loaded.
-    #[allow(dead_code)] // Phase 5b reads them.
-    pub font_faces: Vec<FontFace>,
+    pub fonts: Fonts,
 }
 
 impl Styles {
@@ -35,9 +33,65 @@ impl Styles {
     }
 }
 
-/// The descriptors as written, with whole addresses.
-#[allow(dead_code)]
-pub struct FontFace(pub Vec<(String, Vec<Token>)>);
+/// What a @font-face says. None if it lacks a name or a file.
+fn web_font(descriptors: &[(String, Vec<Token>)]) -> Option<WebFont> {
+    let tokens = |name: &str| descriptors.iter().rfind(|(known, _)| known == name).map_or(&[][..], |(_, value)| value);
+    let mut name = Cursor::new(tokens("font-family"));
+    let family = match name.text() {
+        Some(text) => text.to_string(),
+        None => std::iter::from_fn(|| name.ident()).map(|word| &**word).collect::<Vec<_>>().join(" "),
+    };
+    let mut c = Cursor::new(tokens("src"));
+    // A file in a form that is not known is passed over without loading it.
+    let is_known = |mut part: Cursor| {
+        part.next();
+        part.function("format").and_then(|mut inside| inside.text().or(inside.ident()).cloned()).is_none_or(|format| {
+            let format = format.to_ascii_lowercase();
+            ["woff", "truetype", "opentype", "collection"].iter().any(|known| format.starts_with(known))
+        })
+    };
+    let source = |mut part: Cursor| match part.peek()? {
+        Token::Url(url) => is_known(part).then(|| Source::File(url.clone())),
+        _ => part.function("local").and_then(|mut inside| {
+            let name = inside.text().cloned();
+            Some(Source::Installed(name.or_else(|| {
+                Some(std::iter::from_fn(|| inside.ident()).map(|word| &**word).collect::<Vec<_>>().join(" ").into())
+            })?))
+        }),
+    };
+    let sources: Vec<Source> = std::iter::from_fn(|| c.part()).filter_map(source).collect();
+    let numbers = |name: &str| -> Vec<f64> {
+        let number = |token: &Token| match token {
+            Token::Number(number) => Some(number.value),
+            Token::Percent(value) => Some(*value),
+            Token::Ident(word) if word.eq_ignore_ascii_case("bold") => Some(700.0),
+            _ => None,
+        };
+        tokens(name).iter().filter_map(number).collect()
+    };
+    let weights = numbers("font-weight");
+    let least = weights.first().copied().unwrap_or(400.0);
+    let style = tokens("font-style").iter().find(|token| **token != Token::Space);
+    let ranges = Cursor::new(tokens("unicode-range")).text().map(|text| {
+        let hex = |text: &str| u32::from_str_radix(text, 16).ok();
+        let range = |part: &str| {
+            let part = part.trim().to_ascii_lowercase();
+            let part = part.strip_prefix("u+")?;
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            Some((hex(&from.replace('?', "0"))?, hex(&to.replace('?', "f"))?))
+        };
+        text.split(',').filter_map(range).collect()
+    });
+    (!family.is_empty() && !sources.is_empty()).then(|| WebFont {
+        family: family.to_lowercase(),
+        weights: (least, weights.last().copied().unwrap_or(least).max(least)),
+        width: numbers("font-stretch").first().copied().unwrap_or(100.0),
+        is_italic: matches!(style, Some(Token::Ident(word)) if !word.eq_ignore_ascii_case("normal")),
+        ranges,
+        sources,
+        member: Default::default(),
+    })
+}
 
 pub type Custom = HashMap<Rc<str>, Rc<[Token]>>;
 
@@ -83,7 +137,6 @@ struct Rules<'a> {
     blocks: Vec<Rc<Vec<Declaration>>>,
     layers: Vec<Layer>,
     registered: HashMap<Rc<str>, Registered>,
-    font_faces: Vec<FontFace>,
     warnings: Vec<String>,
     /// The colour of the text of the body, once it is known.
     body_color: Cell<Option<Color>>,
@@ -110,7 +163,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             facts: &facts,
             page,
             names: Names::new(),
-            fonts: Fonts::default(),
+            fonts: if page.is_plain { Fonts::default() } else { Fonts::new(font_loader(page)) },
             view: (size.0 as f64, size.1 as f64),
             first: Rc::new(Computed::first()),
             no_border: no_border(),
@@ -118,7 +171,6 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             blocks: Vec::new(),
             layers: vec![Layer { name: "".into(), children: Vec::new(), rank: 0 }],
             registered: HashMap::new(),
-            font_faces: Vec::new(),
             warnings: Vec::new(),
             body_color: Cell::new(None),
         };
@@ -134,6 +186,15 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
     };
     page.warnings.extend(warnings);
     styles
+}
+
+/// The fonts are loaded when a text needs them, and the last ones only in the layout.
+fn font_loader(page: &Page) -> Load {
+    let (from, root, deadline) = (page.url.clone(), page.root.clone(), page.deadline);
+    Box::new(move |url| {
+        let url = url::parse(url, None)?;
+        load::load_part(&url, &from, root.as_deref(), deadline).ok().map(|(_, _, bytes)| bytes)
+    })
 }
 
 /// var() needs a name with two dashes, and env() any name.
@@ -395,7 +456,7 @@ impl<'a> Rules<'a> {
                     )),
                     _ => None,
                 });
-                self.font_faces.push(FontFace(descriptors.collect()));
+                self.fonts.web.extend(web_font(&descriptors.collect::<Vec<_>>()));
             }
             "property" if selectors.is_none() => {
                 if let [Token::Ident(name)] = tokens
@@ -518,7 +579,7 @@ impl Rules<'_> {
         let mut styles = Styles {
             elements: vec![None; tree.len()],
             pseudo: HashMap::new(),
-            font_faces: std::mem::take(&mut self.font_faces),
+            fonts: Fonts::default(),
         };
         let base = load::document_base(self.page);
         let mut texts: HashMap<(bool, String), usize> = HashMap::new();
@@ -624,6 +685,7 @@ impl Rules<'_> {
             }
             styles.elements[node.index()] = Some(style);
         }
+        styles.fonts = self.fonts;
         (styles, self.warnings)
     }
 
