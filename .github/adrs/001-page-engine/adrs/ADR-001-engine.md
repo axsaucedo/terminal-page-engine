@@ -59,6 +59,8 @@ What turns a page into boxes and pixels.
 - A collapsed row or column becomes 0 and loses one gap after the widths are shared out. A row without cells is 0 high, and a table without cells has no size but its border.
 - `text` puts a tab between cells, empty ones too, a newline between rows, and a caption on its own line. Collapsed rows are left out.
 
+**Grids** follow Chromium where it leaves the standard or the standard is silent. Known places: `fit-content()` tracks in a max-content container, items with a set width across several `fr` tracks, which track grows under an item that spans intrinsic tracks, and an absolute child that has only a span as its place. Subgrid comes in phase 9. Grid-lanes is not in version 1.
+
 **The work limit** is 200 layout calls for each box of the page, and at least 1,000,000.
 
 **Results are kept.** The key is every input above, and all results for a box stay until the page is done. Results are shared and never copied or changed. Without this, nested flexboxes and grids cost exponential time.
