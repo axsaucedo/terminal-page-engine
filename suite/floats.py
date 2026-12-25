@@ -1,6 +1,6 @@
 """What flows on a page beside plain blocks and text, against Chromium 159 run live, scripts off. That is the source of truth of every check here.
 
-  flow.py [--engine PROGRAM] [--only WORD] [--cases N] [--keep DIR]
+  floats.py [--engine PROGRAM] [--only WORD] [--cases N] [--keep DIR]
 
 article  a written page with a floated picture and its caption, lists in lists, a quote, footnotes and a form, at three widths
 rules    short cases for one rule each: every box, and the place of every word
