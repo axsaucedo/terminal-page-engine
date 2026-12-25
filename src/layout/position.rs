@@ -311,6 +311,7 @@ impl Work<'_> {
             available: Axes::new(Available::Length(inline.room()), Available::Length(block.room())),
             forced: Axes::default(),
             is_loose: false,
+            whole: None,
             basis: Axes::new(Some(around.inline), Some(around.block)),
             stretch,
             parent: flow.mode,

@@ -45,6 +45,8 @@ pub struct Space {
     /// The settled height came from the content after all, so percentages in the box are of nothing known. Without a settled height it is asked what
     /// the content makes of it, whatever the style says.
     pub is_loose: bool,
+    /// What percentages in the box are of, where that is not the settled height.
+    pub whole: Option<f32>,
     pub parent: WritingMode,
 }
 
@@ -123,7 +125,7 @@ pub struct Work<'a> {
     pub fonts: Fonts,
     pub calls: usize,
     most_calls: usize,
-    kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
+    kept: HashMap<(BoxId, [u32; 9]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
     widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
 }
@@ -247,7 +249,7 @@ impl Space {
         }
     }
 
-    fn key(&self) -> [u32; 8] {
+    fn key(&self) -> [u32; 9] {
         // Bit patterns of numbers that no length is.
         let available = |available| match available {
             Available::Length(length) => f32::to_bits(length),
@@ -261,6 +263,7 @@ impl Space {
             bits(self.forced.block),
             bits(self.basis.inline),
             bits(self.basis.block),
+            bits(self.whole),
             self.parent as u32,
             self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]

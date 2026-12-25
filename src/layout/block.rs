@@ -77,7 +77,7 @@ impl Work<'_> {
             origin: Axes::new(edge.inline_start, edge.block_start),
             inline: (inline - edge.inline()).max(0.0),
             block,
-            basis: block.filter(|_| !space.is_loose).or_else(|| self.passed_basis(id, space)),
+            basis: space.whole.map(within).or(block.filter(|_| !space.is_loose)).or_else(|| self.passed_basis(id, space)),
             most: self.most_block(id, space, frame).map(within),
             // What the box would be without any content.
             least: within(self.block_size(id, space, frame, Some(inline), Some(edge.block())).unwrap_or(0.0)),
@@ -342,6 +342,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            whole: None,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }

@@ -388,6 +388,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            whole: None,
             basis: Axes::new(None, basis.or(around)),
             parent: flow.mode,
         }

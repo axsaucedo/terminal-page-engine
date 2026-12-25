@@ -435,7 +435,8 @@ impl Work<'_> {
             let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
-            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked);
+            let has_part = || measured.children.iter().any(|child| self.is_part(item.id, child));
+            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
@@ -469,25 +470,35 @@ impl Work<'_> {
                 let (least, most) = item.limits.block;
                 let limits =
                     (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
-                let by_content = item.is_along && item.is_stretched && is_content(asked(self.style(item.id)).block[2]);
-                let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, false).filter(|_| by_content);
-                let limits = if by_content { (limits.0, by_ratio.unwrap_or(f32::INFINITY)) } else { limits };
+                let [_, least, most] = asked(self.style(item.id)).block;
+                let by_content = [least, most].map(|size| item.is_along && item.is_stretched && is_content(size));
+                let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, false);
+                let limits = (
+                    if by_content[0] { by_ratio.unwrap_or(0.0) } else { limits.0 },
+                    if by_content[1] { by_ratio.unwrap_or(f32::INFINITY) } else { limits.1 },
+                );
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
-                let hangs = (item.layout.hangs || self.is_column(item.id)) && !self.has_ratio(item.id);
+                let hangs = item.is_along
+                    && (item.layout.hangs || self.is_column(item.id))
+                    && !self.has_ratio(item.id);
                 if size != item.size.block || hangs {
                     item.size.block = size;
                     item.layout = self.lay_item(item, Some(size));
-                    let most = item.layout.natural.max(limits.0);
-                    if by_content && by_ratio.is_none() && most < size {
-                        // What is in it has seen the whole line, and still is the most that it can be high.
-                        item.size.block = most;
-                        item.layout = if item.layout.hangs {
-                            let size = Axes::new(item.layout.size.inline, most);
-                            Rc::new(Layout { size, ..(*item.layout).clone() })
-                        } else {
-                            self.lay_item(item, Some(most))
-                        };
+                    let natural = item.layout.natural;
+                    let held = clamp(
+                        size,
+                        (
+                            if by_content[0] { natural.max(limits.0) } else { limits.0 },
+                            if by_content[1] { natural } else { f32::INFINITY },
+                        ),
+                    );
+                    if by_ratio.is_none() && held != size {
+                        // What is in it has seen the whole line, and still is a limit to its height.
+                        item.size.block = held;
+                        let forced = Axes::new(item.size.inline, held).turned(!item.is_along);
+                        let forced = Axes::new(Some(forced.inline), Some(forced.block));
+                        item.layout = self.lay(item.id, &Space { forced, whole: Some(size), ..item.space });
                     }
                 }
             }
@@ -560,6 +571,9 @@ impl Work<'_> {
             let room = if is_widest { Available::Max } else { Available::Min };
             let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
             self.inline_size(id, &space, &item.frame)
+        } else if self.has_ratio(id) {
+            // Its lines are as long as the room, and the ratio makes a width from them.
+            self.lay(id, &Space { stretch: Axes::new(true, false), ..item.space }).size.block
         } else {
             self.outer_width(id, around, [inner.block, inner.basis], is_widest) - item.margin.inline()
         };
