@@ -48,6 +48,8 @@ pub struct Content {
     pub baselines: [Option<f32>; 2],
     /// How far its boxes in lines reach along them.
     pub wide: f32,
+    /// Where the last line with something in it ends.
+    pub deep: f32,
     /// How far floats move its first line.
     pub start: f32,
     /// The least height of the box around, whatever it asks for.
@@ -134,12 +136,13 @@ impl Work<'_> {
             };
             natural = natural.max(room - margins);
         }
+        natural = natural.max(content.least);
         let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0).max(content.least);
         let size = Axes::new(inline, block);
         let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let (rise, open) = match content.rise {
             _ if is_through => (content.open.sum(), content.open.and(end)),
-            None if filling.is_some() => (content.open.sum(), content.open.and(end)),
+            None if filling.is_some() || content.least > 0.0 => (content.open.sum(), content.open.and(end)),
             None => (content.open.sum(), Margins::default().and(end)),
             Some(rise) => {
                 // The margin of the last child sticks out only of a box that ends where the child does.
@@ -164,7 +167,7 @@ impl Work<'_> {
             size,
             baselines: content.baselines,
             reach: edge.block_start + shift + flowing,
-            lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, edge.block_start + shift + content.block)),
+            lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
             children: content.children,
             waiting,
             border: frame.border,
@@ -206,14 +209,11 @@ impl Work<'_> {
                 content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
                 content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
                 content.block += shift;
+                content.deep += shift;
             }
         } else {
             // Chromium lets no height go below that of the marker here.
             content.least = layout.size.block;
-            content.block = content.block.max(layout.size.block);
-            if content.rise.is_none() {
-                content.rise = Some(std::mem::take(&mut content.open).sum());
-            }
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
         let offset = Axes::new(content.start - gap - layout.size.inline, inner.origin.block + top);
@@ -467,7 +467,7 @@ impl Work<'_> {
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
             let inside = last - first - before - after;
-            if !is_free && (size.inline > inside || inside <= 0.0)
+            if !is_free && (size.inline > inside || inside < 0.0)
                 && let Some(below) = self.floats.below(top)
             {
                 (top, height) = (below, 0.0);

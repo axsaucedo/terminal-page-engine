@@ -71,14 +71,16 @@ impl Floats {
 
     /// What is left between two ends for something of this height.
     pub fn sides(&self, top: f32, height: f32, (mut left, mut right): (f32, f32)) -> (f32, f32) {
-        if top >= self.end() || left == right {
+        if top >= self.end() {
             return (left, right);
         }
+        // Something without a width fits beside a float that is too wide for these ends.
+        let ends = (left, right);
         for area in self.all.iter().filter(|area| area.bottom > top && (area.top < top + height || area.top <= top)) {
             if area.is_left {
-                left = left.max(area.edge);
+                left = left.max(area.edge.min(ends.1));
             } else {
-                right = right.min(area.edge);
+                right = right.min(area.edge.max(ends.0));
             }
         }
         (left, right)

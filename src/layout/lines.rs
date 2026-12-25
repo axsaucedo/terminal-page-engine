@@ -109,7 +109,9 @@ impl Beside<'_> {
     /// Meets a float on the line. Gives the new room if it stands beside the line.
     fn meet(&mut self, work: &Work, item: usize, fits: impl Fn(f32) -> bool) -> Option<f32> {
         let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
-        if !self.pending.is_empty() || !fits(loose.size.inline) {
+        // Neither does one stand beside the line that has to clear others further down.
+        let is_low = self.floats.cleared(clears(work.style(loose.id), self.inner.flow)) > self.top;
+        if !self.pending.is_empty() || is_low || !fits(loose.size.inline) {
             self.pending.push(item);
             return None;
         }
@@ -241,9 +243,7 @@ impl Work<'_> {
                 let (left, right) = beside.ends;
                 let room = right - left;
                 // Where not even one word fits, the line goes down to where the floats leave more room.
-                let is_line = line.pieces.iter().any(|piece| content.items[piece.item].part != Part::Chance);
                 if line.width + indent > room + 1.0 / 64.0
-                    && is_line
                     && beside.ends != ends
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -880,6 +880,9 @@ impl Work<'_> {
         nodes[0].to = at;
         let height = self.stack(&mut nodes, &leaves);
         let height = if is_there { height } else { 0.0 };
+        if leaves.iter().any(|leaf| leaf.laid.part != Part::Break) {
+            out.deep = out.deep.max(start.block + height);
+        }
         let extents = self.extents(&nodes);
         // The next line of vertical-lr stands to the right, which is where the letters have their top.
         let is_turned = self.style(id).text.writing_mode == WritingMode::VerticalLr;
