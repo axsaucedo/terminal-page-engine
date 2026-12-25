@@ -1,5 +1,6 @@
 bash-params null
 bash-params order
+bash-params place
 css21-box null
 css21-box order
 docker-file null
@@ -12,6 +13,7 @@ ghpages-nlohmann null
 ghpages-nlohmann order
 git-rebase null
 git-rebase order
+git-rebase place
 lua-manual null
 lua-manual order
 man7-open null
@@ -34,6 +36,7 @@ report-tests null
 report-tests order
 rfc8259 null
 rfc8259 order
+rfc8259 place
 rust-book null
 rust-book order
 rustdoc-vec null
