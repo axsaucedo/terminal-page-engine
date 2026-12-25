@@ -130,9 +130,10 @@ def serve():
 
 
 def boxes(name, selector):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        tab = p.chromium.launch().new_context(java_script_enabled=False).new_page()
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/suite")
+    import reference
+    with reference.browser("chromium") as browser:
+        tab = browser.new_context(java_script_enabled=False).new_page()
         tab.goto("file://" + os.path.abspath(name))
         found = tab.evaluate("""s => { try { return [...document.querySelectorAll(s)].map(e => { const r = e.getBoundingClientRect(); return {tag: e.localName, id: e.id,
             class: e.className, text: e.textContent.trim().slice(0, 80), box: e.checkVisibility() ? {x: r.x, y: r.y, width: r.width, height: r.height} : null}; }) } catch { return null } }""", selector)

@@ -187,17 +187,15 @@ async ([kind, cases]) => {
 
 
 def ask_browser(name, kind, cases):
-    from playwright.sync_api import sync_playwright
+    import reference
     out = []
-    with sync_playwright() as p:
-        browser = getattr(p, name).launch()
+    with reference.browser(name) as browser:
         page = browser.new_page()
         # Nothing leaves the machine: one empty page is served, every other request is dropped.
         page.route("**", lambda r: r.fulfill(content_type="text/html", body="<!DOCTYPE html><body>") if r.request.url == "http://suite.test/" else r.abort())
         page.goto("http://suite.test/")
         for i in range(0, len(cases), 100):
             out += page.evaluate(BROWSER_JS, [kind, [[c.input, c.options] for c in cases[i:i + 100]]])
-        browser.close()
     if kind == "tokens":
         readable = lambda c: all(t[0] in ("Character", "Comment") and "\0" not in t[1] for t in c.expected)
         out = [o if readable(c) and o is not None else UNASKED for c, o in zip(cases, out)]
