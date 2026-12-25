@@ -540,7 +540,7 @@ impl Work<'_> {
             let item = items.iter().find(on_line).or(if is_first { items.first() } else { items.last() })?;
             let lines = item.layout.baselines[n].filter(|_| !item.is_across);
             let height = item.layout.size.turned(item.is_across).block;
-            Some(item.at.block + lines.unwrap_or(align::edge_line(c.flow, c.flow.mode, height)))
+            Some(item.at.block + lines.unwrap_or(align::edge_line(c.style, c.flow.mode, height)))
         })
     }
 
@@ -624,7 +624,7 @@ impl Container<'_> {
     /// Whether the baseline of an item is measured from the end of its line, and how far it is from there with the margin.
     fn baseline(&self, item: &Item) -> (bool, f32) {
         let is_last = item.align.word == AlignWord::LastBaseline;
-        let (is_at_end, before) = align::baseline(&item.layout, item.own, self.flow, !self.is_row, is_last);
+        let (is_at_end, before) = align::baseline(&item.layout, item.own, self.style, !self.is_row, is_last);
         // Where the lines stack in reverse the other edge of the item faces that end.
         let before = if self.flipped.block { item.size.block - before } else { before };
         (is_at_end, before + if is_at_end { item.margin.block_end } else { item.margin.block_start })

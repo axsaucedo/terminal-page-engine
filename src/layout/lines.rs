@@ -912,7 +912,7 @@ pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
 }
 
 /// Whether letters may stand upright in a vertical line. Then all share the middle of the line and not its bottom.
-fn is_middled(style: &Computed) -> bool {
+pub fn is_middled(style: &Computed) -> bool {
     let text = &style.text;
     matches!(text.writing_mode, WritingMode::VerticalRl | WritingMode::VerticalLr) && text.text_orientation != TextOrientation::Sideways
 }

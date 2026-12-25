@@ -174,7 +174,11 @@ impl Work<'_> {
         let style = self.style(around);
         let is_flex = matches!(self.boxes.boxes[around].kind, Kind::Flex | Kind::Grid);
         let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
-        (is_flex || !is_across) && self.is_part(around, child)
+        // A relative box can be moved by a part of that height.
+        let moved_in = |height: f32| moved(self.style(child.id), Flow::of(style), Axes::new(None, Some(height))).block;
+        let is_moved = moved_in(0.0) != moved_in(100.0);
+        is_moved
+            || (is_flex || !is_across) && self.is_part(around, child)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.fills(Flow::of(style), child))
     }
 

@@ -516,17 +516,11 @@ fn is_of_area(size: &Size) -> bool {
 
 impl Line {
     /// Puts the tracks where the content is aligned to.
-    fn of(
-        tracks: Vec<Track>,
-        gap: f32,
-        room: Option<f32>,
-        align: Align,
-        edge: impl Fn(AlignWord) -> Option<Edge>,
-    ) -> Line {
+    fn of(tracks: &[Track], gap: f32, room: f32, align: Align, edge: impl Fn(AlignWord) -> Option<Edge>) -> Line {
         use AlignWord::*;
         let shown = tracks.iter().filter(|track| !track.is_gone).count();
-        let length = length_of(&tracks, gap);
-        let free = room.map_or(0.0, |room| room - length);
+        let length = length_of(tracks, gap);
+        let free = room - length;
         let part = |parts: usize| floor(free as f64 / parts as f64);
         let (start, more) = match align.word {
             SpaceBetween if free > 0.0 && shown > 1 => (0.0, part(shown - 1)),
@@ -538,14 +532,14 @@ impl Line {
         };
         let (mut at, mut is_first) = (start, true);
         let mut ends = Vec::with_capacity(tracks.len());
-        for track in &tracks {
+        for track in tracks {
             if !track.is_gone && !std::mem::take(&mut is_first) {
                 at += gap + more;
             }
             ends.push((at, at + track.size));
             at += track.size;
         }
-        Line { tracks, ends }
+        Line { tracks: tracks.to_vec(), ends }
     }
 
     /// Where these tracks start, and how long they are.
@@ -588,21 +582,15 @@ impl<'a> Work<'a> {
                     gap: gap(&style.flex.row_gap, Some(height)),
                 };
                 grid.tracks.block = grid.tracks_of(false, Some(height));
-                let widths: Vec<_> = grid
-                    .items
-                    .iter()
-                    .map(|item| Some(length_of(&across[item.area.inline.clone()], columns.gap)))
-                    .collect();
+                let widths = grid.areas(true, &across, &columns);
                 let down = self.size_tracks(&mut grid, false, &known, &widths);
                 ((across, columns.gap), (down, known.gap), height, length)
             } else {
                 ((across, columns.gap), (down, rows.gap), height, length)
             }
         };
-        let place = |word: AlignWord, is_inline: bool| edge(word, inner.flow, inner.flow, is_inline);
-        let across =
-            Line::of(columns.0, columns.1, Some(inner.inline), style.flex.justify_content, |word| place(word, true));
-        let down = Line::of(rows.0, rows.1, Some(height), style.flex.align_content, |word| place(word, false));
+        let across = grid.line(true, &columns.0, columns.1, inner.inline);
+        let down = grid.line(false, &rows.0, rows.1, height);
         let mut out = Content { block: length, rise: Some(0.0), ..Content::default() };
         let lines = Axes::new(across, down);
         let widths: Vec<_> = grid.items.iter().map(|item| Some(lines.inline.span(&item.area.inline).1)).collect();
@@ -652,7 +640,7 @@ impl<'a> Work<'a> {
         let f = &style.flex;
         let room = |room: &Room| match room.available {
             Available::Length(length) => (Some(length), 0.0),
-            _ => (Some(room.limits.1).filter(|most| most.is_finite()), room.limits.0),
+            _ => (Some(room.limits.1.max(room.limits.0)).filter(|most| most.is_finite()), room.limits.0),
         };
         let areas = &f.grid_template_areas;
         let (across, down) = (widths.unwrap_or(room(columns)), room(rows));
@@ -737,17 +725,14 @@ impl<'a> Work<'a> {
         let heights: Vec<Option<f32>> =
             grid.items.iter().map(|item| firm_length(&grid.tracks.block[item.area.block.clone()], rows.gap)).collect();
         let mut across = self.size_tracks(grid, true, columns, &heights);
-        let sizes = |tracks: &[Track], items: &[Item], gap: f32, of: fn(&Item) -> &Range<usize>| -> Vec<Option<f32>> {
-            items.iter().map(|item| Some(length_of(&tracks[of(item).clone()], gap))).collect()
-        };
-        let widths = sizes(&across, &grid.items, columns.gap, |item| &item.area.inline);
+        let widths = grid.areas(true, &across, columns);
         let mut down = self.size_tracks(grid, false, rows, &widths);
         let length = length_of(&down, rows.gap);
         if grid.items.iter().any(|item| item.is_across || self.has_ratio(item.id)) {
-            let known = sizes(&down, &grid.items, rows.gap, |item| &item.area.block);
+            let known = grid.areas(false, &down, rows);
             if known != heights {
                 across = self.size_tracks(grid, true, columns, &known);
-                let again = sizes(&across, &grid.items, columns.gap, |item| &item.area.inline);
+                let again = grid.areas(true, &across, columns);
                 if again != widths {
                     down = self.size_tracks(grid, false, rows, &again);
                 }
@@ -772,7 +757,9 @@ impl<'a> Work<'a> {
     fn asked_in(&mut self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>, is_widest: bool) -> f32 {
         // Lines that run across have the most height there can be.
         let other = other.or_else(|| (item.is_across && is_inline).then(|| self.view_across(grid.flow)));
-        let own = if is_widest { Available::Max } else { Available::Min };
+        // Lines that run across and share a baseline with the row take no more height than they must.
+        let is_least = !is_inline && matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
+        let own = if is_widest && !is_least { Available::Max } else { Available::Min };
         let other = other.map_or(Available::Max, Available::Length);
         let is_own_inline = is_inline != item.is_across;
         // Down its own lines a box has only one size for its content.
@@ -1077,8 +1064,10 @@ impl<'a> Work<'a> {
             if !is_baseline(align) || auto || !is_firm && sizes.into_iter().any(is_part) {
                 continue;
             }
-            let room = |known: Option<f32>| known.map_or(Available::Max, Available::Length);
-            let space = self.space_in_area(grid, item, Axes::new(room(owns[at]), room(others[at])).turned(!is_inline));
+            let own = if item.is_across && !is_inline { Available::Min } else { Available::Max };
+            let own = owns[at].map_or(own, Available::Length);
+            let other = others[at].map_or(Available::Max, Available::Length);
+            let space = self.space_in_area(grid, item, Axes::new(own, other).turned(!is_inline));
             let layout = self.lay(item.id, &space);
             let (is_at_end, before, size) = self.baseline_in(grid, item, is_inline, &layout, &space);
             let key = (if is_at_end { area.end - 1 } else { area.start }, is_at_end);
@@ -1110,7 +1099,7 @@ impl<'a> Work<'a> {
     ) -> (bool, f32, f32) {
         let align = if is_inline { item.align.inline } else { item.align.block };
         let is_last = align.word == AlignWord::LastBaseline;
-        let (is_at_end, before) = align::baseline(layout, item.own, grid.flow, is_inline, is_last);
+        let (is_at_end, before) = align::baseline(layout, item.own, grid.style, is_inline, is_last);
         let margin = grid.flow.sides(item.own.edges(self.frame(item.id, space).margin));
         let size = layout.size.turned(item.is_across);
         let (start, end, size) = if is_inline {
@@ -1162,7 +1151,7 @@ impl<'a> Work<'a> {
             for (n, first) in firsts.iter_mut().enumerate() {
                 let is_last = n == 1;
                 let line = layout.baselines[n].filter(|_| !item.is_across);
-                let line = place.block + line.unwrap_or(align::edge_line(grid.flow, grid.flow.mode, size.block));
+                let line = place.block + line.unwrap_or(align::edge_line(grid.style, grid.flow.mode, size.block));
                 let is_on_line = matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline)
                     && item.is_at_end.block == is_last;
                 let (rows, columns) = (lines.block.tracks.len(), lines.inline.tracks.len());
@@ -1183,23 +1172,37 @@ impl<'a> Work<'a> {
             lines.inline.ends.last().map_or(0.0, |end| end.1),
             lines.block.ends.last().map_or(0.0, |end| end.1),
         );
+        // The area of an absolute box also counts if it is not a child.
+        for waiting in out.waiting.iter_mut().filter(|waiting| waiting.area.is_none()) {
+            waiting.area = self.area_of(id, waiting.id, grid, lines, inner);
+        }
         for &child in boxes.boxes[id].children.iter().filter(|id| is_away(self.style(**id))) {
             let item = self.grid_item(child, grid, Axes::new(0..1, 0..1));
             // It stands as if it were the only item of a grid with one area.
             let edge_of =
                 |align: Align, is_inline| edge(align.word, grid.flow, item.own, is_inline).unwrap_or_default();
             let edge = Axes::new(edge_of(item.align.inline, true), edge_of(item.align.block, false));
-            let mut area = None;
-            if boxes.boxes[child].holder.is_some_and(|holder| holder.block == id && holder.inline.is_none()) {
-                let f = &self.style(child).flex;
-                let across = grid.area_of(true, &f.grid_column_start, &f.grid_column_end, &lines.inline);
-                let down = grid.area_of(false, &f.grid_row_start, &f.grid_row_end, &lines.block);
-                let from = |ends: [Option<f32>; 2], origin: f32| ends.map(|end| end.map(|end| end + origin));
-                area = Some(Axes::new(from(across, inner.origin.inline), from(down, inner.origin.block)));
-            }
+            let area = self.area_of(id, child, grid, lines, inner);
             let at = Axes::new(edge.inline.along(inner.inline), edge.block.along(height));
             out.waiting.push(Waiting { id: child, offset: at.plus(inner.origin), edge, area });
         }
+    }
+
+    /// The area in which an absolute box stands, if this grid holds it.
+    fn area_of(
+        &self,
+        id: BoxId,
+        child: BoxId,
+        grid: &Grid,
+        lines: &Axes<Line>,
+        inner: &Inner,
+    ) -> Option<Axes<[Option<f32>; 2]>> {
+        self.boxes.boxes[child].holder.filter(|holder| holder.block == id && holder.inline.is_none())?;
+        let f = &self.style(child).flex;
+        let across = grid.area_of(true, &f.grid_column_start, &f.grid_column_end, &lines.inline);
+        let down = grid.area_of(false, &f.grid_row_start, &f.grid_row_end, &lines.block);
+        let from = |ends: [Option<f32>; 2], origin: f32| ends.map(|end| end.map(|end| end + origin));
+        Some(Axes::new(from(across, inner.origin.inline), from(down, inner.origin.block)))
     }
 
     /// How far an item is moved from the start of its area along one axis, if this much is free there. Auto margins take it first.
@@ -1231,6 +1234,21 @@ impl<'a> Work<'a> {
 }
 
 impl Grid<'_> {
+    /// Puts the tracks where the content is aligned to in this much room.
+    fn line(&self, is_inline: bool, tracks: &[Track], gap: f32, room: f32) -> Line {
+        let f = &self.style.flex;
+        let align = if is_inline { f.justify_content } else { f.align_content };
+        Line::of(tracks, gap, room, align, |word| edge(word, self.flow, self.flow, is_inline))
+    }
+
+    /// The sizes of the areas of the items. What is shared out between the tracks counts, if the room is known.
+    fn areas(&self, is_inline: bool, tracks: &[Track], room: &Room) -> Vec<Option<f32>> {
+        let length = if let Available::Length(length) = room.available { length } else { 0.0 };
+        let line = self.line(is_inline, tracks, room.gap, length);
+        let area = |item: &Item| if is_inline { item.area.inline.clone() } else { item.area.block.clone() };
+        self.items.iter().map(|item| Some(line.span(&area(item)).1)).collect()
+    }
+
     fn tracks_of(&self, is_inline: bool, basis: Option<f32>) -> Vec<Track> {
         let (lines, before) =
             if is_inline { (&self.lines.inline, self.before.inline) } else { (&self.lines.block, self.before.block) };

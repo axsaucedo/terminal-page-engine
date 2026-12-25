@@ -226,8 +226,11 @@ impl Work<'_> {
                 };
                 let (inline, block) = (cut(start.inline, size.inline, area.inline), cut(start.block, size.block, area.block));
                 (start, size) = (Axes::new(inline.0, block.0), Axes::new(inline.1, block.1));
-                // Without insets it stands in its area.
-                next.offset = start.plus(Axes::new(next.edge.inline.along(size.inline), next.edge.block.along(size.block)));
+                // Without insets a child stands in its area.
+                if holder.is_some_and(|holder| self.boxes.boxes[holder].children.contains(&next.id)) {
+                    let edge = next.edge;
+                    next.offset = start.plus(Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)));
+                }
             }
             let offset = Axes::new(next.offset.inline - start.inline, next.offset.block - start.block);
             let mut placed = self.absolute(&Waiting { offset, ..next }, flow, size);
