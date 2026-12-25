@@ -575,7 +575,10 @@ impl<'a> Work<'a> {
             let lines = &grid.lines.block;
             let has_parts = (0..down.len() as i32).any(|at| is_part(lines.track(at - grid.before.block)));
             let has_part_gap = matches!(style.flex.row_gap.0, Some(Length::Percent(_) | Length::Calc(_)));
-            if rows.basis.is_none() && (has_parts || has_part_gap) {
+            // Shares of less than a whole take only that much of what is left.
+            let shares: f32 = down.iter().filter_map(Track::share).sum();
+            let is_short = inner.block.is_none() && shares > 0.0 && shares < 1.0;
+            if rows.basis.is_none() && (has_parts || has_part_gap || is_short) {
                 let known = Room {
                     available: Available::Length(height),
                     basis: Some(height),
@@ -703,8 +706,16 @@ impl<'a> Work<'a> {
             _ => {}
         }
         // With a ratio one side settles the other, unless both are told to stretch.
-        if self.has_ratio(id) && stretch.inline && stretch.block && !(is_told(align.inline) && is_told(align.block)) {
-            if is_told(align.block) { stretch.inline = false } else { stretch.block = false }
+        if self.has_ratio(id)
+            && stretch.inline
+            && stretch.block
+            && !(is_told(align.inline) && is_told(align.block) && *sizes.block[0] == Size::Auto)
+        {
+            if is_told(align.block) && *sizes.block[0] == Size::Auto {
+                stretch.inline = false
+            } else {
+                stretch.block = false
+            }
         }
         let moved = |range: Range<i32>, by: i32| (range.start + by) as usize..(range.end + by) as usize;
         Item {
@@ -735,7 +746,11 @@ impl<'a> Work<'a> {
                 across = self.size_tracks(grid, true, columns, &known);
                 let again = grid.areas(true, &across, columns);
                 if again != widths {
-                    down = self.size_tracks(grid, false, rows, &again);
+                    // By now the height is settled.
+                    let height = length.min(rows.limits.1).max(rows.limits.0);
+                    let available =
+                        if rows.available == Available::Max { Available::Length(height) } else { rows.available };
+                    down = self.size_tracks(grid, false, &Room { available, ..*rows }, &again);
                 }
             }
         }
@@ -765,7 +780,8 @@ impl<'a> Work<'a> {
     /// The size that an item asks for along one axis, with its margins. The other is the size of its area across, if that is known.
     fn asked_in(&mut self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>, is_widest: bool) -> f32 {
         // Lines that run across have the most height there can be.
-        let other = other.or_else(|| (item.is_across && is_inline).then(|| self.view_across(grid.flow)));
+        let has_view = item.is_across && is_inline && !self.has_ratio(item.id);
+        let other = other.or_else(|| has_view.then(|| self.view_across(grid.flow)));
         // Lines that run across and share a baseline with the row take no more height than they must.
         let is_least = !is_inline && matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
         let own = if is_widest && !is_least { Available::Max } else { Available::Min };
@@ -1066,8 +1082,7 @@ impl<'a> Work<'a> {
             let sizes = asked(self.style(item.id)).turned(item.is_across);
             let sizes = if is_inline { sizes.inline } else { sizes.block };
             // An item that is a part of tracks that go by their content cannot tell them their size, so it stands at the side.
-            let is_part =
-                |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent | Size::Stretch);
+            let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent);
             let tracks = if is_inline { &grid.tracks.inline } else { &grid.tracks.block };
             let is_firm = firm_length(&tracks[area.clone()], 0.0).is_some();
             if !is_baseline(align) || auto || !is_firm && sizes.into_iter().any(is_part) {
@@ -1161,8 +1176,7 @@ impl<'a> Work<'a> {
                 let is_last = n == 1;
                 let line = layout.baselines[n].filter(|_| !item.is_across);
                 let line = place.block + line.unwrap_or(align::edge_line(grid.style, grid.flow.mode, size.block));
-                let is_on_line = matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline)
-                    && item.is_at_end.block == is_last;
+                let is_on_line = matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
                 let (rows, columns) = (lines.block.tracks.len(), lines.inline.tracks.len());
                 let key = if is_last {
                     (rows - item.area.block.end, !is_on_line, columns - item.area.inline.end)
@@ -1228,7 +1242,8 @@ impl<'a> Work<'a> {
             _ => {}
         }
         match (align.word, shim) {
-            (AlignWord::LastBaseline, None) => free.max(0.0),
+            (AlignWord::LastBaseline, None) if !item.is_across => free.max(0.0),
+            (AlignWord::LastBaseline, None) => 0.0,
             (AlignWord::Baseline | AlignWord::LastBaseline, Some(shim)) => {
                 if is_at_end {
                     free - shim
