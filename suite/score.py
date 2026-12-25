@@ -91,7 +91,7 @@ def own_checks(o, sets):
     if "layout" in sets:
         todo["floats, lists, pictures and controls equal Chromium's, in an article, by rule and at random"] = [here + "/floats.py"]
         todo["blocks and the command boxes equal Chromium's, on real pages and at random"] = [here + "/blocks.py", "--pages", str(o.data / "pages")]
-        todo["flexboxes equal Chromium's, on written pages, at random and 40 deep"] = [here + "/flex.py"]
+        todo["flexboxes equal Chromium's, on written pages, at random and 40 deep"] = [here + "/flexbox.py"]
         todo["tables equal Chromium's, on written pages, by rule and at random"] = [here + "/tables.py"]
         todo["grids equal Chromium's, on written pages, by rule, at random, 20 deep and with 2,000 items"] = [here + "/grid.py"]
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]

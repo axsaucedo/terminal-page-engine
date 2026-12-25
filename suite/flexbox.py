@@ -1,6 +1,6 @@
 """Flexboxes, against Chromium 159 run live, scripts off. That is the source of truth of every check but those named RULE.
 
-  flex.py [--engine PROGRAM] [--only WORD] [--cases N] [--first SEED] [--keep DIR]
+  flexbox.py [--engine PROGRAM] [--only WORD] [--cases N] [--first SEED] [--keep DIR]
 
 app, shop and tools   written pages as people make them, each at three widths: every number of every box
 random                random flexboxes nested in blocks and in each other with a fixed seed
