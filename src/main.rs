@@ -6,6 +6,7 @@ mod mac;
 mod parse;
 mod serve;
 mod style;
+mod text;
 
 use parse::names as n;
 use parse::tree::{DOCUMENT, Data, NodeId, Tree};

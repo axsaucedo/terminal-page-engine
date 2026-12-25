@@ -3,13 +3,13 @@
 mod cascade;
 mod conditions;
 mod declarations;
-pub mod font;
 mod hints;
 pub mod properties;
 mod selectors;
 mod syntax;
 pub mod values;
 
+pub use crate::text::font;
 pub use cascade::{Styles, compute};
 
 use crate::parse::tree::{DOCUMENT, NodeId, Tree};
