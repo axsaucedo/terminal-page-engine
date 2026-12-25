@@ -11,7 +11,7 @@ This repository is built by an autonomous run. The owner is not at the keyboard.
 - **Say where each expected answer comes from.** Every check names its source of truth: a real program run live, recorded real data, a published specification, or only our own rule. Prefer the first three. `make test` reports the count of each.
 - **Prove the reference first.** Before relying on a reference program, show it is right in the cases you use, and record where it is wrong.
 - **Never weaken, skip or delete a check to make it pass.** If you think one is wrong, say so in `DECISIONS.md` and leave it.
-- **Holdouts.** `holdout/` holds checks written by a separate worker from the intents, not by the worker that builds the feature. A builder never reads or edits that folder.
+- **Holdouts.** `holdout/` holds checks written by a separate worker from the intents, not by the worker that builds the feature. A builder never reads or edits that folder, and the orchestrator runs it but never edits it. A held check that looks wrong goes into `DECISIONS.md` with what Chromium and Firefox return for the same page, and a holdout writer judges it and changes it or not.
 - **Forbidden dependencies.** `FORBIDDEN.md` lists what may not be borrowed, so the run cannot import the hard part. `make lint` fails if one appears.
 - **Count three things, not one.** Changes to the product, to its checks, and to records. `make count` prints them.
 - **Decisions.** Where you would ask the owner, take the default the research page gives, or the simplest reversible choice, and add a line to `DECISIONS.md`: the question, what you chose, why, and how to undo it. If something truly cannot go on without him, write it under "Waiting on the owner" and carry on with everything else.
@@ -24,7 +24,7 @@ This repository is built by an autonomous run. The owner is not at the keyboard.
 - **The look.** Everything this project draws on a screen follows phactory's purple neon, never a plain default: every screen, table, report, status line, picture and film. What should glow uses exactly `#b82cff`, or `#370d4d` for a ground, when `PH_PANE` is set, because ph's shader lights those two. Elsewhere it uses purple `#a870ff`, blue `#00b0ff` and hot pink `#ff5e87` on very dark purple, one turn in 56 cells. Amber `#fbb729`, green `#29c979` and red `#ff5c6c` mean blocked, done and error and nothing else. Things move in 200 ms, fast then settling: `1 - (1 - t)^4`. Lines are thin with round corners, and there is no blank row for its own sake. Output for a pipe and `--json` stays plain. The page itself keeps the colours a browser gives it. Python output goes through `suite/look.py`. Anything new that draws gets a `suite/look.py check`.
 - **Holdouts come first.** The holdout checks of a phase are written before its builder starts. The holdout writer's open questions go back into the design, and the orchestrator answers them there before the build.
 - **The real event comes first.** The first checks of a feature include the real thing: a real page, a real browser, a real key press in a real terminal. Generated cases come on top and never instead.
-- **Never change directory** in a script or a command that others share. Use full paths, `git -C`, or a subshell.
+- **Never change directory**, not even in a subshell. Use full paths, `git -C` and `make -C`.
 - **Writing.** Short plain sentences, present tense, no em-dashes, straight quotes, no hard-wrapped Markdown. Code comments say why, not what.
 
 ## Commands
