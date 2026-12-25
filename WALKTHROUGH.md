@@ -375,3 +375,28 @@ tmp/venv/bin/python docs/walkthrough/render.py boxes tmp/mine.png ~/path/to/repo
 These write only into `tmp/` of the clone. For an address, `make compare` keeps a copy of the page in `tmp/saved`. To undo it, delete that folder. `make stop-browsers` stops the two hidden browsers at once; they also stop after 20 minutes without use.
 
 **Never tried:** your own reports, notes and repositories, and any page behind a login. It has no logins, and an address with a password in it is refused. It has been tried on 24 saved pages of documentation, on the three reports in the repository, on the pages of this tour and on published tests.
+
+## What is not there
+
+- **The pane.** No page is drawn, in ph or anywhere else. With it are missing: painting, colours and pictures, scrolling, search with `/`, following links with `f` and going back with `H`.
+- **Two kinds of grid:** subgrid, and masonry, which the standard calls grid lanes.
+- **Text:** automatic hyphens, columns, `::first-letter` and `::first-line`, line breaks inside Thai words, and the order of words in right-to-left lines.
+- **Styles:** `@container`, `@scope`, animations and `zoom`.
+- **Left out on purpose:** scripts, cookies, logins, sending forms, video. A page that builds itself with scripts stays empty or half empty.
+- `text` prints the words of a link and not its address.
+- `compare` always uses a window of 1000 by 800. The pictures at 700 and 400 pixels were judged by eye.
+- It runs on macOS only, because it uses its fonts.
+
+**Only you can judge** whether the text view is pleasant to read, whether the JSON is what your agents want, and how the purple looks under ph's shader. No picture here shows the shader.
+
+## If something looks wrong
+
+The checks are in `suite/`. This one command runs them all, and it needs the links from "Set up":
+
+```sh
+make test
+```
+
+It takes many minutes, was not run for this walkthrough, and **ended with an error at the last full run, for known reasons**. So read `STATUS.md` first: it says what is red now. `DECISIONS.md` says why. For one page, `make compare PAGE=...` is quicker and names the boxes that are wrong.
+
+For the short sets the same holds: `make test SETS=tokens,tree` is green, and `SETS=url` and `SETS=text` end with an error for reasons that are written down. In the code, start at `src/main.rs`, and then `src/layout/` for boxes or `src/load.rs` for pages that do not open.
