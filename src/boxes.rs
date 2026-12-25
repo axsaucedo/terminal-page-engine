@@ -104,19 +104,24 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
             start = Some((i, up(content.reach(from, to, i)) + wider, wider));
         }
         if let (false, Some((first, at, had))) = (is_word, start) {
-            // A soft hyphen shows at the end of a line.
-            let is_hyphen = i == to && content.text[i - 1] == '\u{AD}' && !is_vertical;
-            let width = if is_hyphen { length - at } else { up(content.reach(from, to, i) - content.reach(from, to, first)) + wider - had };
+            let width = up(content.reach(from, to, i) - content.reach(from, to, first)) + wider - had;
             // The last gap of a line stays as it is.
             let width = if gap > 0.0 { width.min(length - at) } else { width };
             let word: String = content.text[first..i].iter().collect();
-            let (at, width) = (at as f64, width as f64);
-            let place = match mode {
-                WritingMode::HorizontalTb => [x + at, y, width, high],
-                WritingMode::SidewaysLr => [x, y + high - at - width, wide, width],
-                _ => [x, y + at, wide, width],
+            let mut add = |at: f32, width: f32| {
+                let (at, width) = (at as f64, width as f64);
+                let place = match mode {
+                    WritingMode::HorizontalTb => [x + at, y, width, high],
+                    WritingMode::SidewaysLr => [x, y + high - at - width, wide, width],
+                    _ => [x, y + at, wide, width],
+                };
+                out.push(Json::List(place.into_iter().map(Json::Number).chain([Json::Text(word.clone())]).collect()));
             };
-            out.push(Json::List(place.into_iter().map(Json::Number).chain([Json::Text(word)]).collect()));
+            add(at, width);
+            // A soft hyphen that shows at the end of a line is a piece of its own in Chromium.
+            if i == to && content.text[i - 1] == '\u{AD}' && length - at - width > 1.0 / 32.0 {
+                add(at + width, length - at - width);
+            }
             start = None;
         }
         if i < to && gap > 0.0 {
