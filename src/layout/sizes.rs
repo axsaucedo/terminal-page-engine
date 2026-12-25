@@ -275,7 +275,11 @@ impl Work<'_> {
     /// The most that the border box can be high, if that is said in lengths.
     pub fn most_block(&self, id: BoxId, space: &Space, frame: &Frame) -> Option<f32> {
         let style = self.style(id);
-        let most = length(asked(style).block[2], space.basis.block)?;
+        let most = asked(style).block[2];
+        if let (Size::Stretch, Available::Length(room)) = (most, space.available.block) {
+            return Some((room - frame.margin.block()).max(frame.edge.block()));
+        }
+        let most = length(most, space.basis.block)?;
         let is_border = style.layout.box_sizing == BoxSizing::BorderBox;
         Some(if is_border { most } else { most + frame.edge.block() })
     }

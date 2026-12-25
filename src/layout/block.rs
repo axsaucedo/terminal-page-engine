@@ -166,7 +166,7 @@ impl Work<'_> {
         let style = self.style(around);
         let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
         let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
-        (is_flex || !is_across) && self.is_part(Flow::of(style), child)
+        (is_flex || !is_across) && self.is_part(around, child)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.fills(Flow::of(style), child))
     }
 
@@ -177,10 +177,12 @@ impl Work<'_> {
     }
 
     /// Whether the style of a child asks for a part of the height of its parent.
-    pub fn is_part(&self, around: Flow, child: &Placed) -> bool {
+    pub fn is_part(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(child.id);
+        let flow = Flow::of(self.style(around));
         let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
-        asked(style).turned(Flow::of(style).is_across(around)).block.into_iter().any(is_part)
+        self.is_column(around) && is_part(&style.flex.flex_basis)
+            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_part)
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.

@@ -52,8 +52,6 @@ struct Item {
     is_definite: Axes<bool>,
     grow: f32,
     shrink: f32,
-    /// The main size that its style gives in lengths.
-    asked: Option<f32>,
     /// The main size to start from, and the same within its limits.
     base: f32,
     hypothetical: f32,
@@ -163,7 +161,10 @@ impl<'a> Container<'a> {
 impl Work<'_> {
     pub fn flex(&mut self, id: BoxId, inner: &Inner) -> Content {
         let boxes = self.boxes;
-        let c = Container::of(&boxes.boxes[id].style, inner);
+        let mut c = Container::of(&boxes.boxes[id].style, inner);
+        if self.has_ratio(id) {
+            c.by_content = (false, false);
+        }
         let (mut items, mut lines) = self.flex_lines(id, &c, inner);
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
         let main = c.settled(widest, true);
@@ -337,7 +338,7 @@ impl Work<'_> {
         );
         let is_definite = c.is_definite.inline || is_length(basis) && base.is_some() || known_ratio.is_some();
         let base = match base.or(known_ratio) {
-            Some(base) if is_length(basis) => base,
+            Some(base) if is_length(basis) || *basis == Size::Stretch => base,
             Some(base) => clamp(base, ratio_limits),
             _ if is_along => clamp(self.content_size(id, &space, &frame, true), ratio_limits),
             _ => self.natural_block(id, &along, &frame),
@@ -380,7 +381,6 @@ impl Work<'_> {
             is_definite: Axes::new(is_definite, is_stretched || is_length(cross_size)),
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
-            asked: if matches!(main_size, Size::Length(Length::Px(_))) { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
             base,
             hypothetical,
             is_open: false,
@@ -389,6 +389,11 @@ impl Work<'_> {
             layout: Rc::default(),
             at: Axes::default(),
         }
+    }
+
+    /// Whether it is a flexbox whose items stand one below the other.
+    pub fn is_column(&self, id: BoxId) -> bool {
+        self.boxes.boxes[id].kind == Kind::Flex && !directions(self.style(id)).0
     }
 
     /// The least main size that the content of an item can have.
@@ -411,8 +416,7 @@ impl Work<'_> {
             let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
-            let has_part = || measured.children.iter().any(|child| self.is_part(item.own, child));
-            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
+            is_loose = !measured.hangs && main == Some(measured.size.block);
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
@@ -446,14 +450,15 @@ impl Work<'_> {
                 let (least, most) = item.limits.block;
                 let limits =
                     (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
-                let by_content = item.is_along && item.is_stretched && matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
+                let by_content = item.is_along && item.is_stretched && !self.has_ratio(item.id) && matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
                 let limits = if by_content { (limits.0, f32::INFINITY) } else { limits };
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
-                if size != item.size.block || item.layout.hangs {
+                let hangs = (item.layout.hangs || self.is_column(item.id)) && !self.has_ratio(item.id);
+                if size != item.size.block || hangs {
                     item.size.block = size;
                     item.layout = self.lay_item(item, Some(size));
-                    let most = item.layout.natural;
+                    let most = item.layout.natural.max(limits.0);
                     if by_content && most < size {
                         // What is in it has seen the whole line, and still is the most that it can be high.
                         item.size.block = most;
@@ -494,9 +499,14 @@ impl Work<'_> {
         let boxes = self.boxes;
         let c = Container::of(&boxes.boxes[id].style, inner);
         if !c.is_row && c.is_multi && is_widest {
-            let (_, lines) = self.flex_lines(id, &c, inner);
-            let gaps = c.gap.block * lines.len().saturating_sub(1) as f32;
-            return lines.iter().map(|line| line.cross).sum::<f32>() + gaps;
+            // The lines break as they will, but an item is as wide as its content asks for, whatever a ratio makes of its height.
+            let (items, lines) = self.flex_lines(id, &c, inner);
+            let mut sum = c.gap.block * lines.len().saturating_sub(1) as f32;
+            for line in lines {
+                let widths = items[line.items].iter().map(|item| self.flex_width(item.id, id, &c, inner, true));
+                sum += widths.fold(line.baselines.size(), f32::max);
+            }
+            return sum;
         }
         let (mut sum, mut most, mut count) = (0.0f32, 0.0f32, 0);
         for &child in &boxes.boxes[id].children {
