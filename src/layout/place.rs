@@ -125,13 +125,27 @@ impl Extent {
     }
 }
 
+/// A box from its own corner, without the spaces that hang over the end of a line.
+fn whole(spot: &Spot) -> Rect {
+    let mut whole = Rect::new(0.0, 0.0, spot.size.0 as f64, spot.size.1 as f64);
+    let Some(text) = spot.placed.layout.text.filter(|text| text.hanging > 0.0) else { return whole };
+    let hanging = text.hanging as f64;
+    match (spot.flow.is_vertical(), spot.flow.far().inline) {
+        (false, false) => whole.right -= hanging,
+        (false, true) => whole.left += hanging,
+        (true, false) => whole.bottom -= hanging,
+        (true, true) => whole.top += hanging,
+    }
+    whole
+}
+
 /// What the parent of a box sees of it.
 fn seen(spot: &Spot) -> Rect {
-    let whole = Rect::new(0.0, 0.0, spot.size.0 as f64, spot.size.1 as f64);
+    let whole = whole(spot);
     let contain = &spot.style.paint.contain;
     // Layout containment makes ink of what sticks out: it is seen, and nobody can scroll to it.
     let is_kept = *contain.0 != *"none" && ["layout", "content", "strict"].into_iter().any(|word| contain.has(word));
-    if spot.kind == Kind::Inline || is_kept {
+    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept {
         return whole;
     }
     let l = &spot.style.layout;
@@ -243,7 +257,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         let mut in_flow = None;
         if !is_away(spot.style) && spot.kind != Kind::Inline {
             let (x, y) = (spot.at.0 - spot.moved.0, spot.at.1 - spot.moved.1);
-            let whole = Rect::new(x, y, spot.size.0 as f64, spot.size.1 as f64);
+            let whole = whole(spot).moved(x, y);
             // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
             let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
             let height = if is_vertical { whole.width() } else { whole.height() };

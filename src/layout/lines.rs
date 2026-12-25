@@ -787,7 +787,11 @@ impl Work<'_> {
             } else {
                 let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
                 let offset = Axes::new(start.inline + leaf.from, place(node.base - above, above + below));
-                let text = Text { lines: id, from: piece.from, to: piece.to, gap: leaf.gap, is_back };
+                let style = self.style(own_id);
+                let is_hanging = Some(piece.to) == line.pieces.iter().map(|piece| piece.to).max() && style.text.text_wrap_mode == TextWrapMode::Wrap;
+                let count = content.text[piece.from..piece.to].iter().rev().take_while(|c| is_hanging && hangs(**c, style)).count();
+                let hanging = if count > 0 { leaf.width - content.width(piece.from, piece.to - count) } else { 0.0 };
+                let text = Text { lines: id, from: piece.from, to: piece.to, gap: leaf.gap, is_back, hanging };
                 let size = Axes::new(leaf.width, above + below);
                 let layout = Layout { size, baselines: [Some(above); 2], text: Some(text), ..Layout::default() };
                 let (offset, moved) = (offset.plus(node.moved), node.moved);

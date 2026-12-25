@@ -71,6 +71,8 @@ pub struct Text {
     pub gap: f32,
     /// It runs against the usual way of its line, from right to left.
     pub is_back: bool,
+    /// How long the spaces at its end are that hang over the end of the line. Nobody scrolls to them.
+    pub hanging: f32,
 }
 
 #[derive(Clone, Debug)]
