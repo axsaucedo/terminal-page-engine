@@ -3,8 +3,10 @@ bash-params order
 bash-params place
 css21-box null
 css21-box order
+css21-box place
 docker-file null
 docker-file order
+docker-file place
 docusaurus null
 docusaurus order
 docusaurus place
@@ -37,10 +39,12 @@ redis-set order
 redis-set place
 report-plain null
 report-plain order
+report-plain place
 report-review null
 report-review order
 report-tests null
 report-tests order
+report-tests place
 rfc8259 null
 rfc8259 order
 rfc8259 place

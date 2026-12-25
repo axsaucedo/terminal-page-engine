@@ -131,7 +131,11 @@ impl Work<'_> {
         let fit = |work: &mut Self| match (space.available.inline, room) {
             (Available::Min, _) => work.content_size(id, space, frame, false),
             (_, Some(room)) => {
-                let most = work.content_size(id, space, frame, true);
+                let most = match boxes.boxes[id].kind {
+                    // Where there is room, a table is so wide that the percentages of its columns are right.
+                    Kind::Table => work.width_of_table(id, true, true) + edge,
+                    _ => work.content_size(id, space, frame, true),
+                };
                 // The narrow width is asked for only if it can count.
                 if most <= room { most } else { room.max(work.content_size(id, space, frame, false)) }
             }
@@ -181,6 +185,9 @@ impl Work<'_> {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
         }
+        if boxes.boxes[id].kind == Kind::Table {
+            least_size = Some(least_size.unwrap_or(0.0).max(self.content_size(id, space, frame, false)));
+        }
         wanted.min(most_size.unwrap_or(f32::INFINITY)).max(least_size.unwrap_or(0.0)).max(edge)
     }
 
@@ -199,6 +206,7 @@ impl Work<'_> {
         let style = self.style(id);
         let [size, least, most] = asked(style).block;
         let size = match size {
+            _ if space.basis.block.is_none() && self.short.contains(&id) => &Size::Length(Length::Px(0.0)),
             _ if space.is_loose => &Size::Auto,
             Size::Auto if space.stretch.block => &Size::Stretch,
             size => size,
@@ -370,7 +378,8 @@ impl Work<'_> {
                 };
                 self.width_of_flex(id, &inner, is_widest)
             }
-            // STAND-IN for the phases 6b and 7a, as in Work::content.
+            Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
+            // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
         // Chromium gives a list that opens whole pixels.
@@ -430,6 +439,7 @@ impl Work<'_> {
             stretch: Axes::default(),
             is_loose: false,
             whole: None,
+            shift: 0.0,
             // A percentage squeezes a picture or a control down to nothing: https://drafts.csswg.org/css-sizing/#replaced-percentage-min-contribution
             basis: Axes::new((!is_widest && self.can_shrink(child)).then_some(0.0), basis.or(around)),
             parent: flow.mode,

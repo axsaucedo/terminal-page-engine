@@ -1,6 +1,8 @@
 bash-params boxes
 bash-params lines
+css21-box boxes
 css21-box lines
+docker-file boxes
 docker-file lines
 docusaurus boxes
 docusaurus lines
@@ -19,7 +21,10 @@ postgres-select boxes
 postgres-select lines
 redis-set boxes
 redis-set lines
+report-plain boxes
 report-plain lines
+report-tests boxes
+report-tests lines
 rfc8259 boxes
 rfc8259 lines
 rust-book boxes

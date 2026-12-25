@@ -364,7 +364,8 @@ impl Work<'_> {
         let most = self.resolved(id, &along, &frame, main_most, is_along);
         let most = most.map(|most| if is_content(main_most) { clamp(most, ratio_limits) } else { most }).unwrap_or(f32::INFINITY);
         let least = match main_least {
-            Size::Auto if scrolls(style) => 0.0,
+            // Only an axis that scrolls makes the least size nothing. One that is clipped beside it does not.
+            Size::Auto if scrolls(style) && boxes.boxes[id].scrolled.turned(!is_along).inline => 0.0,
             Size::Auto => {
                 let content = self.least_content(id, &space, &frame, is_along);
                 let content = match known_ratio {

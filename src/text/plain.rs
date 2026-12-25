@@ -5,7 +5,7 @@ use crate::layout::tree::{self, Kind, is_inline_level, summary_of_closed};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::style::Styles;
-use crate::style::properties::{Display, Visibility};
+use crate::style::properties::{Display, Position, Visibility};
 use std::collections::HashMap;
 
 pub fn plain(tree: &Tree, styles: &Styles) -> Result<String, String> {
@@ -98,14 +98,39 @@ impl Plain<'_> {
     /// Whether another cell follows in the row, or another row in the table.
     fn has_next(&self, node: NodeId, display: Display) -> bool {
         let is_shown = |node: NodeId, wanted: &[Display]| self.styles.get(node).is_some_and(|style| wanted.contains(&style.layout.display));
+        let parent = self.tree[node].parent;
+        // In a table all else gets a row and a cell of its own.
+        let is_inside = parent.is_some_and(|parent| {
+            is_shown(
+                parent,
+                &[
+                    Display::Table,
+                    Display::InlineTable,
+                    Display::TableRow,
+                    Display::TableRowGroup,
+                    Display::TableHeaderGroup,
+                    Display::TableFooterGroup,
+                ],
+            )
+        });
+        let is_stray = |node: NodeId| match &self.tree[node].data {
+            Data::Element(_) => self.styles.get(node).is_some_and(|style| {
+                !matches!(style.layout.position, Position::Absolute | Position::Fixed)
+                    && !matches!(style.layout.display, Display::None | Display::TableCaption)
+                    && !matches!(style.layout.display, Display::TableColumn | Display::TableColumnGroup)
+            }),
+            _ => self.texts.get(&node).is_some_and(|text| !text.trim().is_empty()),
+        };
         let mut at = self.tree[node].next;
         while let Some(next) = at {
+            if is_inside && is_stray(next) {
+                return true;
+            }
             if is_shown(next, &[display, Display::TableRowGroup, Display::TableHeaderGroup, Display::TableFooterGroup]) {
                 return true;
             }
             at = self.tree[next].next;
         }
-        let parent = self.tree[node].parent;
         display == Display::TableRow
             && parent.is_some_and(|parent| is_shown(parent, &[Display::TableRowGroup, Display::TableHeaderGroup, Display::TableFooterGroup]) && self.has_next(parent, display))
     }
