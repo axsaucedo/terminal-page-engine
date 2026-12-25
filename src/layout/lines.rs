@@ -373,13 +373,15 @@ impl Work<'_> {
                         if c == '\n' {
                             let last = line.pieces.len() - 1;
                             line.pieces[last].to = i + 1;
-                            line.pieces[last].width = content.width(piece.0, i);
+                            if i == from || !is_tab(text[i - 1]) {
+                                line.pieces[last].width = content.width(piece.0, i);
+                            }
                             line.next = if i + 1 == item.to {
                                 after_closes(items, &mut line.pieces, index + 1, widths)
                             } else {
                                 Place { item: index, at: i + 1 }
                             };
-                            return self.finished(content, line);
+                            return self.finished(content, line, for_width && room < f32::INFINITY);
                         }
                         if point.is_some() && breaks[i] {
                             best = point;
@@ -444,11 +446,11 @@ impl Work<'_> {
             }
             index += 1;
         }
-        self.finished(content, line)
+        self.finished(content, line, for_width && room < f32::INFINITY)
     }
 
     /// Takes the spaces at the end away, and adds up what is left.
-    fn finished(&self, content: &Content, mut line: Line) -> Line {
+    fn finished(&self, content: &Content, mut line: Line, is_least: bool) -> Line {
         let (mut hanging, mut has_folded) = (0.0, false);
         for piece in line.pieces.iter_mut().rev() {
             let item = &content.items[piece.item];
@@ -473,9 +475,9 @@ impl Work<'_> {
             while to > piece.from && hangs(content.text[to - 1], style) {
                 to -= 1;
             }
-            // At the end of a text these spaces count, and before a line that goes on they do not.
+            // At the end of a text these spaces count, and before a line that goes on or for the least width they do not.
             has_folded |= kept < end;
-            if to < kept && !has_folded && style.text.text_wrap_mode == TextWrapMode::Wrap && !line.is_ended {
+            if to < kept && !has_folded && style.text.text_wrap_mode == TextWrapMode::Wrap && (is_least || !line.is_ended) {
                 hanging += piece.width - if is_tab(content.text[piece.from]) { 0.0 } else { content.width(piece.from, to) };
             }
             if kept > piece.from || old == piece.from && piece.width > 0.0 {
