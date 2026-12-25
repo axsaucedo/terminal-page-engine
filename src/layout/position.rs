@@ -90,8 +90,8 @@ struct Line {
     is_scrolled: bool,
     /// Whether lines run along it in the box that holds it.
     is_inline: bool,
-    /// Whether a box that has only its point keeps to the start once it is too large. Chromium takes the word for it along the axes of the box
-    /// that holds it, also where the point was found along others.
+    /// Whether a box that has only its point keeps to the start once it is too large. Chromium takes justify-self for it along the lines of the box
+    /// itself, also where the point was found along others.
     is_safe: bool,
 }
 
@@ -157,7 +157,8 @@ impl Line {
             return (at(if self.is_safe && free < 0.0 { first } else { self.edge }), margins);
         };
         let place = if free < 0.0 && is_safe != Some(false) {
-            // The box is kept inside of what holds it and of its room, as far as it fits.
+            // The box is kept inside of what holds it and of its room, as far as it fits. The open tests of css-align ask that of a safe box too,
+            // where Chromium leaves it at the start.
             let wanted = at(if is_safe.is_some() { first } else { edge });
             let (mut least, mut most) = (self.start.min(0.0), self.around - self.end.min(0.0));
             if self.is_scrolled {
@@ -274,12 +275,12 @@ impl Work<'_> {
             ..Line::default()
         };
         let insets_of = |start, end, around| [inset(start, Some(around)), inset(end, Some(around))];
-        let inline = line(around.inline, against.inline, !is_across, words.inline).cut(
+        let inline = line(around.inline, against.inline, !is_across, style.flex.justify_self).cut(
             insets_of(insets.inline_start, insets.inline_end, around.inline),
             point.inline,
             edges.inline,
         );
-        let block = line(around.block, against.block, is_across, words.block).cut(
+        let block = line(around.block, against.block, is_across, style.flex.align_self).cut(
             insets_of(insets.block_start, insets.block_end, around.block),
             point.block,
             edges.block,

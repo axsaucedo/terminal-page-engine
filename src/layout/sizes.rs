@@ -156,6 +156,8 @@ impl Work<'_> {
         let most_size = word(self, most);
         let scrolls = boxes.boxes[id].scrolled;
         let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
+        // Chromium asks this of an absolute box also if its width is given.
+        let is_loose = is_loose || super::tree::is_away(style);
         if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));

@@ -7,6 +7,7 @@ use super::{Layout, Placed, scrolls};
 use crate::parse::tree::{NodeId, Tree};
 use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
 use crate::style::values::Length;
+use std::collections::HashSet;
 
 /// What an element became on the page, in pixels from the top left of the document.
 #[derive(Clone, Debug, Default)]
@@ -40,6 +41,8 @@ struct Spot<'a> {
     moved: (f64, f64),
     size: (f32, f32),
     own: Option<Matrix>,
+    /// The box around it whose perspective it is seen in. It is that of the parent element, also where the box is placed in another one.
+    eye: Option<usize>,
     extent: Extent,
 }
 
@@ -144,6 +147,12 @@ fn seen(spot: &Spot) -> Rect {
     out
 }
 
+/// Which margins are auto: top, right, bottom and left.
+fn autos(style: &Computed) -> [bool; 4] {
+    let l = &style.layout;
+    [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|margin| *margin == Auto::Auto)
+}
+
 fn wide((x, y): (f32, f32)) -> (f64, f64) {
     (x as f64, y as f64)
 }
@@ -184,8 +193,20 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
             moved: wide((at.0 - still.0, at.1 - still.1)),
             size,
             own: if boxed.kind == Kind::Inline { None } else { transform::of(&boxed.style, size) },
+            eye: None,
             extent: Extent::new(&placed.layout, own),
         });
+    }
+    let has_box: HashSet<NodeId> = boxes.boxes.iter().filter_map(|boxed| boxed.node).collect();
+    for i in 0..spots.len() {
+        let node = boxes.boxes[spots[i].placed.id].node.filter(|_| spots[i].own.is_some());
+        let above = |node: NodeId| std::iter::successors(tree[node].parent, |node| tree[*node].parent);
+        // An element with display: contents has no box, and its children are seen as those of its parent.
+        if let Some(parent) = node.and_then(|node| above(node).find(|node| has_box.contains(node))) {
+            let around = std::iter::successors(spots[i].parent, |i| spots[*i].parent);
+            let eye = around.into_iter().find(|i| boxes.boxes[spots[*i].placed.id].node == Some(parent));
+            spots[i].eye = eye.filter(|i| spots[*i].style.paint.perspective.is_some());
+        }
     }
     // From the inside out: how far each box reaches.
     let mut page = Extent::new(window, flow);
@@ -196,7 +217,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         }
         let spot = &spots[i];
         let mut rect = seen(spot);
-        let depth = spot.parent.and_then(|parent| transform::depth(spots[parent].style, spots[parent].size));
+        let depth = spot.eye.and_then(|eye| transform::depth(spots[eye].style, spots[eye].size));
         if let Some(own) = spot.own {
             // Chromium takes the eye of the parent here as if the box stood at the start of the parent. The rectangles are right.
             rect = depth.map_or(own, |depth| depth.after(own)).rect(rect).moved(spot.at.0, spot.at.1).snapped();
@@ -210,8 +231,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
             // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
             let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
             let height = if is_vertical { whole.width() } else { whole.height() };
-            let l = &spot.style.layout;
-            let is_auto = [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|m| *m == Auto::Auto);
+            let is_auto = autos(spot.style);
             let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
             in_flow = Some(whole.grown(std::array::from_fn(|side| {
                 let is_across = (side % 2 == 0) != is_vertical;
@@ -259,10 +279,10 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         }
         if let Some(own) = spot.own {
             let mut own = Matrix::shift(place.x, place.y, 0.0).after(own).after(Matrix::shift(-place.x, -place.y, 0.0));
-            if let Some(parent) = spot.parent
-                && let Some(depth) = transform::depth(spots[parent].style, spots[parent].size)
+            if let Some(eye) = spot.eye
+                && let Some(depth) = transform::depth(spots[eye].style, spots[eye].size)
             {
-                own = depth.around(places[parent].x, places[parent].y, 0.0).after(own);
+                own = depth.around(places[eye].x, places[eye].y, 0.0).after(own);
             }
             place.all = Some(place.all.map_or(own, |all| all.after(own)));
         }
@@ -346,7 +366,9 @@ fn stick(spot: &Spot, place: &Place, spots: &[Spot], places: &[Place], page: Rec
         Auto::Is(length) => Some(length.resolve(of as f32) as f64),
     };
     let own = Rect::new(place.x, place.y, spot.size.0 as f64, spot.size.1 as f64);
-    let [top, right, bottom, left] = spot.placed.margin.map(|side| side as f64);
+    // An auto margin keeps no distance.
+    let (margin, is_auto) = (spot.placed.margin, autos(spot.style));
+    let [top, right, bottom, left] = std::array::from_fn(|i| if is_auto[i] { 0.0 } else { margin[i] as f64 });
     let x = [inset(&l.left, room.width()), inset(&l.right, room.width())];
     let y = [inset(&l.top, room.height()), inset(&l.bottom, room.height())];
     (
