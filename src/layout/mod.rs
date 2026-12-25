@@ -10,6 +10,7 @@ mod lines;
 pub mod place;
 mod position;
 mod sizes;
+mod table;
 mod transform;
 pub mod tree;
 
@@ -17,11 +18,11 @@ use crate::parse::names as n;
 use crate::parse::tree::{Quirks, Tree};
 use crate::style::Styles;
 use crate::style::font::Fonts;
-use crate::style::properties::{Auto, Computed, Overflow, Px, WritingMode};
+use crate::style::properties::{Auto, Computed, Display, Overflow, Px, WritingMode};
 use crate::style::values::Length;
 use geometry::{Axes, Flow, Sides};
 use position::Waiting;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tree::{BoxId, BoxTree, Kind};
 
@@ -48,6 +49,8 @@ pub struct Space {
     pub is_loose: bool,
     /// What percentages in the box are of, where that is not the settled height.
     pub whole: Option<f32>,
+    /// How far the content of a cell is moved down, so that its first line stands on that of its row.
+    pub shift: f32,
     pub parent: WritingMode,
 }
 
@@ -137,17 +140,26 @@ pub struct Work<'a> {
     pub fonts: &'a Fonts,
     pub calls: usize,
     most_calls: usize,
-    kept: HashMap<(BoxId, [u32; 9]), Rc<Layout>>,
+    kept: HashMap<(BoxId, [u32; 10]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
     widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
+    grids: HashMap<BoxId, Rc<table::Grid>>,
+    tracks: HashMap<BoxId, Rc<Vec<table::Track>>>,
+    /// Of table::standing.
+    wide: HashSet<BoxId>,
+    short: HashSet<BoxId>,
+    /// The borders of tables and cells that share them.
+    borders: HashMap<BoxId, [f32; 4]>,
 }
 
 /// The layout of the window, with the root element in it. The view is its width and height.
 pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree, Flow, Layout), String> {
-    let boxes = tree::build(tree, styles);
+    let mut boxes = tree::build(tree, styles);
     if boxes.boxes.len() > tree::MOST_BOXES {
         return Err(format!("too much work: more than {} boxes", tree::MOST_BOXES));
     }
+    let (grids, borders) = table::grids(tree, &mut boxes);
+    let [wide, short] = table::standing(&boxes);
     let Some(root) = boxes.root else { return Ok((boxes, Flow::ROOT, Layout::default())) };
     let flow = Flow::of(&boxes.boxes[root].style);
     let view = Axes::new(view.0, view.1).turned(flow.is_vertical());
@@ -161,6 +173,11 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),
         widths: HashMap::new(),
+        grids,
+        wide,
+        short,
+        tracks: HashMap::new(),
+        borders,
     };
     let window = work.window(root, flow);
     if work.is_over() {
@@ -196,7 +213,14 @@ impl Work<'_> {
         }
         let frame = self.frame(id, space);
         let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, &frame));
-        let layout = self.boxed(id, space, &frame, inline, None).layout;
+        let layout = match self.boxes.boxes[id].kind {
+            Kind::Table => {
+                // No table is narrower than its columns.
+                let least = self.content_size(id, space, &frame, false);
+                self.table(id, space, &frame, inline.max(least))
+            }
+            _ => self.boxed(id, space, &frame, inline, None).layout,
+        };
         self.kept.insert(key, layout.clone());
         layout
     }
@@ -208,8 +232,8 @@ impl Work<'_> {
             Kind::Lines => self.lines(id, inner, open),
             Kind::Replaced(_) => block::Content::default(),
             Kind::Flex => self.flex(id, inner),
-            // STAND-IN for the phases 6b and 7a: tables and grids are blocks below each other.
-            Kind::Grid | Kind::Table => self.blocks(&boxed.children, Some(id), inner, open),
+            // STAND-IN for phase 7a: grids are blocks below each other.
+            Kind::Grid => self.blocks(&boxed.children, Some(id), inner, open),
             _ => self.blocks(&boxed.children, Some(id), inner, open),
         }
     }
@@ -230,15 +254,20 @@ impl Work<'_> {
         let basis =
             if is_vertical(space.parent) == flow.is_vertical() { space.basis.inline } else { space.basis.block };
         let resolve = |length: &Length| length.resolve(basis.unwrap_or(0.0));
+        let shared = self.borders.get(&id);
+        let is_cell = style.layout.display == Display::TableCell && !matches!(self.boxes.boxes[id].kind, Kind::Replaced(_));
         let (l, b) = (&style.layout, &style.border);
         let margin = [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|margin| match margin {
-            Auto::Is(length) => resolve(length),
-            Auto::Auto => 0.0,
+            Auto::Is(length) if !is_cell => resolve(length),
+            _ => 0.0,
         });
         let padding = [&l.padding_top, &l.padding_right, &l.padding_bottom, &l.padding_left].map(resolve);
         let border = [b.border_top_width, b.border_right_width, b.border_bottom_width, b.border_left_width]
             .map(|Px(width)| width);
-        let edge = flow.sides(std::array::from_fn(|i| border[i] + padding[i]));
+        let border = shared.copied().unwrap_or(border);
+        // A table whose borders are those of its cells has no room between them.
+        let is_tight = shared.is_some() && !is_cell;
+        let edge = flow.sides(std::array::from_fn(|i| border[i] + if is_tight { 0.0 } else { padding[i] }));
         Frame { margin: flow.sides(margin), border, padding, edge }
     }
 
@@ -250,6 +279,20 @@ impl Work<'_> {
 }
 
 impl Space {
+    /// Nothing is known around the box.
+    pub fn unknown(parent: WritingMode) -> Space {
+        Space {
+            available: Axes::new(Available::Max, Available::Max),
+            forced: Axes::default(),
+            stretch: Axes::default(),
+            basis: Axes::default(),
+            is_loose: false,
+            whole: None,
+            shift: 0.0,
+            parent,
+        }
+    }
+
     /// The same space seen from a box that runs across the one it was made for.
     pub fn turned(self, is_across: bool) -> Space {
         Space {
@@ -261,7 +304,7 @@ impl Space {
         }
     }
 
-    fn key(&self) -> [u32; 9] {
+    fn key(&self) -> [u32; 10] {
         // Bit patterns of numbers that no length is.
         let available = |available| match available {
             Available::Length(length) => f32::to_bits(length),
@@ -276,6 +319,7 @@ impl Space {
             bits(self.basis.inline),
             bits(self.basis.block),
             bits(self.whole),
+            self.shift.to_bits(),
             self.parent as u32,
             self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]
