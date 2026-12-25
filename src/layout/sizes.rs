@@ -320,7 +320,7 @@ impl Work<'_> {
         }
         let block = self.block_size(id, space, frame, None, None);
         let block = block.map(|block| (block - frame.edge.block()).max(0.0));
-        let basis = block.or_else(|| self.passed_basis(id, space));
+        let basis = block.filter(|_| !space.is_loose).or_else(|| self.passed_basis(id, space));
         let most = self.most_block(id, space, frame).map(|most| (most - frame.edge.block()).max(0.0));
         let key = (id, is_widest, bits(block), bits(basis), bits(most));
         if let Some(known) = self.widths.get(&key) {
@@ -375,7 +375,7 @@ impl Work<'_> {
         let space = Space {
             available: Axes::new(
                 if is_widest { Available::Max } else { Available::Min },
-                block.or(around).map_or(Available::Max, Available::Length),
+                block.filter(|_| basis.is_some()).or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
             stretch: Axes::default(),

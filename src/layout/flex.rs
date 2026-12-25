@@ -46,10 +46,12 @@ struct Item {
     is_stretched: bool,
     /// Which of its size across, the least and the most of it are the word that fills the line.
     fills: [bool; 3],
-    /// Whether percentages in it are of its main size.
-    is_definite: bool,
+    /// Whether percentages in it are of its main size, and of its size across.
+    is_definite: Axes<bool>,
     grow: f32,
     shrink: f32,
+    /// The main size that its style gives in lengths.
+    asked: Option<f32>,
     /// The main size to start from, and the same within its limits.
     base: f32,
     hypothetical: f32,
@@ -305,33 +307,42 @@ impl Work<'_> {
             *(if is_along { &mut space.forced.block } else { &mut space.forced.inline }) = known;
         }
         let basis = if style.flex.flex_basis == Size::Auto { main_size } else { &style.flex.flex_basis };
+        // What the content asks for down a column does not hang on the height that the item has by its style.
+        let along = Space { is_loose: !is_along && !is_across, ..space };
         let is_length = |size: &Size| matches!(size, Size::Length(_));
-        let base = self.resolved(id, &space, &frame, basis, is_along);
-        let is_definite = c.is_definite.inline || is_length(basis) && base.is_some();
+        let base = self.resolved(id, &along, &frame, basis, is_along);
         // With a ratio the size across, or its limits, count for the content too.
         let known_ratio = known.and_then(|known| self.by_ratio(id, &frame, known, is_along));
         let ratio_limits = (
             self.by_ratio(id, &frame, least, is_along).unwrap_or(0.0),
             self.by_ratio(id, &frame, most, is_along).unwrap_or(f32::INFINITY),
         );
+        let is_definite = c.is_definite.inline || is_length(basis) && base.is_some() || known_ratio.is_some();
         let base = match base.or(known_ratio) {
             Some(base) if is_length(basis) => base,
             Some(base) => clamp(base, ratio_limits),
             _ if is_along => clamp(self.content_size(id, &space, &frame, true), ratio_limits),
-            _ => self.natural_block(id, &space, &frame),
+            _ => self.natural_block(id, &along, &frame),
         }
         .max(edges.inline);
-        let most = self.resolved(id, &space, &frame, main_most, is_along).unwrap_or(f32::INFINITY);
+        let most = self.resolved(id, &along, &frame, main_most, is_along).unwrap_or(f32::INFINITY);
         let least = match main_least {
             Size::Auto if scrolls(style) => 0.0,
             Size::Auto => {
-                let content = clamp(self.least_content(id, &space, &frame, is_along), ratio_limits);
-                let content = known_ratio.map_or(content, |by_ratio| by_ratio.max(content));
-                let given = self.resolved(id, &space, &frame, main_size, is_along);
+                let content = self.least_content(id, &space, &frame, is_along);
+                let content = match known_ratio {
+                    Some(by_ratio) if is_along => by_ratio.max(content),
+                    Some(by_ratio) => by_ratio.max(content).min(ratio_limits.1),
+                    None if !is_along && self.has_ratio(id) => {
+                        clamp(content, ratio_limits).max(self.natural_block(id, &along, &frame))
+                    }
+                    None => clamp(content, ratio_limits),
+                };
+                let given = self.resolved(id, &along, &frame, main_size, is_along);
                 let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
                 given.map_or(content, |given| given.min(content)).min(most)
             }
-            least => self.resolved(id, &space, &frame, least, is_along).unwrap_or(0.0),
+            least => self.resolved(id, &along, &frame, least, is_along).unwrap_or(0.0),
         }
         .max(edges.inline);
         let limits = Axes::new((least, most), cross_limits);
@@ -348,9 +359,10 @@ impl Work<'_> {
             align,
             is_stretched,
             fills,
-            is_definite,
+            is_definite: Axes::new(is_definite, is_stretched || is_length(cross_size)),
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
+            asked: if is_length(main_size) { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
             base,
             hypothetical,
             is_open: false,
@@ -367,7 +379,7 @@ impl Work<'_> {
             return self.content_size(id, space, frame, false);
         }
         if Flow::of(self.style(id)).is_vertical() != is_vertical(space.parent) {
-            return self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).size.block;
+            return self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).natural;
         }
         self.content_block(id, space)
     }
@@ -375,7 +387,15 @@ impl Work<'_> {
     /// Lays an item out with its main size, and with this size across if it is settled.
     fn lay_item(&mut self, item: &Item, cross: Option<f32>) -> Rc<Layout> {
         let forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
-        let is_loose = !item.is_along && !item.is_definite;
+        let mut is_loose = !item.is_definite.turned(!item.is_along).block && forced.block.is_some();
+        if !item.is_along && !is_loose {
+            // What was measured stays as it is, unless the size changes or something in the item hangs on it.
+            let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
+            let measured = self.lay(item.id, &measured);
+            let main = Some(item.size.inline);
+            let has_part = || measured.children.iter().any(|child| self.is_part(item.own, child));
+            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
+        }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
 
@@ -384,9 +404,9 @@ impl Work<'_> {
         let free = main - c.length_of(items, |item| item.size.inline);
         let autos = items.iter().map(|item| item.auto.inline_start as usize + item.auto.inline_end as usize).sum();
         let mut offsets = vec![0.0; items.len()];
-        if autos == 0 {
+        if autos == 0 || free <= 0.0 {
             offsets = c.spread(c.style.flex.justify_content, free, items.len(), true);
-        } else if free > 0.0 {
+        } else {
             let mut seen = 0;
             for item in items.iter_mut() {
                 for (is_auto, margin) in [
@@ -518,7 +538,6 @@ impl Container<'_> {
         let margin = &mut item.margin;
         match (item.auto.block_start, item.auto.block_end) {
             (false, false) => {}
-            // What does not fit sticks out at the end of the box, also if the lines stack in reverse.
             // What does not fit sticks out at the end, and the margins stay 0.
             _ if free < 0.0 => {}
             (true, true) => {

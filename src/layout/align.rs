@@ -77,13 +77,12 @@ pub fn baseline(layout: &Layout, own: Flow, around: Flow, is_inline: bool, is_la
         let line = layout.baselines[is_last as usize].unwrap_or(edge_line(around, own.mode, size));
         (size, line, own.far().block != far)
     } else {
-        // Such a box is seen as if its lines stacked the way the axis runs.
-        let mode = match () {
-            _ if !is_inline => around.mode,
-            _ if far => WritingMode::VerticalRl,
-            _ => WritingMode::VerticalLr,
-        };
-        (layout.size.inline, edge_line(around, mode, layout.size.inline), is_inline && around.is_vertical() && far)
+        let size = layout.size.inline;
+        // Such a box is seen as if its lines ran across the axis and stood on the side that the letters of the box around it have below them.
+        match around.mode {
+            WritingMode::HorizontalTb if is_inline => (size, if far { size } else { 0.0 }, false),
+            mode => (size, edge_line(around, mode, size), is_inline && (mode == WritingMode::SidewaysLr) != far),
+        }
     };
     (is_against != is_last, if is_last { size - from_start } else { from_start })
 }

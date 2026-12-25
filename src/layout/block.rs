@@ -6,7 +6,7 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign};
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, FlexDirection, Size, TextAlign};
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
@@ -137,7 +137,9 @@ impl Work<'_> {
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
-        let hangs = content.children.iter().any(|child| self.hangs(id, child));
+        let gap = &self.style(id).flex.row_gap.0;
+        let hangs = is_flex && !matches!(gap, None | Some(Length::Px(_)))
+            || content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -159,14 +161,23 @@ impl Work<'_> {
         Flowed { layout: Rc::new(layout), rise, is_through, open }
     }
 
-    /// Whether a child is a part of the height of its parent, or takes a width from it through a ratio.
+    /// Whether a box has to be laid out again once its height is settled, because this child takes a size from that height.
     fn hangs(&self, around: BoxId, child: &Placed) -> bool {
-        let (style, around) = (self.style(child.id), &self.boxes.boxes[around]);
-        let is_across = Flow::of(style).is_across(Flow::of(&around.style));
-        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
-        let is_flex = around.kind == Kind::Flex;
-        asked(style).turned(is_across).block.into_iter().any(is_part)
+        let style = self.style(around);
+        let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
+        // Down a column the items share the height out.
+        let is_column = is_flex && matches!(style.flex.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse);
+        let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
+        is_column
+            || (is_flex || !is_across) && self.is_part(Flow::of(style), child)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id))
+    }
+
+    /// Whether the style of a child asks for a part of the height of its parent.
+    pub fn is_part(&self, around: Flow, child: &Placed) -> bool {
+        let style = self.style(child.id);
+        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
+        asked(style).turned(Flow::of(style).is_across(around)).block.into_iter().any(is_part)
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.
@@ -324,7 +335,7 @@ impl Work<'_> {
         Space {
             available: Axes::new(
                 Available::Length(inner.inline),
-                inner.block.or(around).map_or(Available::Max, Available::Length),
+                inner.block.filter(|_| inner.basis.is_some()).or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
