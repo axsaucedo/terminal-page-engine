@@ -859,7 +859,8 @@ impl Work<'_> {
             }
         }
         spans.sort_by(|(one, a), (other, b)| {
-            (one.rows.len(), one.rows.start).cmp(&(other.rows.len(), other.rows.start)).then(b.total_cmp(a))
+            // Those inside others come first.
+            one.rows.end.cmp(&other.rows.end).then(other.rows.start.cmp(&one.rows.start)).then(b.total_cmp(a))
         });
         let sum = |heights: &[Height], rows: &Range<usize>| {
             heights[rows.clone()].iter().map(|row| row.size).sum::<f32>()
