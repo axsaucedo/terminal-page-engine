@@ -223,7 +223,7 @@ impl Work<'_> {
             let align = c.edge(self.item_align(id, &c).word, own, false).unwrap_or_default();
             let edge = Axes::new(justify.flipped(c.flipped.inline), align.flipped(c.flipped.block));
             let at = Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)).turned(!c.is_row);
-            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row) });
+            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row), area: None });
         }
         out
     }

@@ -5,6 +5,7 @@ mod align;
 mod block;
 mod flex;
 pub mod geometry;
+mod grid;
 pub mod inline;
 mod lines;
 pub mod place;
@@ -62,6 +63,8 @@ pub struct Layout {
     pub baselines: [Option<f32>; 2],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
+    /// From its content to the end of the tracks in it, if it is a grid.
+    pub tracks: Axes<f32>,
     /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
     pub hangs: bool,
     /// The height that the content asks for, with border and padding, whatever the style and the parent say.
@@ -232,8 +235,7 @@ impl Work<'_> {
             Kind::Lines => self.lines(id, inner, open),
             Kind::Replaced(_) => block::Content::default(),
             Kind::Flex => self.flex(id, inner),
-            // STAND-IN for phase 7a: grids are blocks below each other.
-            Kind::Grid => self.blocks(&boxed.children, Some(id), inner, open),
+            Kind::Grid => self.lay_grid(id, inner),
             _ => self.blocks(&boxed.children, Some(id), inner, open),
         }
     }

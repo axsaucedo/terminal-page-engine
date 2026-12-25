@@ -46,6 +46,8 @@ pub struct Content {
     pub children: Vec<Placed>,
     pub waiting: Vec<Waiting>,
     pub baselines: [Option<f32>; 2],
+    /// Along the lines and down to the end of the tracks of a grid.
+    pub tracks: Axes<f32>,
 }
 
 /// A block and what its margins do to its neighbours.
@@ -127,15 +129,15 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
         };
-        let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
-        let shift = if is_flex { 0.0 } else { self.content_shift(id, space, block - edge.block() - reach.max(0.0)) };
+        let has_items = matches!(self.boxes.boxes[id].kind, Kind::Flex | Kind::Grid);
+        let shift = if has_items { 0.0 } else { self.content_shift(id, space, block - edge.block() - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
         let gap = &self.style(id).flex.row_gap.0;
-        let hangs = is_flex && !matches!(gap, None | Some(Length::Px(_)))
+        let hangs = has_items && !matches!(gap, None | Some(Length::Px(_)))
             || content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
@@ -146,8 +148,9 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            // How far the items of a flexbox reach is seen from where they stand, because they can run in reverse.
-            reach: edge.block_start + if is_flex { 0.0 } else { shift + reach },
+            // How far items reach is seen from where they stand, because they can run in reverse.
+            reach: edge.block_start + if has_items { 0.0 } else { shift + reach },
+            tracks: content.tracks,
             hangs,
             natural: asked,
             children: content.children,
@@ -162,7 +165,7 @@ impl Work<'_> {
     /// Whether a box has to be laid out again once its height is settled, because this child takes a size from that height.
     fn hangs(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(around);
-        let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
+        let is_flex = matches!(self.boxes.boxes[around].kind, Kind::Flex | Kind::Grid);
         let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
         (is_flex || !is_across) && self.is_part(around, child)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.fills(Flow::of(style), child))
@@ -207,10 +210,6 @@ impl Work<'_> {
     /// What justify-self says of a block, or justify-items of the box around it.
     fn justified(&self, id: BoxId, around: Option<&Computed>) -> Align {
         let own = self.style(id).flex.justify_self;
-        // The items of a grid have an area of their own for it.
-        if self.style(id).layout.is_item {
-            return Align::NORMAL;
-        }
         if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own }
     }
 
@@ -218,10 +217,6 @@ impl Work<'_> {
     fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
-        // STAND-IN for phase 7a: the items of a grid stand in their areas.
-        if around.is_some_and(|around| around.layout.blockifies) {
-            return (0.0, Axes::default());
-        }
         if !is_inline_level(style.layout.own_display) {
             let across = edge(style.flex.align_self.word, inner.flow, own, false).unwrap_or_default();
             let along = edge(self.justified(id, around).word, inner.flow, own, true).unwrap_or_default();
@@ -266,7 +261,7 @@ impl Work<'_> {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
-                out.waiting.push(Waiting { id, offset, edge });
+                out.waiting.push(Waiting { id, offset, edge, area: None });
                 continue;
             }
             let own = Flow::of(self.style(id));

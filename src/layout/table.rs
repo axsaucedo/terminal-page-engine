@@ -991,7 +991,7 @@ impl Work<'_> {
             content.children.push(placed(column.id, offset, Axes::default(), layout));
         }
         let mut baselines = [None, None];
-        let waits = |id: BoxId, offset: Axes<f32>| Waiting { id, offset, edge: Axes::new(Edge::Start, Edge::Start) };
+        let waits = |id: BoxId, offset: Axes<f32>| Waiting { id, offset, edge: Axes::new(Edge::Start, Edge::Start), area: None };
         let mut cells = grid.cells.iter().zip(&asked_by);
         for group in &grid.groups {
             let (group_top, group_height) = down.span(&group.rows);
@@ -1048,6 +1048,7 @@ impl Work<'_> {
             size: Axes::new(inline, whole),
             baselines,
             reach: whole,
+            tracks: Axes::default(),
             hangs: true,
             natural: natural + captions[0] + captions[1],
             children: content.children,

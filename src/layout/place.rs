@@ -94,6 +94,13 @@ impl Extent {
             .grown(std::array::from_fn(|i| -(layout.border[i] + layout.padding[i]) as f64));
         let mut inside = self.flow.map_or(start, |flow| flow.around_both(start));
         let (x, y) = (reach.0 as f64, reach.1 as f64);
+        if layout.tracks != Axes::default() {
+            // The tracks of a grid count too, whatever stands in them.
+            let edge = flow.sides(std::array::from_fn(|i| layout.border[i] + layout.padding[i]));
+            let tracks = flow.size(Axes::new(layout.tracks.inline.max(0.0), layout.tracks.block.max(0.0)));
+            let (left, top) = flow.place(Axes::new(edge.inline_start, edge.block_start), tracks, size);
+            inside = inside.around_both(Rect::new(left as f64, top as f64, tracks.0 as f64, tracks.1 as f64));
+        }
         if has_items {
         } else if flow.is_vertical() {
             (inside.left, inside.right) =
@@ -236,7 +243,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
     let mut page = Extent::new(window, flow, Axes::default());
     for i in (0..spots.len()).rev() {
         if scrolls(spots[i].style) {
-            let (layout, flow, has_items) = (&spots[i].placed.layout, spots[i].flow, spots[i].kind == Kind::Flex);
+            let (layout, flow, has_items) = (&spots[i].placed.layout, spots[i].flow, matches!(spots[i].kind, Kind::Flex | Kind::Grid));
             spots[i].extent.close(layout, flow, has_items);
         }
         let spot = &spots[i];

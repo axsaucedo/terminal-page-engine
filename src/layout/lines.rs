@@ -578,7 +578,7 @@ impl Work<'_> {
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
-                    out.waiting.push(Waiting { id: item.id, offset, edge: Axes::default() });
+                    out.waiting.push(Waiting { id: item.id, offset, edge: Axes::default(), area: None });
                 }
                 Part::Chance => is_there = true,
                 Part::Text | Part::Break | Part::Atomic => {

@@ -344,7 +344,7 @@ impl Work<'_> {
         self.calls += 1;
         let widest = match self.boxes.boxes[id].kind {
             Kind::Lines => self.width_of_lines(id, [block, basis], is_widest),
-            Kind::Flex => {
+            Kind::Flex | Kind::Grid => {
                 let inner = Inner {
                     flow: Flow::of(self.style(id)),
                     origin: Axes::default(),
@@ -356,10 +356,19 @@ impl Work<'_> {
                     grows: false,
                     joins: (false, false),
                 };
-                self.width_of_flex(id, &inner, is_widest)
+                if self.boxes.boxes[id].kind == Kind::Flex {
+                    self.width_of_flex(id, &inner, is_widest)
+                } else {
+                    let [size, least, most] = asked(self.style(id)).inline.map(|size| {
+                        let is_border = self.style(id).layout.box_sizing == BoxSizing::BorderBox;
+                        length(size, space.basis.inline).map(|size| if is_border { (size - edge).max(0.0) } else { size })
+                    });
+                    let least = least.unwrap_or(0.0);
+                    let most = size.map_or(most, |size| Some(size.min(most.unwrap_or(f32::INFINITY))));
+                    self.width_of_grid(id, &inner, (most.map(|most| most.max(least)), least), is_widest)
+                }
             }
             Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
-            // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
         self.widths.insert(key, widest);
