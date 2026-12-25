@@ -332,7 +332,7 @@ make -C page-engine test SETS=tokens,tree
 
 ### 20. The score of the layout
 
-8,435 published layout checks. `make -C page-engine score` counts and does not fail.
+8,435 published layout checks. `make -C page-engine score` counts and does not fail. It keeps its last results, so it answers at once here. It runs a set again only after the program or the suite changes.
 
 ```sh
 make -C page-engine score SETS=tokens,tree,url,layout
