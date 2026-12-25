@@ -50,7 +50,7 @@ DOCUMENTS = {"app": APP, "toolbar": TOOLBAR, "dialog": DIALOG, "form": FORM, "ho
 
 def documents(listed):
     for name, text in listed.items():
-        for n in range(3):
+        for n in range(3 if "px" in text else 1):  # an old page has no length in a style that could be changed
             for width in 1000, 640, 375:
                 add("real", f"{name}, {f'change {n}' if n else 'as written'}, {width} wide", changed(text, f"{name}{n}") if n else text, (width, 800))
 
