@@ -297,7 +297,7 @@ make -C page-engine compare PAGE=.github/adrs/001-page-engine/research/spikes/re
 
 *File: `docs/walkthrough/17-compare.svg`. A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
-- **Right:** `every box right`. The page is live, so the number of boxes may change. Both together take about 10 seconds. The page is saved in `tmp/saved`, so a second run judges the same bytes.
+- **Right:** `every box right`. Both together take about 10 seconds. The first run saves the web page in `tmp/saved`, and every later run judges that copy. It is there already, from 25 December. To judge the page as it is today, delete that folder first. The number of boxes may then change.
 - **Broken:** a list of boxes with what is wrong, such as `height +18`. Boxes that are only a part of a line of text are not counted.
 
 ### 18. The same question to Firefox
