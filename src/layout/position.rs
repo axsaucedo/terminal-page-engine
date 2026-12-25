@@ -211,7 +211,7 @@ impl Work<'_> {
         children: &mut Vec<Placed>,
     ) -> Vec<Waiting> {
         let mut rest = Vec::new();
-        while let Some(next) = waiting.pop() {
+        while let Some(mut next) = waiting.pop() {
             let found = self.boxes.boxes[next.id].holder;
             if found.map(|found| found.block) != holder || self.is_over() {
                 rest.push(next);
@@ -226,6 +226,8 @@ impl Work<'_> {
                 };
                 let (inline, block) = (cut(start.inline, size.inline, area.inline), cut(start.block, size.block, area.block));
                 (start, size) = (Axes::new(inline.0, block.0), Axes::new(inline.1, block.1));
+                // Without insets it stands in its area.
+                next.offset = start.plus(Axes::new(next.edge.inline.along(size.inline), next.edge.block.along(size.block)));
             }
             let offset = Axes::new(next.offset.inline - start.inline, next.offset.block - start.block);
             let mut placed = self.absolute(&Waiting { offset, ..next }, flow, size);

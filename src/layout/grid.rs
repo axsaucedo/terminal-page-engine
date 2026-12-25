@@ -7,7 +7,7 @@ use super::geometry::{Axes, Flow, Sides};
 use super::position::{Edge, Waiting, edge, moved};
 use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away};
-use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
+use super::{Available, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::style::properties::{
     Align, AlignWord, Areas, Auto, Breadth, Computed, Gap, GridLine, Size, Times, Track as Asked, TrackItem, Tracks,
 };
@@ -779,7 +779,15 @@ impl<'a> Work<'a> {
     }
 
     /// The least size that an item asks of the tracks in which it stands.
-    fn least_in(&mut self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>, tracks: &[Track]) -> f32 {
+    fn least_in(
+        &mut self,
+        grid: &Grid,
+        item: &Item,
+        is_inline: bool,
+        other: Option<f32>,
+        tracks: &[Track],
+        gap: f32,
+    ) -> f32 {
         let style = self.style(item.id);
         let sizes = asked(style).turned(item.is_across);
         let [size, least, _] = if is_inline { sizes.inline } else { sizes.block };
@@ -809,7 +817,11 @@ impl<'a> Work<'a> {
         if is_scrolled || !has_auto || tracks.len() > 1 && tracks.iter().any(|track| track.share().is_some()) {
             return nothing;
         }
-        self.asked_in(grid, item, is_inline, other, false)
+        // Tracks that cannot grow over a length hold back what the content asks for.
+        let own_most = |track: &Track| if let Most::Length(most) = track.most { Some(most) } else { None };
+        let most: Option<f32> = tracks.iter().map(own_most).sum();
+        let content = self.asked_in(grid, item, is_inline, other, false);
+        most.map_or(content, |most| content.min(most + gaps(tracks.len(), gap)).max(nothing))
     }
 
     /// The sizes of the tracks along one axis. The others are the sizes of the areas of the items across it.
@@ -969,18 +981,14 @@ impl<'a> Work<'a> {
                 }
                 let (item, other) = (&grid.items[at], others[at]);
                 let mut size = match need {
-                    Need::Least => self.least_in(grid, item, is_inline, other, own),
+                    Need::Least => self.least_in(grid, item, is_inline, other, own, room.gap),
                     need => self.asked_in(grid, item, is_inline, other, need == Need::MaxContent),
                 };
-                // Tracks that cannot grow over a length hold back what the content asks for.
+                // A limit holds back what the content asks for, but not the least size.
                 let firm: Option<f32> = own.iter().map(Track::firm).sum();
-                if let Some(firm) = firm.filter(|_| is_held || need == Need::Least) {
-                    let least = if is_held {
-                        self.least_in(grid, item, is_inline, other, own)
-                    } else {
-                        self.edges_in(grid, item, is_inline, other)
-                    };
-                    size = size.min((firm + gaps(own.len(), room.gap)).max(least));
+                if let Some(firm) = firm.filter(|_| is_held) {
+                    let least = self.least_in(grid, item, is_inline, other, own, room.gap);
+                    size = size.min(firm + gaps(own.len(), room.gap)).max(least);
                 }
                 let now =
                     |track: &Track| if is_limit && track.limit != f32::INFINITY { track.limit } else { track.size };
@@ -1056,14 +1064,6 @@ impl<'a> Work<'a> {
                 }
             }
         }
-    }
-
-    /// The margins, borders and paddings of an item along one axis.
-    fn edges_in(&self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>) -> f32 {
-        let other = other.map_or(Available::Max, Available::Length);
-        let space = self.space_in_area(grid, item, Axes::new(Available::Max, other).turned(!is_inline));
-        let Frame { edge, margin, .. } = self.frame(item.id, &space);
-        if is_inline != item.is_across { edge.inline() + margin.inline() } else { edge.block() + margin.block() }
     }
 
     /// Finds the room that items leave so that their baselines meet.
