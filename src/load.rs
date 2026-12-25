@@ -347,7 +347,10 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
     let (base, tree) = (document_base(page), &page.tree);
     let title = |node: NodeId| tree.attr(node, n::TITLE).unwrap_or("");
     // The first title names the set that counts. Sheets with another title are for a person to choose, and nobody does.
-    let mut preferred = "";
+    let is_alternate = |node: NodeId| {
+        let is_link = tree.element(node).is_some_and(|e| e.name == n::LINK);
+        is_link && tree.attr(node, n::REL).unwrap_or("").split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("alternate"))
+    };
     let mut wanted: Vec<NodeId> = Vec::new();
     for node in tree.descendants(DOCUMENT) {
         let Some(element) = tree.element(node) else { continue };
@@ -359,20 +362,16 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
         let is_link = element.ns == Ns::Html
             && element.name == n::LINK
             && word("stylesheet")
-            && !word("alternate")
             && tree.attr(node, n::DISABLED).is_none()
             && tree.attr(node, n::HREF).is_some_and(|href| !href.is_empty());
         let is_style = element.name == n::STYLE && element.ns != Ns::Math;
         if !is_css || !(is_link || is_style) {
             continue;
         }
-        if preferred.is_empty() {
-            preferred = title(node);
-        }
-        if title(node).is_empty() || title(node) == preferred {
-            wanted.push(node);
-        }
+        wanted.push(node);
     }
+    let preferred = wanted.iter().filter(|node| !is_alternate(**node)).map(|node| title(*node)).find(|title| !title.is_empty());
+    wanted.retain(|node| if title(*node).is_empty() { !is_alternate(*node) } else { Some(title(*node)) == preferred });
     let load = |node: NodeId| match tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK)) {
         Some(href) => {
             let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
