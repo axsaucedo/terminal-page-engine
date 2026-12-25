@@ -13,8 +13,9 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug)]
 struct Area {
     is_left: bool,
-    /// The end that lines keep away from.
+    /// The end that lines keep away from, and the other one.
     edge: f32,
+    back: f32,
     top: f32,
     bottom: f32,
     /// How far down the floats on the left and on the right reach, up to this one.
@@ -86,6 +87,25 @@ impl Floats {
         (left, if right == ends.1 { right.max(left) } else { right })
     }
 
+    /// Whether Chromium passes over the room at this height, whatever is to stand there between these ends. It keeps the room between two floats
+    /// as it was only if a float further down reaches into it, and else it takes the ends of that float for the room above it too.
+    pub fn is_lost(&self, top: f32, ends: (f32, f32)) -> bool {
+        let narrow = |(left, right): (f32, f32), area: &Area| if area.is_left { (left.max(area.edge), right) } else { (left, right.min(area.edge)) };
+        let beside = self.all.iter().filter(|area| area.bottom > top && area.top <= top);
+        let mut room = beside.fold((NOWHERE, f32::INFINITY), narrow);
+        let first = room;
+        let mut is_kept = false;
+        for area in self.all.iter().filter(|area| area.top > top && area.edge.is_finite()) {
+            let (left, right) = if area.is_left { (area.back, area.edge) } else { (area.edge, area.back) };
+            is_kept |= left <= room.1 && right >= room.0 && first.0 <= ends.1 && first.1 >= ends.0;
+            room = narrow(room, area);
+            if room.0 > room.1 {
+                return !is_kept;
+            }
+        }
+        false
+    }
+
     /// The next place further down where there may be more room.
     pub fn below(&self, top: f32) -> Option<f32> {
         self.all.iter().map(|area| area.bottom).filter(|bottom| *bottom > top).min_by(f32::total_cmp)
@@ -113,7 +133,8 @@ impl Floats {
             true => start + size.inline,
             false => start,
         };
-        self.all.push(Area { is_left, edge, top, bottom, lowest });
+        let back = if is_left { start } else { start + size.inline };
+        self.all.push(Area { is_left, edge, back, top, bottom, lowest });
         (start, top)
     }
 }

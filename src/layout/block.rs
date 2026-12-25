@@ -579,7 +579,7 @@ impl Work<'_> {
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
             let inside = last - first - before - after;
-            if !is_free && (size.inline > inside || inside < 0.0)
+            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, ends))
                 && let Some(below) = self.floats.below(top)
             {
                 (top, height) = (below, 0.0);
