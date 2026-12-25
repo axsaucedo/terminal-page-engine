@@ -1,4 +1,4 @@
-"""The pictures of WALKTHROUGH.md. Each comes from really running the program. Run it from the root of the repository.
+"""The pictures of WALKTHROUGH.md. Each comes from really running the program. Commands run in /, so they need whole paths.
 
   render.py terminal OUT.svg COLUMNS COMMAND   run each line of COMMAND in a pseudo-terminal and draw what it prints
   render.py boxes OUT.png PAGE WIDTH           the outlines of "page-engine boxes PAGE '*'" beside Chromium's screenshot
@@ -31,7 +31,7 @@ def run(command, columns):
     ours, theirs = pty.openpty()
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
     clean = {k: v for k, v in os.environ.items() if k != "PH_PANE"}
-    process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd=HERE, env=clean, start_new_session=True)
+    process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd="/", env=clean, start_new_session=True)
     os.close(theirs)
     out = b""
     while True:
