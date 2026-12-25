@@ -9,7 +9,7 @@ Every check names its source of truth: live Chromium at the same width, look.py 
 Pages with a ruler have one colour for each 16 pixels at the left edge, so a screen says exactly how far the page is scrolled.
 A check counts only if the program has opened a pane, so a program that is missing, or prints and ends, gets nothing there.
 """
-import argparse, base64, codecs, collections, fcntl, io, os, pty, re, select, shlex, shutil, signal, struct, subprocess, sys, termios, time, unicodedata, zlib
+import argparse, base64, codecs, collections, contextlib, fcntl, io, os, pty, re, select, shlex, shutil, signal, struct, subprocess, sys, termios, time, unicodedata, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT + "/suite", ROOT + "/.github/adrs/001-page-engine/research/spikes/pane"]
@@ -56,14 +56,18 @@ class Terminal:
     def press(self, keys, until=None):
         """Waits for a state, or only until nothing moves any more. Returns the time of the key press."""
         start, self.frames = time.perf_counter(), []
-        if self.process and self.process.poll() is None:
-            os.write(self.fd, keys.encode())
+        self.send(keys)
         self.wait(until, 15) if until else self.wait(lambda: self.raw, 2, False)
         return start
 
+    def send(self, keys):
+        with contextlib.suppress(OSError):  # the program has ended
+            os.write(self.fd, keys.encode())
+
     def resize(self, *size):
         self.size, self.cells = size, {}  # what a terminal keeps of the old picture is its own affair
-        self.set_size()
+        if self.process and self.process.poll() is None:
+            self.set_size()
         self.wait(lambda: self.status().strip())
 
     def wait(self, until, seconds=15, needed=True):
@@ -96,7 +100,7 @@ class Terminal:
     def quit(self, how="q"):
         """The exit code, or None if it goes on."""
         if self.process and self.process.poll() is None:
-            self.process.send_signal(how) if isinstance(how, int) else os.write(self.fd, how.encode())
+            self.process.send_signal(how) if isinstance(how, int) else self.send(how)
         end = time.time() + 15
         while self.pump(.1) and time.time() < end:
             pass
@@ -566,7 +570,7 @@ def keys():
     t.press("Zx\x1b[5~\x1bOP" + chr(0xE9))
     check("keys without a meaning change nothing", OWN, at(42), t, said())
     t.press("g", lambda: at(0))
-    os.write(t.fd, b" ")
+    t.send(" ")
     end = time.time() + .06
     while time.time() < end and t.pump(.01):
         pass
@@ -664,7 +668,7 @@ def safe():
         t.close()
     leaves("q", "q"), leaves("SIGTERM", signal.SIGTERM)
     t = Terminal(f"{DIR}/pages/not-here.html")
-    check("a page that is not there never opens the pane", OWN, t.quit() == 2 and "not-here.html" in " ".join(t.words()) and not t.opened, None, f"exit {t.code}")
+    check("a page that is not there never opens the pane", OWN, t.quit() == 2 and "not-here.html" in "".join(t.words()) and not t.opened, None, f"exit {t.code}")
     t.close()
     try:
         plain, text = (subprocess.run([*shlex.split(ARGS.engine), *words, own("story")], stdin=subprocess.DEVNULL, capture_output=True, timeout=60) for words in ([], ["text"]))
@@ -773,7 +777,10 @@ def main():
         with reference.browser("chromium") as browser:
             SEEN.update({key: Truth(browser, *key) for key in sorted(keys_)})
     for GROUP in wanted:
-        groups[GROUP]()
+        try:
+            groups[GROUP]()
+        except Exception as error:  # so that a program that does something odd in one group still gets its count in the others
+            check("the group broke off here", OWN, False, None, repr(error))
     counts = [(n, [r for g, r in CHECKS if g == n]) for n in dict.fromkeys(g for g, _ in CHECKS)] + [("all", [r for _, r in CHECKS])]
     print(table("the pane", [(n, f"{sum(some)} of {len(some)}") for n, some in counts]))
     return not all(r for _, r in CHECKS)
