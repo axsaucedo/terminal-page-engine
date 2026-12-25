@@ -52,7 +52,7 @@ struct Item {
     is_definite: Axes<bool>,
     grow: f32,
     shrink: f32,
-    /// The height that its style gives in pixels, in a column of one line and no known height. Nothing is laid out again for it.
+    /// The height that its style gives in pixels, in a column of no known height. It is no news to the item until its width changes.
     asked: Option<f32>,
     /// The main size to start from, and the same within its limits.
     base: f32,
@@ -319,7 +319,7 @@ impl Work<'_> {
         // With a ratio a size by content follows from the main size, so it is no limit before that is known.
         let limit = |work: &mut Self, size: &Size| {
             let is_open = has_ratio && is_along && is_content(size);
-            let space = Space { is_loose: !is_along && !is_across, ..space };
+            let space = Space { is_loose: has_ratio && !is_along && !is_across, ..space };
             if is_open { None } else { work.resolved(id, &space, &frame, size, !is_along) }
         };
         let least = limit(self, cross_least).unwrap_or(0.0).max(edges.block);
@@ -384,7 +384,7 @@ impl Work<'_> {
         .max(edges.inline);
         let limits = Axes::new((least, most), cross_limits);
         let hypothetical = clamp(base, limits.inline);
-        let is_asked = !c.is_multi && !c.is_definite.inline && !is_across && matches!(main_size, Size::Length(Length::Px(_)));
+        let is_asked = !c.is_definite.inline && !is_across && matches!(main_size, Size::Length(Length::Px(_)));
         Item {
             id,
             own,
@@ -494,6 +494,9 @@ impl Work<'_> {
                     && (item.layout.hangs || self.is_column(item.id))
                     && !self.has_ratio(item.id);
                 if size != item.size.block || hangs {
+                    if size != item.size.block {
+                        item.asked = None;
+                    }
                     item.size.block = size;
                     item.layout = self.lay_item(item, Some(size));
                     let natural = item.layout.natural;

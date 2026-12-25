@@ -75,7 +75,10 @@ pub fn baseline(layout: &Layout, own: Flow, around: Flow, is_inline: bool, is_la
     let (size, from_start, is_against) = if is_along {
         let size = layout.size.block;
         let line = layout.baselines[is_last as usize].unwrap_or(edge_line(around, own.mode, size));
-        (size, line, own.far().block != far)
+        // Chromium turns this round for lines that run upwards.
+        let is_against = (own.far().block != far) != (around.mode == WritingMode::SidewaysLr);
+        // Across a row only lines of the same mode share a baseline.
+        (size, line, if is_inline { is_against } else { own.mode != around.mode })
     } else {
         let size = layout.size.inline;
         // Such a box is seen as if its lines ran across the axis and stood on the side that the letters of the box around it have below them.
