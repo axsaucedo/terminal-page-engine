@@ -50,6 +50,17 @@ What turns a page into boxes and pixels.
 - An `auto` margin reports what it became, and one that is over-constrained reports what was given. Without a box, margins and paddings are reported as written.
 - Alignment on ordinary blocks (`justify-self`, `justify-items`) and on absolute boxes is in version 1, and so is `stretch` as a size. `zoom`, `calc-size()`, `margin-trim` and anchor positioning are not.
 
+**Flexboxes and tables**, where Chromium goes its own way or the standard is silent.
+
+- `visibility: collapse` on a flex item is the same as `hidden`. The width of a column flexbox that wraps is the sum of its real lines. An item with a fixed basis counts with that basis, but at least with its automatic minimum, towards the width of its container. A percentage gap between rows is 0 when the height is automatic.
+- `td`, `th` and `table` are offset parents, also when static. The client size of a `table` includes its border. Its box includes the captions. Rows and row groups span the cells without the outer spacing, and columns are as tall as all rows.
+- Column and row shares are whole 1/64 pixels, rounded down, and the last one takes the rest. Half of a collapsed border may be a fraction.
+- A percentage height in a cell counts if the cell has a height of its own, and is automatic if only its neighbours make it tall.
+- A collapsed row or column becomes 0 and loses one gap after the widths are shared out. A row without cells is 0 high, and a table without cells has no size but its border.
+- `text` puts a tab between cells, empty ones too, a newline between rows, and a caption on its own line. Collapsed rows are left out.
+
+**The work limit** is 200 layout calls for each box of the page, and at least 1,000,000.
+
 **Results are kept.** The key is every input above, and all results for a box stay until the page is done. Results are shared and never copied or changed. Without this, nested flexboxes and grids cost exponential time.
 
 **Encodings.** The order is byte order mark, HTTP header, a `meta` anywhere in the head, then the guess. For a page from a server the guess is windows-1252. For a local file and standard input it is UTF-8 if the bytes are valid UTF-8, else windows-1252, as in Chromium. UTF-8, UTF-16 and windows-1252 are our own code.
