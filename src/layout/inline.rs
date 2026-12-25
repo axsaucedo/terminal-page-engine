@@ -117,7 +117,7 @@ impl Content {
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
             // A space that wraps lets go of one that does not.
             let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
-            out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
+            out.breaks[i] = (out.breaks[i] || is_kept) && out.text[i] != '\n' && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
         out.chances.extend(out.items.iter().filter(|item| item.part == Part::Chance).map(|item| item.to));
         for i in std::mem::take(&mut out.chances) {

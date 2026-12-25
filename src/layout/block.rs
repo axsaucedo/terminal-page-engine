@@ -48,6 +48,8 @@ pub struct Content {
     pub baselines: [Option<f32>; 2],
     /// How far its boxes in lines reach along them.
     pub wide: f32,
+    /// The least height of the box around, whatever it asks for.
+    pub least: f32,
 }
 
 /// A block and what its margins do to its neighbours.
@@ -129,7 +131,7 @@ impl Work<'_> {
             };
             natural = natural.max(room - margins);
         }
-        let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0);
+        let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0).max(content.least);
         let size = Axes::new(inline, block);
         let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let (rise, open) = match content.rise {
@@ -202,9 +204,10 @@ impl Work<'_> {
                 content.block += shift;
             }
         } else {
+            // Chromium lets no height go below that of the marker here.
+            content.least = layout.size.block;
             content.block = content.block.max(layout.size.block);
             content.rise.get_or_insert(content.open.sum());
-            content.baselines = [Some(inner.origin.block + own); 2];
         }
         let offset = Axes::new(inner.origin.inline - layout.size.inline, inner.origin.block + top);
         content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
@@ -332,18 +335,15 @@ impl Work<'_> {
                 };
                 let cleared = self.floats.cleared(clears);
                 // Floats that would move down together with this box by its margin are not passed that way, so that margin does not count.
-                let wanted = match self.floats.guessed {
-                    Some((least, _)) if out.rise.is_none() && inner.at.margins.is_none() && self.floats.cleared_since(clears) > inner.at.top + least => {
-                        wanted.min(inner.at.top + least)
-                    }
-                    _ => wanted,
-                };
+                let tied = self.floats.guessed.map(|(least, _)| inner.at.top + least);
+                let tied = tied.filter(|tied| out.rise.is_none() && inner.at.margins.is_none() && self.floats.cleared_since(clears) >= *tied);
+                let wanted = tied.map_or(wanted, |tied| wanted.min(tied));
                 let least = wanted.max(cleared);
                 if is_context && self.floats.end() > least {
                     let (at, layout);
                     (at, room, layout) = self.beside(id, inner, &space, margin, least);
                     (top, done) = (Some(at).filter(|at| *at > wanted), Some(layout));
-                } else if cleared > wanted {
+                } else if cleared > wanted || tied.is_some() {
                     top = Some(cleared);
                 }
             }
@@ -399,7 +399,11 @@ impl Work<'_> {
             }
             out.open = flowed.open;
             if !is_across {
-                let [first, last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let [first, mut last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                if scrolls(self.style(id)) {
+                    // What scrolls stands on its lower edge.
+                    last = Some(place.block + size.block + margin.block_end);
+                }
                 out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1])];
             }
             let layout = flowed.layout;

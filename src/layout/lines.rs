@@ -241,7 +241,7 @@ impl Work<'_> {
                 let (left, right) = beside.ends;
                 let room = right - left;
                 // Where not even one word fits, the line goes down to where the floats leave more room.
-                if line.width + indent > room + 1.0 / 64.0
+                if line.width + indent > room.max(0.0) + 1.0 / 64.0
                     && beside.ends != ends
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -437,7 +437,7 @@ impl Work<'_> {
             match item.part {
                 Part::Away => {}
                 Part::Float => {
-                    let fits = |float: f32| point.is_none() || width - tail + float <= room;
+                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + float <= room;
                     if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
                         room = new + 1.0 / 64.0;
                     }

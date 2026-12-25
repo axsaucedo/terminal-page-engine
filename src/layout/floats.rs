@@ -13,8 +13,9 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug)]
 struct Area {
     is_left: bool,
-    /// The end that lines keep away from.
+    /// The end that lines keep away from, and the other one.
     edge: f32,
+    far: f32,
     top: f32,
     bottom: f32,
     /// How far down the floats on the left and on the right reach, up to this one.
@@ -74,7 +75,10 @@ impl Floats {
         if top >= self.end() {
             return (left, right);
         }
-        for area in self.all.iter().filter(|area| area.bottom > top && (area.top < top + height || area.top <= top)) {
+        let ends = (left, right);
+        // One that sticks out so far that it is beside the lines and not in them does not count.
+        let is_in = |area: &&Area| if area.is_left { area.far < ends.1 } else { area.far > ends.0 };
+        for area in self.all.iter().filter(is_in).filter(|area| area.bottom > top && (area.top < top + height || area.top <= top)) {
             if area.is_left {
                 left = left.max(area.edge);
             } else {
@@ -105,7 +109,8 @@ impl Floats {
         let bottom = top + size.block.max(0.0);
         let mut lowest = self.lowest();
         lowest[!is_left as usize] = lowest[!is_left as usize].max(bottom);
-        self.all.push(Area { is_left, edge: if is_left { start + size.inline } else { start }, top, bottom, lowest });
+        let (edge, far) = if is_left { (start + size.inline, start) } else { (start, start + size.inline) };
+        self.all.push(Area { is_left, edge, far, top, bottom, lowest });
         (start, top)
     }
 }

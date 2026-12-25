@@ -8,7 +8,7 @@ use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::pictures::{Natural, natural_of_svg};
 use crate::style::properties::{
     Auto, Computed, Content as Written, ContentPart, CounterStyle, Display, Float, Image, ListStylePosition, Overflow, Position, Size, TextTransform,
-    TextWrapMode, TransformStyle, UnicodeBidi, WhiteSpaceCollapse,
+    TransformStyle, UnicodeBidi, WhiteSpaceCollapse,
 };
 use crate::style::values::Length;
 use crate::style::{Pseudo, Styles};
@@ -180,7 +180,7 @@ impl Builder<'_> {
     fn fill(&mut self, id: BoxId, mut content: Children) {
         // A list item with nothing in it has a line all the same, for its marker.
         if self.boxes[id].marker.is_some() && content.blocks.is_empty() && self.is_blank(&content.line) {
-            let line = self.add(content.style.clone(), None, Kind::Chance);
+            let line = self.add(Rc::new(Computed::child_of(&content.style, &self.first)), None, Kind::Chance);
             content.line.push(line);
         }
         // Floats and nothing else are blocks, and else they stand in the lines that go around them.
@@ -355,7 +355,7 @@ impl Builder<'_> {
         layout.display = if is_inside { Display::Inline } else { Display::Block };
         layout.unicode_bidi = UnicodeBidi::Isolate;
         let text = Rc::make_mut(&mut style.text);
-        (text.white_space_collapse, text.text_wrap_mode) = (WhiteSpaceCollapse::Preserve, TextWrapMode::Nowrap);
+        (text.white_space_collapse, text.text_wrap_mode) = (WhiteSpaceCollapse::Preserve, item.text.text_wrap_mode);
         (text.text_transform, text.text_indent) = (TextTransform::None, self.first.text.text_indent.clone());
         let style = Rc::new(style);
         let flow = Flow::of(&item);
@@ -367,6 +367,8 @@ impl Builder<'_> {
             let layout = Rc::make_mut(&mut own.layout);
             let sides = flow.edges(Sides { inline_start: before, inline_end: after, ..Sides::default() });
             [layout.margin_top, layout.margin_right, layout.margin_bottom, layout.margin_left] = sides.map(|side| Auto::Is(Length::Px(side)));
+            let (width, height) = natural.size((0.0, 0.0));
+            let natural = if flow.is_vertical() { Natural::new(height, width) } else { natural };
             vec![work.add(Rc::new(own), None, Kind::Replaced(natural))]
         };
         // Chromium keeps the room of a missing picture inside, and shows the bullet outside.
@@ -384,10 +386,11 @@ impl Builder<'_> {
                 CounterStyle::Name(name) if matches!(&**name, "disc" | "circle" | "square") => {
                     let (width, away) = (((ascent * 2 / 3 + 1) / 2) as f32, (ascent * 2 / 3 + 8) as f32);
                     let (before, after) = if is_inside { (-1.0, floor(size + 2.0)) } else { (0.0, away - width) };
-                    bullet(self, Natural::new(width, 0.0), before, after)
+                    // It lies on the line and is no reason to make that higher.
+                    bullet(self, Natural::new(width, 1.0), before, after)
                 }
                 CounterStyle::Name(name) if name.starts_with("disclosure-") => {
-                    bullet(self, Natural::new(floor(size * 0.66), 0.0), 0.0, if is_inside { floor(size * 0.4) } else { 8.0 })
+                    bullet(self, Natural::new(floor(size * 0.66), 1.0), 0.0, if is_inside { floor(size * 0.4) } else { 8.0 })
                 }
                 kind => {
                     let (mut words, after) = written(kind, self.counters.item());
