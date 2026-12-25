@@ -87,6 +87,7 @@ def own_checks(o, sets):
         todo["computed styles equal Chromium's, at three widths, by parts, by value and at random"] = [here + "/style.py", "--pages", str(o.data / "pages")]
     if "layout" in sets:
         todo["blocks and the command boxes equal Chromium's, on real pages and at random"] = [here + "/blocks.py", "--pages", str(o.data / "pages")]
+        todo["flexboxes equal Chromium's, on written pages, at random and 40 deep"] = [here + "/flex.py"]
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
     if not o.sets:  # a minute and a half, so only in the full form
         todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
