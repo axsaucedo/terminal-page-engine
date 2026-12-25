@@ -706,7 +706,7 @@ impl Work<'_> {
                 || style.paint.background_color != Ink::Fixed(Color::TRANSPARENT)
                 || style.paint.background_image.iter().any(|image| *image != Image::None)
                 || children.iter().any(|child| match self.boxes.boxes[*child].kind {
-                    Kind::Text(_) | Kind::Break | Kind::Chance => false,
+                    Kind::Text(_) | Kind::Generated | Kind::Break | Kind::Chance => false,
                     Kind::Inline => !is_plain(self.style(*child), style),
                     _ => true,
                 })

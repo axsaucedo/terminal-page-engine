@@ -1,7 +1,7 @@
 //! From elements to boxes: which there are, what is inside which, and what kind each is.
 
 use super::geometry::{Axes, Flow};
-use super::inline::Content;
+use super::inline::{Content, generated};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::style::properties::{Computed, Display, Float, Overflow, Position, TransformStyle, WhiteSpaceCollapse};
@@ -51,6 +51,8 @@ pub enum Kind {
     /// An inline element. It stands only in lines.
     Inline,
     Text(NodeId),
+    /// The text of ::before or ::after, which its style holds.
+    Generated,
     Break,
     /// A place where a line may end.
     Chance,
@@ -229,19 +231,29 @@ impl Builder<'_> {
         }
     }
 
-    /// STAND-IN for phase 5b: the box of ::before or ::after, without the text or picture in it.
+    /// The box of ::before or ::after. STAND-IN for phase 5b: only its texts are in it, and no counters, quotes or pictures.
     fn generated(&mut self, parent: NodeId, which: Pseudo, content: &mut Children) {
         let Some(style) = self.styles.pseudo.get(&(parent, which)).cloned() else { return };
         match style.layout.display {
             Display::None | Display::Contents => {}
             Display::Inline => {
+                let text = self.add(style.clone(), None, Kind::Generated);
                 let id = self.add(style, None, Kind::Inline);
+                self.boxes[id].children.push(text);
                 self.put(id, content);
             }
             display => {
                 let holder = self.holders[(style.layout.position == Position::Fixed) as usize];
-                let id = self.add(style, None, kind_of(display));
+                let text = self.add(style.clone(), None, Kind::Generated);
+                let mut kind = kind_of(display);
+                if kind == Kind::Block && !self.is_blank(&[text]) {
+                    kind = Kind::Lines;
+                }
+                let id = self.add(style, None, kind);
                 self.boxes[id].holder = holder;
+                if kind == Kind::Lines {
+                    self.boxes[id].children.push(text);
+                }
                 self.whole(id, content);
             }
         }
@@ -290,7 +302,11 @@ impl Builder<'_> {
     /// Nothing but white space that disappears.
     fn is_blank(&self, line: &[BoxId]) -> bool {
         line.iter().all(|id| match self.boxes[*id].kind {
-            Kind::Text(node) => is_white(self.tree, node, &self.boxes[*id].style),
+            Kind::Text(node) => match &self.tree[node].data {
+                Data::Text(text) => is_white(text, &self.boxes[*id].style),
+                _ => true,
+            },
+            Kind::Generated => is_white(&generated(&self.boxes[*id].style), &self.boxes[*id].style),
             _ => false,
         })
     }
@@ -315,8 +331,7 @@ fn kind_of(display: Display) -> Kind {
     }
 }
 
-pub fn is_white(tree: &Tree, text: NodeId, style: &Computed) -> bool {
-    let Data::Text(text) = &tree[text].data else { return true };
+fn is_white(text: &str, style: &Computed) -> bool {
     let is_kept = |c: char| match style.text.white_space_collapse {
         WhiteSpaceCollapse::Collapse => false,
         WhiteSpaceCollapse::PreserveBreaks => c == '\n',

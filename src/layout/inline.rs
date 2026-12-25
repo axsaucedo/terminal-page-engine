@@ -86,10 +86,11 @@ impl Content {
             let owner = if item.part == Part::Text { item.id } else { around.last().copied().unwrap_or(id) };
             owners[item.from..item.to].fill(owner);
             let boxed = &boxes.boxes[item.id];
-            if let Kind::Text(node) = boxed.kind {
-                let parent = tree[node].parent;
-                if language.0 != parent {
-                    language = (parent, language_of(tree, parent));
+            if item.part == Part::Text {
+                if let Kind::Text(node) = boxed.kind
+                    && language.0 != tree[node].parent
+                {
+                    language = (tree[node].parent, language_of(tree, tree[node].parent));
                 }
                 let shaped = shape(fonts, &out.text[item.from..item.to], &boxed.style, language.1);
                 widths.extend(shaped.widths);
@@ -166,6 +167,10 @@ impl Content {
                     if let Data::Text(text) = &tree[node].data {
                         self.fold(text, &boxed.style, state);
                     }
+                    item(self, Part::Text);
+                }
+                Kind::Generated => {
+                    self.fold(&generated(&boxed.style), &boxed.style, state);
                     item(self, Part::Text);
                 }
                 Kind::Break => {
@@ -261,6 +266,13 @@ struct State {
     /// Another space that folds would vanish.
     after_space: bool,
     after_letter: bool,
+}
+
+/// The text of ::before or ::after.
+pub fn generated(style: &Computed) -> String {
+    use crate::style::properties::{Content, ContentPart};
+    let Content::Parts(parts, _) = &style.extra.content else { return String::new() };
+    parts.iter().filter_map(|part| if let ContentPart::Text(text) = part { Some(&**text) } else { None }).collect()
 }
 
 fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
