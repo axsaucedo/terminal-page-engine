@@ -50,7 +50,7 @@ pub struct Content {
     pub open: Margins,
     pub children: Vec<Placed>,
     pub waiting: Vec<Waiting>,
-    pub baselines: [Option<f32>; 2],
+    pub baselines: [Option<f32>; 3],
     /// How far its boxes in lines reach along them.
     pub wide: f32,
     /// Where the last line with something in it ends.
@@ -177,8 +177,8 @@ impl Work<'_> {
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
-        if content.baselines[1].is_none() && let Some(above) = super::controls::baseline(self.tree, self.boxes.boxes[id].node, self.style(id), edge.block_end) {
-            content.baselines[1] = Some(block - above);
+        if content.baselines[2].is_none() && let Some(above) = super::controls::baseline(self.tree, self.boxes.boxes[id].node, self.style(id), edge.block_end) {
+            content.baselines = content.baselines.map(|line| line.or(Some(block - above)));
         }
         content.children.extend(legend.map(|(legend, _)| legend));
         let gap = &self.style(id).flex.row_gap.0;
@@ -503,12 +503,12 @@ impl Work<'_> {
             }
             out.open = flowed.open;
             if !is_across {
-                let [first, mut last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
                 if scrolls(self.style(id)) {
-                    // What scrolls stands on its lower edge.
-                    last = Some(place.block + size.block + margin.block_end);
+                    // In a line what scrolls stands on its lower edge.
+                    of_block = Some(place.block + size.block + margin.block_end);
                 }
-                out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1])];
+                out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1]), of_block.or(out.baselines[2])];
             }
             let layout = flowed.layout;
             out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));

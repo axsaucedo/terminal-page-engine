@@ -74,7 +74,7 @@ impl Work<'_> {
         Some(Ratio { inline: size.inline, block: size.block, of_border_box })
     }
 
-    fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
+    pub fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
         let boxed = &self.boxes.boxes[id];
         let Kind::Replaced(natural) = boxed.kind else { return None };
         // With only a ratio it fills the room, and asks for none.
@@ -96,12 +96,12 @@ impl Work<'_> {
     }
 
     /// Something from outside that has a ratio and no size.
-    fn fills(&self, id: BoxId) -> bool {
+    pub fn fills(&self, id: BoxId) -> bool {
         matches!(self.boxes.boxes[id].kind, Kind::Replaced(Natural { width: None, height: None, ratio: Some(_) }))
     }
 
     /// In Chromium a control does so only by its width, and one that is a button or a box to tick never.
-    fn can_shrink(&self, id: BoxId) -> bool {
+    pub fn can_shrink(&self, id: BoxId) -> bool {
         let is_share = !matches!(self.style(id).layout.width, Size::Length(Length::Px(_)) | Size::Auto);
         match self.boxes.boxes[id].kind {
             _ if self.is_page_part(id, n::INPUT) => is_share && super::controls::is_wide(self.tree, self.boxes.boxes[id].node),

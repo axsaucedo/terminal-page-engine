@@ -58,8 +58,8 @@ pub struct Space {
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub size: Axes<f32>,
-    /// From the start of the box to its first and its last baseline.
-    pub baselines: [Option<f32>; 2],
+    /// From the start of the box to its first and its last baseline, and to the last for a line that it stands in as a block.
+    pub baselines: [Option<f32>; 3],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
     /// How far the lines reach, also out of the box itself. None if there are none.

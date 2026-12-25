@@ -935,7 +935,7 @@ impl Work<'_> {
                 let hanging = if count > 0 { leaf.width - content.width(piece.from, piece.to - count) } else { 0.0 };
                 let text = Text { lines: id, from: piece.from, to: piece.to, gap: leaf.gap, is_back, hanging };
                 let size = Axes::new(leaf.width, above + below);
-                let layout = Layout { size, baselines: [Some(above); 2], text: Some(text), ..Layout::default() };
+                let layout = Layout { size, baselines: [Some(above); 3], text: Some(text), ..Layout::default() };
                 let (offset, moved) = (offset.plus(node.moved), node.moved);
                 out.children.push(Placed { id: own_id, offset, moved, margin: [0.0; 4], layout: Rc::new(layout) });
             }
@@ -944,7 +944,7 @@ impl Work<'_> {
             return None;
         }
         let base = place(nodes[0].base, 0.0);
-        out.baselines = [out.baselines[0].or(Some(base)), Some(base)];
+        out.baselines = [out.baselines[0].or(Some(base)), Some(base), Some(base)];
         Some(height)
     }
 
@@ -1035,7 +1035,7 @@ impl Work<'_> {
             Display::InlineFlex | Display::InlineGrid | Display::InlineTable => layout.baselines[0],
             // A box that scrolls has its baseline at its bottom.
             _ if scrolls(style) => None,
-            _ => layout.baselines[1],
+            _ => layout.baselines[2],
         };
         if in_middle && baseline.is_none() {
             let sum = block + margin.block();
