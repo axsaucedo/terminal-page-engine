@@ -80,8 +80,8 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
                 "left" => ("left", "top"),
                 "right" => ("right", "top"),
                 "top" => ("", "top"),
-                "middle" => ("", "-webkit-baseline-middle"),
-                "center" | "absmiddle" => ("", "middle"),
+                "middle" | "center" => ("", "-webkit-baseline-middle"),
+                "absmiddle" => ("", "middle"),
                 "bottom" | "baseline" => ("", "baseline"),
                 "absbottom" => ("", "bottom"),
                 "texttop" => ("", "text-top"),
@@ -113,16 +113,26 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
             set("background-image", &format!("url(\"{}\")", address.replace(['"', '\\', '\n'], "")));
         }
     };
-    let align = |set: &mut dyn FnMut(&str, &str), with_justify: bool| {
+    // On a block or a part of a table the word also places the boxes inside, and on all others only the text.
+    let align = |set: &mut dyn FnMut(&str, &str), with_boxes: bool| {
         let word = get(n::ALIGN).unwrap_or("").to_ascii_lowercase();
         match word.as_str() {
-            "center" | "middle" => set("text-align", "-webkit-center"),
-            "left" => set("text-align", "-webkit-left"),
-            "right" => set("text-align", "-webkit-right"),
-            "justify" if with_justify => set("text-align", "justify"),
+            "center" | "middle" => set("text-align", if with_boxes { "-webkit-center" } else { "center" }),
+            _ if name == n::CAPTION => {}
+            "left" => set("text-align", if with_boxes { "-webkit-left" } else { "left" }),
+            "right" => set("text-align", if with_boxes { "-webkit-right" } else { "right" }),
+            "justify" => set("text-align", "justify"),
             _ => {}
         }
     };
+    let is_text_aligned = !takes_size
+        && !matches!(name, n::P | n::DIV | n::BUTTON | n::INPUT | n::SELECT | n::TEXTAREA | n::HR | n::CAPTION)
+        && !matches!(name, n::TD | n::TH)
+        && !is_table_part(name)
+        || name == n::VIDEO;
+    if is_text_aligned {
+        align(&mut set, false);
+    }
     match name {
         n::BODY => {
             background(&mut set);
@@ -154,7 +164,7 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
                 set("font-size", size);
             }
         }
-        n::P | n::DIV | n::H1 | n::H2 | n::H3 | n::H4 | n::H5 | n::H6 => align(&mut set, true),
+        n::P | n::DIV => align(&mut set, true),
         n::BR => {
             let clear = other("clear").unwrap_or("").to_ascii_lowercase();
             if matches!(clear.as_str(), "left" | "right" | "both" | "all") {
@@ -171,7 +181,7 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
                     set("margin-left", "auto");
                     set("margin-right", "0px");
                 }
-                "center" => {
+                _ if get(n::ALIGN).is_some() => {
                     set("margin-left", "auto");
                     set("margin-right", "auto");
                 }
@@ -276,7 +286,7 @@ fn table(facts: &Facts, node: NodeId, set: &mut dyn FnMut(&str, &str)) {
     match get(n::ALIGN).unwrap_or("").to_ascii_lowercase().as_str() {
         "left" => set("float", "left"),
         "right" => set("float", "right"),
-        "center" | "middle" => {
+        "center" => {
             set("margin-inline-start", "auto");
             set("margin-inline-end", "auto");
         }
@@ -358,9 +368,9 @@ fn table_part(facts: &Facts, node: NodeId, set: &mut dyn FnMut(&str, &str)) {
         }
     };
     if matches!(name, n::TD | n::TH) {
-        if let Some(padding) = tree.attr(table, n::CELLPADDING).and_then(|value| dimension(value, false)) {
-            set("padding", &padding);
-        }
+        // The usual 1px stands here and not in the default style sheet, because revert takes it away.
+        let padding = tree.attr(table, n::CELLPADDING).and_then(|value| dimension(value, false));
+        set("padding", padding.as_deref().unwrap_or("1px"));
         if !rules.is_empty() {
             set("border-color", "inherit");
         }
