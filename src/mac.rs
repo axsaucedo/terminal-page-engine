@@ -53,6 +53,8 @@ unsafe extern "C" {
     fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, length: isize) -> CFString;
     fn CFAttributedStringCreate(allocator: Ref, string: CFString, attributes: Ref) -> Ref;
+    fn CFArrayCreate(allocator: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
+    static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
 }
@@ -112,6 +114,10 @@ unsafe extern "C" {
     static kCTFontWidthTrait: CFString;
     static kCTFontSlantTrait: CFString;
     static kCTFontVariationAttribute: CFString;
+    static kCTFontFeatureSettingsAttribute: CFString;
+    static kCTFontOpenTypeFeatureTag: CFString;
+    static kCTFontOpenTypeFeatureValue: CFString;
+    fn CTFontCreateCopyWithAttributes(font: Ref, size: f64, matrix: Ref, attributes: Ref) -> Ref;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -328,6 +334,22 @@ impl Font {
             let more = dictionary(&[(kCTFontVariationAttribute, variation.0)])?;
             let varied = own(CTFontDescriptorCreateCopyWithAttributes(descriptor.0, more.0))?;
             own(CTFontCreateWithFontDescriptor(varied.0, size, null())).map(|font| Font(Rc::new(font)))
+        }
+    }
+
+    /// The same font with some of its features on or off, each with its four letters.
+    pub fn with(&self, size: f64, features: &[(&str, f32)]) -> Option<Font> {
+        // SAFETY: every reference is owned and lives as long as the call that takes it, and the array and the dictionaries retain what is in them.
+        unsafe {
+            let one = |(tag, value): &(&str, f32)| {
+                let (tag, value) = (string(tag)?, number(*value as f64)?);
+                dictionary(&[(kCTFontOpenTypeFeatureTag, tag.0), (kCTFontOpenTypeFeatureValue, value.0)])
+            };
+            let all: Vec<Owned> = features.iter().filter_map(one).collect();
+            let list: Vec<Ref> = all.iter().map(|one| one.0).collect();
+            let list = own(CFArrayCreate(null(), list.as_ptr(), list.len() as isize, &raw const kCFTypeArrayCallBacks))?;
+            let more = own(CTFontDescriptorCreateWithAttributes(dictionary(&[(kCTFontFeatureSettingsAttribute, list.0)])?.0))?;
+            own(CTFontCreateCopyWithAttributes(self.0.0, size, null(), more.0)).map(|font| Font(Rc::new(font)))
         }
     }
 

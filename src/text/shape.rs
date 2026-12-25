@@ -121,8 +121,10 @@ fn piece(
             places.push(from + i);
         }
     }
-    let has_ligatures = style.text.letter_spacing.0.resolve(0.0) == 0.0 && *style.font.font_variant_ligatures.0 != *"none";
-    let has_kerning = style.font.font_kerning != FontKerning::None;
+    // Core Text does not turn these two off by their letters.
+    let is_off = |feature: &str| style.font.font_feature_settings.0.iter().rfind(|(tag, _)| **tag == *feature).is_some_and(|(_, value)| *value == 0.0);
+    let has_ligatures = style.text.letter_spacing.0.resolve(0.0) == 0.0 && *style.font.font_variant_ligatures.0 != *"none" && !is_off("liga");
+    let has_kerning = style.font.font_kerning != FontKerning::None && !is_off("kern");
     let may_break = style.text.word_break != WordBreak::Normal || style.text.overflow_wrap != OverflowWrap::Normal || style.text.line_break == LineBreak::Anywhere;
     let space = || used.font.shape(&[32], None, false, false).iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.1).sum::<f64>() + used.font.tracking(used.size);
     let mut others = Vec::new();

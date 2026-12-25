@@ -41,8 +41,8 @@ impl Face {
 /// The installed fonts of a list of names, the first one first. Never empty, unless this machine has no font at all.
 pub type Faces = Rc<Vec<Rc<Face>>>;
 
-/// The names, the size, the weight, the width, and whether it leans.
-type Key = (Rc<[Family]>, u32, u32, u32, bool);
+/// The names, the size, the weight, the width, whether it leans, and what is on or off in it.
+type Key = (Rc<[Family]>, u32, u32, u32, bool, Vec<(Rc<str>, u32)>);
 
 /// A font that comes with the page, as its @font-face says.
 pub struct WebFont {
@@ -125,7 +125,8 @@ impl Fonts {
     pub fn faces(&self, font: &Font) -> Faces {
         let is_italic = font.font_style != FontStyle::Normal;
         let (size, weight, width) = (font.drawn_size(), font.font_weight, font.font_stretch.0);
-        let key = (font.font_family.clone(), size.to_bits(), weight.to_bits(), width.to_bits(), is_italic);
+        let features = features(font);
+        let key = (font.font_family.clone(), size.to_bits(), weight.to_bits(), width.to_bits(), is_italic, features.iter().map(|(tag, value)| ((*tag).into(), value.to_bits())).collect());
         if let Some(known) = self.chosen.borrow().get(&key) {
             return known.clone();
         }
@@ -133,6 +134,7 @@ impl Fonts {
         let used = (size * 100.0).floor() as f64 / 100.0;
         let drawn = if used > 0.0 { used } else { 1.0 };
         let face = |font: mac::Font, size, ranges| {
+            let font = if features.is_empty() { font } else { font.with(size, &features).unwrap_or(font) };
             let metrics = Metrics::of(&font, size, if used > 0.0 { 1.0 } else { 0.0 });
             let (name, has_old_kerning) = (font.name(), font.has_old_kerning());
             Rc::new(Face { name, font, size, metrics, has_old_kerning, known: RefCell::default(), ranges })
@@ -217,6 +219,22 @@ impl Fonts {
         let mut families = self.families.borrow_mut();
         families.entry(name.to_ascii_lowercase()).or_insert_with(|| Rc::new(mac::members(name))).clone()
     }
+}
+
+/// What the style turns on or off in a font, by the four letters of OpenType. The page's own list comes last and wins.
+fn features(font: &Font) -> Vec<(&str, f32)> {
+    let words = [
+        ("lining-nums", "lnum"),
+        ("oldstyle-nums", "onum"),
+        ("proportional-nums", "pnum"),
+        ("tabular-nums", "tnum"),
+        ("diagonal-fractions", "frac"),
+        ("stacked-fractions", "afrc"),
+        ("ordinal", "ordn"),
+        ("slashed-zero", "zero"),
+    ];
+    let of_words = words.into_iter().filter(|(word, _)| font.font_variant_numeric.has(word)).map(|(_, tag)| (tag, 1.0));
+    of_words.chain(font.font_feature_settings.0.iter().map(|(tag, value)| (&**tag, *value))).collect()
 }
 
 fn is_in(ranges: &Option<Rc<[(u32, u32)]>>, c: char) -> bool {
