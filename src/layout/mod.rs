@@ -98,8 +98,10 @@ pub struct Inner {
     pub joins: (bool, bool),
 }
 
-/// More calls than this are too much work for one page. It is a count and no time, so a busy machine changes nothing.
-const MOST_CALLS: usize = 20_000_000;
+/// More calls than this for each box are too much work for one page, but a small page may have the least number. It is a count and no time, so a
+/// busy machine changes nothing.
+const CALLS_FOR_EACH: usize = 200;
+const LEAST_CALLS: usize = 1_000_000;
 
 pub struct Work<'a> {
     pub tree: &'a Tree,
@@ -108,6 +110,7 @@ pub struct Work<'a> {
     pub quirks: bool,
     pub fonts: Fonts,
     pub calls: usize,
+    most_calls: usize,
     kept: HashMap<(BoxId, [u32; 7]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
     widths: HashMap<(BoxId, bool, u32, u32), f32>,
@@ -129,12 +132,13 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         quirks: tree.quirks == Quirks::Yes,
         fonts: Fonts::default(),
         calls: 0,
+        most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),
         widths: HashMap::new(),
     };
     let window = work.window(root, flow);
-    if work.calls > MOST_CALLS {
-        return Err(format!("too much work: more than {MOST_CALLS} boxes laid out"));
+    if work.is_over() {
+        return Err(format!("too much work: more than {} boxes laid out", work.most_calls));
     }
     Ok((boxes, flow, window))
 }
@@ -206,7 +210,7 @@ impl Work<'_> {
 
     /// No more is laid out once this is true.
     fn is_over(&self) -> bool {
-        self.calls > MOST_CALLS
+        self.calls > self.most_calls
     }
 
     pub fn frame(&self, id: BoxId, space: &Space) -> Frame {
