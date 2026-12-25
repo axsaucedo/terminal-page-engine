@@ -29,7 +29,6 @@ border-image-slice <number> <percent>
 border-image-source none <url> linear-gradient() image-set()
 border-image-width auto <number> <length> <percent>
 border-shape none path() polygon() circle() inset() rect()
-box-decoration-break slice clone
 break-after auto left right avoid page column recto verso avoid-page avoid-column
 break-before auto left right avoid page column recto verso avoid-page avoid-column
 break-inside auto avoid avoid-page avoid-column
@@ -325,7 +324,6 @@ view-transition-scope none all
 -webkit-border-start-width thin medium thick <length>
 -webkit-border-vertical-spacing <length>
 -webkit-box-align center start end stretch baseline
--webkit-box-decoration-break slice clone
 -webkit-box-direction normal reverse
 -webkit-box-flex <number>
 -webkit-box-ordinal-group <integer>

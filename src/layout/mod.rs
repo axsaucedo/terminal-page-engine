@@ -69,6 +69,8 @@ pub struct Text {
     pub from: usize,
     pub to: usize,
     pub gap: f32,
+    /// It runs against the usual way of its line, from right to left.
+    pub is_back: bool,
 }
 
 #[derive(Clone, Debug)]

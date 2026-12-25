@@ -308,7 +308,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         }
         place.inside = place.all.map(|all| if keeps_depth(spot.style) { all } else { all.flat() });
         let Layout { border, padding, .. } = *spot.placed.layout;
-        let is_inline = spot.kind == Kind::Inline;
+        let is_inline = matches!(spot.kind, Kind::Inline | Kind::Break);
         let flat = Rect::new(place.x, place.y, spot.size.0 as f64, spot.size.1 as f64);
         if let (Kind::Text(node), Some(text)) = (spot.kind, spot.placed.layout.text) {
             shown.push(Shown { node, text, flat });

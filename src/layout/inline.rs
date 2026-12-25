@@ -4,7 +4,8 @@
 use super::tree::{BoxId, BoxTree, Kind, is_away};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
-use crate::style::properties::{Computed, Hyphens, LineBreak, TextTransform, TextWrapMode, WhiteSpaceCollapse, WordBreak};
+use crate::style::properties::{Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, WhiteSpaceCollapse, WordBreak};
+use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
 use crate::text::font::{Fonts, Metrics};
 use crate::text::shape::{is_cut, shape};
@@ -47,6 +48,10 @@ pub struct Content {
     pub pairs: Vec<[f32; 2]>,
     /// The fonts that stand in for others, from where to where.
     pub others: Vec<(usize, usize, Metrics)>,
+    /// The way that each character runs, as an even or an odd level. Empty if all run as the box does and that is to the right.
+    pub levels: Vec<u8>,
+    /// Whether an inline box in it has all its edges on each of its lines.
+    pub has_clone: bool,
 }
 
 /// Rounded up to 1/64 pixel. A sum of many widths may be a hair too large.
@@ -118,6 +123,8 @@ impl Content {
                 out.breaks[i] = true;
             }
         }
+        out.levels = out.levels(boxes, id);
+        out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
         out.pairs.resize(out.text.len(), [0.0; 2]);
         out.ends = widths.into_iter().map(|width| {
@@ -125,6 +132,31 @@ impl Content {
             sum
         }).collect();
         out
+    }
+
+    fn levels(&self, boxes: &BoxTree, id: BoxId) -> Vec<u8> {
+        let mut open = Vec::new();
+        let mut spans = Vec::new();
+        for item in self.items.iter().filter(|item| matches!(item.part, Part::Open | Part::Close)) {
+            let style = &boxes.boxes[item.id].style;
+            let bidi = style.layout.unicode_bidi;
+            if bidi == UnicodeBidi::Normal {
+                continue;
+            }
+            if item.part == Part::Open {
+                open.push(spans.len());
+                spans.push(Span {
+                    from: item.from,
+                    to: item.from,
+                    is_rtl: (bidi != UnicodeBidi::Plaintext).then_some(style.text.direction == Direction::Rtl),
+                    is_isolated: !matches!(bidi, UnicodeBidi::Embed | UnicodeBidi::BidiOverride),
+                    is_forced: matches!(bidi, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride),
+                });
+            } else if let Some(span) = open.pop() {
+                spans[span].to = item.from;
+            }
+        }
+        levels(&self.text, &spans, boxes.boxes[id].style.text.direction == Direction::Rtl)
     }
 
     /// How far a character is from the start of a piece that goes from one place to another. What the first and the last letter have
