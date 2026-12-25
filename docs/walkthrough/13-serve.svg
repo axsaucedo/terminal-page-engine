@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1044" height="253" viewBox="0 0 1044 253"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="1042" height="251" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1044" height="304" viewBox="0 0 1044 304"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="1042" height="302" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
 <text x="32.9" y="29" textLength="893.6" fill="#e6e6e6">echo &#x27;{&quot;kind&quot;: &quot;tree&quot;, &quot;input&quot;: &quot;&lt;p&gt;one&lt;p&gt;two&quot;}&#x27; | target/release/page-engine serve docs/walkthrough/pages</text>
 <text x="16.0" y="46" textLength="101.2" fill="#e6e6e6">&quot;| &lt;html&gt;\n|</text>
 <text x="142.4" y="46" textLength="75.9" fill="#e6e6e6">&lt;head&gt;\n|</text>
@@ -19,5 +19,8 @@
 <text x="24.4" y="182" textLength="1003.2" fill="#e6e6e6">0, &quot;clientWidth&quot;: 700, &quot;clientHeight&quot;: 800, &quot;scrollWidth&quot;: 700, &quot;scrollHeight&quot;: 800, &quot;rectX&quot;: 0, &quot;rectY&quot;: 0, &quot;rectWidth</text>
 <text x="16.0" y="199" textLength="505.8" fill="#e6e6e6">&quot;: 700, &quot;rectHeight&quot;: 244, &quot;lines&quot;: 0, &quot;drawn&quot;: true, &quot;displ</text>
 <text x="16.0" y="216" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="216" textLength="607.0" fill="#e6e6e6">echo &#x27;no json&#x27; | target/release/page-engine serve docs/walkthrough/pages</text>
-<text x="16.0" y="233" textLength="345.6" fill="#e6e6e6">{&quot;error&quot;: &quot;bad JSON at byte 0: no value&quot;}</text></g></svg>
+<text x="32.9" y="216" textLength="994.7" fill="#e6e6e6">printf &#x27;%s\n&#x27; &#x27;no json&#x27; &#x27;{&quot;kind&quot;: &quot;url&quot;, &quot;input&quot;: &quot;x&quot;, &quot;base&quot;: &quot;https://a.example/&quot;}&#x27; | target/release/page-engine ser</text>
+<text x="16.0" y="233" textLength="210.8" fill="#e6e6e6">ve docs/walkthrough/pages</text>
+<text x="16.0" y="250" textLength="345.6" fill="#e6e6e6">{&quot;error&quot;: &quot;bad JSON at byte 0: no value&quot;}</text>
+<text x="16.0" y="267" textLength="1011.6" fill="#e6e6e6">{&quot;href&quot;: &quot;https://a.example/x&quot;, &quot;origin&quot;: &quot;https://a.example&quot;, &quot;protocol&quot;: &quot;https:&quot;, &quot;username&quot;: &quot;&quot;, &quot;password&quot;: &quot;&quot;, &quot;ho</text>
+<text x="16.0" y="284" textLength="826.1" fill="#e6e6e6">st&quot;: &quot;a.example&quot;, &quot;hostname&quot;: &quot;a.example&quot;, &quot;port&quot;: &quot;&quot;, &quot;pathname&quot;: &quot;/x&quot;, &quot;search&quot;: &quot;&quot;, &quot;hash&quot;: &quot;&quot;}</text></g></svg>

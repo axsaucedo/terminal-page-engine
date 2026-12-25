@@ -230,14 +230,14 @@ target/release/page-engine docs/walkthrough/pages/table.html | cat
 echo '{"kind": "tree", "input": "<p>one<p>two"}' | target/release/page-engine serve docs/walkthrough/pages
 echo '{"kind": "url", "input": "../b c?q", "base": "https://a.example/x/y/z"}' | target/release/page-engine serve docs/walkthrough/pages
 echo '{"kind": "boxes", "page": "font.html", "width": 700, "height": 800}' | target/release/page-engine serve docs/walkthrough/pages | cut -c 1-300
-echo 'no json' | target/release/page-engine serve docs/walkthrough/pages
+printf '%s\n' 'no json' '{"kind": "url", "input": "x", "base": "https://a.example/"}' | target/release/page-engine serve docs/walkthrough/pages
 ```
 
-![A tree, an address, the start of a list of boxes and an error, each as one line of JSON](docs/walkthrough/13-serve.svg)
+![A tree, an address, the start of a list of boxes, and an error followed by one more address, each as one line of JSON](docs/walkthrough/13-serve.svg)
 
 *A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
-- **Right:** one line for each request. The bad line gets an `error`, and the program does not stop at it.
+- **Right:** one line for each request. The last command sends two: the bad line gets an `error`, and the good one after it still gets its answer.
 - **Broken:** no answer, or a stack trace. The kinds are `tokens`, `tree`, `url`, `style` and `boxes`.
 
 ### 14. Mistakes get one clear line
