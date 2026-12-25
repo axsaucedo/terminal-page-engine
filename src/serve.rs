@@ -5,7 +5,7 @@ use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::parse::url;
-use crate::{load, style};
+use crate::{boxes, load, style};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -49,6 +49,10 @@ fn request(line: &[u8], root: &Path) -> Result<Json, String> {
         "tree" => tree(input()?, &request),
         "url" => Ok(url(input()?, &request)),
         "style" => styles(&request, root),
+        "boxes" => {
+            let (page, styles, view) = open(&request, root)?;
+            boxes::all(&page.tree, &styles, view)
+        }
         _ => Err(format!("unknown kind: {kind}")),
     }
 }
@@ -121,6 +125,21 @@ fn url(input: &str, request: &Json) -> Json {
     Json::Object(parts.into_iter().map(|(name, value)| (name.to_string(), Json::Text(value))).collect())
 }
 
+/// The page of a request, its styles, and the size of its window.
+fn open(request: &Json, root: &Path) -> Result<(load::Page, style::Styles, (u32, u32)), String> {
+    let name = request.get("page").and_then(Json::as_str).ok_or("the request has no page")?;
+    let size = |name: &str, usual: u32| match request.get(name) {
+        Some(Json::Number(number)) => *number as u32,
+        _ => usual,
+    };
+    let root = std::path::absolute(root).map_err(|error| error.to_string())?;
+    let mut page = load::open(root.join(name).as_os_str())?;
+    page.root = Some(root);
+    let view = (size("width", 1000), size("height", 800));
+    let styles = style::compute(&mut page, view);
+    Ok((page, styles, view))
+}
+
 /// The computed style of every element, in the order of the page. "properties" names others than the usual twenty.
 fn styles(request: &Json, root: &Path) -> Result<Json, String> {
     const USUAL: [&str; 20] = [
@@ -145,19 +164,11 @@ fn styles(request: &Json, root: &Path) -> Result<Json, String> {
         "listStyleType",
         "borderTopWidth",
     ];
-    let name = request.get("page").and_then(Json::as_str).ok_or("the request has no page")?;
-    let size = |name: &str, usual: u32| match request.get(name) {
-        Some(Json::Number(number)) => *number as u32,
-        _ => usual,
-    };
     let asked = match request.get("properties") {
         Some(Json::List(names)) => names.iter().filter_map(Json::as_str).map(String::from).collect(),
         _ => USUAL.map(String::from).to_vec(),
     };
-    let root = std::path::absolute(root).map_err(|error| error.to_string())?;
-    let mut page = load::open(root.join(name).as_os_str())?;
-    page.root = Some(root);
-    let styles = style::compute(&mut page, (size("width", 1000), size("height", 800)));
+    let (page, styles, _) = open(request, root)?;
     // textAlign is text-align.
     let css_name = |name: &str| {
         name.chars().fold(String::new(), |out, c| {

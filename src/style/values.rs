@@ -72,12 +72,15 @@ impl Length {
     pub const ZERO: Length = Length::Px(0.0);
 
     /// The length in pixels, snapped, for the size that percentages are of.
-    #[allow(dead_code)] // Layout is the first to call it.
     pub fn resolve(&self, basis: f32) -> f32 {
         snap(match self {
             Length::Px(px) => *px as f64,
             Length::Percent(percent) => *percent as f64 / 100.0 * basis as f64,
-            Length::Calc(calc) => finite(calc.resolve(basis as f64)),
+            // A sum is worked out in single precision, which can cost it the last 1/64.
+            Length::Calc(calc) => match **calc {
+                Calc::Sum { px, percent: Some(percent) } => (percent as f32 / 100.0 * basis + px as f32) as f64,
+                _ => finite(calc.resolve(basis as f64)),
+            },
         })
     }
 
@@ -477,7 +480,7 @@ impl Context<'_> {
     pub fn line_height(&self, font: &Font) -> f64 {
         match font.line_height {
             LineHeight::Normal => self.metrics(font).line() as f64,
-            LineHeight::Number(factor) => factor as f64 * font.font_size as f64,
+            LineHeight::Number(factor) => factor as f64 * font.drawn_size() as f64,
             LineHeight::Px(px) => px as f64,
         }
     }

@@ -1,0 +1,319 @@
+//! How wide and how high a box is: lengths, percentages, the words for sizes by content, limits, and the preferred ratio.
+
+use super::geometry::{Axes, Flow};
+use super::tree::{BoxId, Kind, is_away};
+use super::{Available, Frame, Space, Work, bits};
+use crate::parse::names as n;
+use crate::style::properties::{BoxSizing, Computed, Overflow, Size};
+use crate::style::values::{Length, snap};
+
+/// What a width of auto means.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Auto {
+    /// All the room there is.
+    Stretch,
+    /// As much as the content wants, within the room.
+    Fit,
+}
+
+/// The preferred width for each pixel of height, in the axes of the box.
+#[derive(Clone, Copy)]
+struct Ratio {
+    inline: f64,
+    block: f64,
+    of_border_box: bool,
+}
+
+impl Ratio {
+    /// The border box size along one axis from that along the other.
+    fn apply(self, from: f32, (from_edge, to_edge): (f32, f32), factor: f64) -> f32 {
+        if self.of_border_box {
+            snap(from as f64 * factor).max(to_edge)
+        } else {
+            snap((from - from_edge).max(0.0) as f64 * factor) + to_edge
+        }
+    }
+
+    fn to_block(self, inline: f32, frame: &Frame) -> f32 {
+        self.apply(inline, (frame.edge.inline(), frame.edge.block()), self.block / self.inline)
+    }
+
+    fn to_inline(self, block: f32, frame: &Frame) -> f32 {
+        self.apply(block, (frame.edge.block(), frame.edge.inline()), self.inline / self.block)
+    }
+}
+
+/// The size a box asks for, its least and its most.
+fn asked(style: &Computed) -> Axes<[&Size; 3]> {
+    let l = &style.layout;
+    Axes::new([&l.width, &l.min_width, &l.max_width], [&l.height, &l.min_height, &l.max_height])
+        .turned(Flow::of(style).is_vertical())
+}
+
+/// The axes in which what does not fit can be scrolled to.
+fn scrolled(style: &Computed) -> Axes<bool> {
+    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
+    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
+}
+
+/// A length, or None if it is a word or a percentage of nothing known.
+fn length(size: &Size, basis: Option<f32>) -> Option<f32> {
+    match size {
+        Size::Length(length @ Length::Px(_)) => Some(length.resolve(0.0)),
+        Size::Length(length) => basis.map(|basis| length.resolve(basis)),
+        _ => None,
+    }
+    .map(|length| length.max(0.0))
+}
+
+/// A least size is of nothing if it is of what is not known.
+fn length_or_zero(size: &Size, basis: Option<f32>) -> Option<f32> {
+    length(size, basis.or(Some(0.0)))
+}
+
+impl Work<'_> {
+    fn ratio(&self, id: BoxId) -> Option<Ratio> {
+        let boxed = &self.boxes.boxes[id];
+        let layout = &boxed.style.layout;
+        let natural = if let Kind::Replaced(size) = boxed.kind { size } else { None };
+        let (asked, has_auto) = (&layout.aspect_ratio.ratio, layout.aspect_ratio.has_auto);
+        let (width, height) = natural.filter(|_| has_auto).or(*asked)?;
+        if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
+            return None;
+        }
+        let size = Axes::new(width as f64, height as f64).turned(Flow::of(&boxed.style).is_vertical());
+        let of_border_box = !has_auto && layout.box_sizing == BoxSizing::BorderBox;
+        Some(Ratio { inline: size.inline, block: size.block, of_border_box })
+    }
+
+    fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
+        let boxed = &self.boxes.boxes[id];
+        let Kind::Replaced(size) = boxed.kind else { return None };
+        let (width, height) = size.unwrap_or_default();
+        Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
+    }
+
+    /// Whether the content counts nothing for the size, in each axis.
+    pub fn is_contained(&self, id: BoxId) -> Axes<bool> {
+        let contain = &self.style(id).paint.contain;
+        let is_all = contain.has("size") || contain.has("strict");
+        Axes::new(is_all || contain.has("inline-size"), is_all)
+    }
+
+    /// The width of the border box.
+    pub fn inline_size(&mut self, id: BoxId, space: &Space, frame: &Frame, auto: Auto) -> f32 {
+        let boxes = self.boxes;
+        let style = &boxes.boxes[id].style;
+        let [size, least, most] = asked(style).inline;
+        let edge = frame.edge.inline();
+        let is_border = style.layout.box_sizing == BoxSizing::BorderBox;
+        let outer = |length: f32| if is_border { length.max(edge) } else { length + edge };
+        let room = match space.available.inline {
+            Available::Length(room) => Some((room - frame.margin.inline()).max(edge)),
+            _ => None,
+        };
+        let block = self.block_size(id, space, frame, None, None);
+        let ratio = self.ratio(id);
+        let fit = |work: &mut Self| match (space.available.inline, room) {
+            (Available::Min, _) => work.content_size(id, space, frame, false),
+            (_, Some(room)) => {
+                let most = work.content_size(id, space, frame, true);
+                // The narrow width is asked for only if it can count.
+                if most <= room { most } else { room.max(work.content_size(id, space, frame, false)) }
+            }
+            _ => work.content_size(id, space, frame, true),
+        };
+        let by_ratio = ratio.zip(block).map(|(ratio, block)| ratio.to_inline(block, frame));
+        let is_word = |size: &Size| {
+            matches!(size, Size::Auto | Size::Content | Size::MinContent | Size::MaxContent | Size::FitContent)
+        };
+        // Limits of the height hold for the width too.
+        let limits = ratio.filter(|_| block.is_none()).map(|ratio| {
+            let [_, least, most] = asked(style).block;
+            let edge = frame.edge.block();
+            let limit = |size: &Size, basis| match (size, space.available.block) {
+                (Size::Stretch, Available::Length(room)) => Some((room - frame.margin.block()).max(edge)),
+                _ => length(size, basis).map(|length| if is_border { length.max(edge) } else { length + edge }),
+            };
+            let least = limit(least, space.basis.block.or(Some(0.0))).unwrap_or(0.0).max(edge);
+            let most = limit(most, space.basis.block).map_or(f32::INFINITY, |most| ratio.to_inline(most, frame));
+            (ratio.to_inline(least, frame), most)
+        });
+        let limited = |width: f32| limits.map_or(width, |(least, most)| width.min(most).max(least));
+        let word = |work: &mut Self, size: &Size| match size {
+            Size::MinContent | Size::MaxContent | Size::FitContent if by_ratio.is_some() => by_ratio,
+            Size::MinContent => Some(limited(work.content_size(id, space, frame, false))),
+            Size::MaxContent => Some(limited(work.content_size(id, space, frame, true))),
+            Size::FitContent => Some(limited(fit(work))),
+            Size::Stretch => room,
+            size => length(size, space.basis.inline).map(outer),
+        };
+        let wanted = word(self, size).or(by_ratio);
+        let is_loose = is_word(size) || length(size, space.basis.inline).is_none();
+        let wanted = match wanted {
+            Some(wanted) => wanted,
+            None if auto == Auto::Stretch && room.is_some() => limited(room.unwrap_or(0.0)),
+            None => word(self, &Size::FitContent).unwrap_or(0.0),
+        };
+        let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
+        let most_size = word(self, most);
+        let scrolls = scrolled(style);
+        let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
+        if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
+            // The content still counts, unless it can be scrolled to.
+            least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
+        }
+        wanted.min(most_size.unwrap_or(f32::INFINITY)).max(least_size.unwrap_or(0.0)).max(edge)
+    }
+
+    /// The height of the border box. Without a width and the height of the content it is what can be said before: None if it hangs on them.
+    pub fn block_size(
+        &self,
+        id: BoxId,
+        space: &Space,
+        frame: &Frame,
+        inline: Option<f32>,
+        content: Option<f32>,
+    ) -> Option<f32> {
+        if space.forced.block.is_some() {
+            return space.forced.block;
+        }
+        let style = self.style(id);
+        let [size, least, most] = asked(style).block;
+        let edge = frame.edge.block();
+        let outer = |length: f32| {
+            if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
+        };
+        let content = if self.is_contained(id).block { content.map(|_| edge) } else { content };
+        let natural = self.natural(id).map(|natural| natural.block + edge);
+        let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
+        let word = |size: &Size| match size {
+            Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
+            Size::Stretch => match space.available.block {
+                Available::Length(room) => Some((room - frame.margin.block()).max(edge)),
+                _ => None,
+            },
+            size => length(size, space.basis.block).map(outer),
+        };
+        let is_word = matches!(size, Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent);
+        let scrolls = scrolled(style);
+        let wanted = word(size).or(by_ratio).or(content.map(|content| natural.unwrap_or(content)))?;
+        let most = word(most).unwrap_or(f32::INFINITY);
+        let mut least_size = length_or_zero(least, space.basis.block).map(outer).or_else(|| word(least)).unwrap_or(0.0);
+        if *least == Size::Auto && by_ratio.is_some() && is_word && !scrolls.block && natural.is_none() {
+            // The content still counts, unless it can be scrolled to.
+            least_size = content.unwrap_or(0.0).min(most);
+        }
+        Some(wanted.min(most).max(least_size).max(edge))
+    }
+
+    /// The most that the border box can be high, if that is said in lengths.
+    pub fn most_block(&self, id: BoxId, space: &Space, frame: &Frame) -> Option<f32> {
+        let style = self.style(id);
+        let most = length(asked(style).block[2], space.basis.block)?;
+        let is_border = style.layout.box_sizing == BoxSizing::BorderBox;
+        Some(if is_border { most } else { most + frame.edge.block() })
+    }
+
+    /// Without a doctype a percentage looks further out for a height, past boxes that have none.
+    pub fn passed_basis(&self, id: BoxId, space: &Space) -> Option<f32> {
+        let is_passed = self.quirks && !is_away(self.style(id)) && self.has_auto_height(id);
+        space.basis.block.filter(|_| is_passed)
+    }
+
+    fn has_auto_height(&self, id: BoxId) -> bool {
+        matches!(asked(self.style(id)).block[0], Size::Auto | Size::Length(Length::Percent(_) | Length::Calc(_)))
+    }
+
+    /// Without a doctype the elements html and body are at least as high as the window. This is the room that they and their margins fill.
+    pub fn filling(&self, id: BoxId, space: &Space) -> Option<f32> {
+        self.page_room(id, space).filter(|_| *asked(self.style(id)).block[0] == Size::Auto)
+    }
+
+    /// The same room, also if the height of such an element is that of its content. Percentages in it are of this room then.
+    pub fn page_room(&self, id: BoxId, space: &Space) -> Option<f32> {
+        let is_page = self.quirks
+            && (self.is_page_part(id, n::HTML) || self.is_page_part(id, n::BODY))
+            && !is_away(self.style(id));
+        let [size, least, _] = asked(self.style(id)).block;
+        let is_word = |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
+        let is_open = is_page && (*size == Size::Auto || is_word(size) || is_word(least));
+        match space.available.block {
+            Available::Length(room) if is_open => Some(room),
+            _ => None,
+        }
+    }
+
+    /// The width of the border box that the content asks for: without any break if it is the widest, else with every break.
+    fn content_size(&mut self, id: BoxId, space: &Space, frame: &Frame, is_widest: bool) -> f32 {
+        let edge = frame.edge.inline();
+        if self.is_contained(id).inline {
+            return edge;
+        }
+        if let Some(natural) = self.natural(id) {
+            return natural.inline + edge;
+        }
+        let block = self.block_size(id, space, frame, None, None);
+        let block = block.map(|block| (block - frame.edge.block()).max(0.0));
+        let basis = block.or_else(|| self.passed_basis(id, space));
+        let key = (id, is_widest, bits(block), bits(basis));
+        if let Some(known) = self.widths.get(&key) {
+            return known + edge;
+        }
+        self.calls += 1;
+        let widest = match self.boxes.boxes[id].kind {
+            Kind::Lines => self.width_of_lines(id, [block, basis], is_widest),
+            // STAND-IN for the phases 6a, 6b and 7a, as in Work::content.
+            _ => self.width_of_blocks(id, [block, basis], is_widest),
+        };
+        self.widths.insert(key, widest);
+        widest + edge
+    }
+
+    /// The widest of the blocks in a box.
+    fn width_of_blocks(&mut self, id: BoxId, block: [Option<f32>; 2], is_widest: bool) -> f32 {
+        let boxes = self.boxes;
+        let mut widest = 0.0f32;
+        for &child in &boxes.boxes[id].children {
+            if !is_away(self.style(child)) && !self.is_over() {
+                widest = widest.max(self.outer_width(child, id, block, is_widest));
+            }
+        }
+        widest
+    }
+
+    /// What a child adds to the width of its parent: its margin box. The two heights are that of the parent and what percentages are of.
+    pub fn outer_width(
+        &mut self,
+        child: BoxId,
+        parent: BoxId,
+        [block, basis]: [Option<f32>; 2],
+        is_widest: bool,
+    ) -> f32 {
+        let (flow, own) = (Flow::of(self.style(parent)), Flow::of(self.style(child)));
+        let is_across = own.is_across(flow);
+        let around = is_across.then(|| self.view_across(flow));
+        let space = Space {
+            available: Axes::new(
+                if is_widest { Available::Max } else { Available::Min },
+                block.or(around).map_or(Available::Max, Available::Length),
+            ),
+            forced: Axes::default(),
+            basis: Axes::new(None, basis.or(around)),
+            parent: flow.mode,
+        }
+        .turned(is_across);
+        let frame = self.frame(child, &space);
+        if is_across {
+            self.lay(child, &space).size.block + frame.margin.block()
+        } else {
+            self.inline_size(child, &space, &frame, Auto::Fit) + frame.margin.inline()
+        }
+    }
+
+    /// The window along the height of a box, which is all that is known for lines that run across it. The box itself has no height yet.
+    pub fn view_across(&self, flow: Flow) -> f32 {
+        let is_turned = self.boxes.root.is_some_and(|root| Flow::of(self.style(root)).is_across(flow));
+        if is_turned { self.view.inline } else { self.view.block }
+    }
+}
