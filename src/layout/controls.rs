@@ -178,7 +178,9 @@ impl Builder<'_> {
             }
             Control::Menu => {
                 let (block, inline) = if around.extra.appearance.has("none") { (0.0, 0.0) } else { (1.0, 8.0) };
-                let line = (metrics.ascent + metrics.descent) as f32;
+                // Only one that is drawn as a plain box takes the line height that the page gives.
+                let is_plain = around.extra.appearance.has("none") && around.font.line_height != LineHeight::Normal;
+                let line = if is_plain { super::lines::line_height(&around, &metrics) } else { (metrics.ascent + metrics.descent) as f32 };
                 // Every choice makes it as wide as itself and no higher, and its baseline is that of the one that shows.
                 for option in self.options(node).collect::<Vec<_>>() {
                     let is_in_group = self.tree[option].parent.is_some_and(|parent| self.tree.element(parent).is_some_and(|e| e.name == n::OPTGROUP));
