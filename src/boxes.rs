@@ -7,7 +7,7 @@ use crate::layout::tree::{BoxTree, holds, is_away};
 use crate::layout::{self, place::Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Quirks, Tree};
-use crate::style::properties::{BorderCollapse, Display, Position, WritingMode};
+use crate::style::properties::{BorderCollapse, Direction, Display, Position, WritingMode};
 use crate::style::values::print_px;
 use crate::style::{self, Styles};
 use std::collections::HashSet;
@@ -55,11 +55,11 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
         let scroll = match () {
             _ if is_window && !(b.is_scroller && element.name == n::BODY) => page,
             _ if b.is_inline => (0.0, 0.0),
-            // Where borders collapse only those at the start are left out, in whole pixels.
-            _ if is_table && style.list.border_collapse == BorderCollapse::Collapse => (
-                b.scroll.0.max(b.flat.width() - side(b, 3).floor()),
-                b.scroll.1.max(b.flat.height() - side(b, 0).floor()),
-            ),
+            // Where borders collapse only those at the start are left out.
+            _ if is_table && style.list.border_collapse == BorderCollapse::Collapse => {
+                let start = if style.text.direction == Direction::Rtl { 1 } else { 3 };
+                (b.scroll.0.max(b.flat.width() - side(b, start)), b.scroll.1.max(b.flat.height() - side(b, 0)))
+            }
             _ => b.scroll,
         };
         let (client_left, client_top) = if b.is_inline { (0.0, 0.0) } else { (side(b, 3), side(b, 0)) };

@@ -309,6 +309,15 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     for cell in &grid.cells {
         put(cell.id, &cell.rows, &cell.columns);
     }
+    // Chromium takes an end of a row that has no border for the start of the next row. That is a fault of it, but every page with borders only at
+    // the start of its cells is laid out by it.
+    for row in 1..rows {
+        let (end, start) = ((row - 1) * (columns + 1) + columns, row * (columns + 1));
+        let goes_on = grid.cells.iter().any(|cell| cell.columns.end == columns && cell.rows.contains(&(row - 1)) && cell.rows.contains(&row));
+        if along[end] == 0.0 && !goes_on {
+            along[end] = along[start];
+        }
+    }
     let half = |widths: &mut dyn Iterator<Item = f32>| {
         widths.map(|width| if width.is_finite() { width / 2.0 } else { 0.0 }).fold(0.0, f32::max)
     };
@@ -321,20 +330,7 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     for cell in &grid.cells {
         out.insert(cell.id, flow.edges(edges(&cell.rows, &cell.rows, &cell.columns)));
     }
-    let own = if columns == 0 && rows > 0 {
-        [0.0; 4]
-    } else if rows == 0 || columns == 0 {
-        let own = sides(id);
-        let half = |width: f32| if width.is_finite() { width / 2.0 } else { 0.0 };
-        flow.edges(super::geometry::Sides {
-            inline_start: half(own.inline_start),
-            inline_end: half(own.inline_end),
-            block_start: half(own.block_start),
-            block_end: half(own.block_end),
-        })
-    } else {
-        flow.edges(edges(&(0..rows), &(0..rows), &(0..columns)))
-    };
+    let own = if rows == 0 || columns == 0 { [0.0; 4] } else { flow.edges(edges(&(0..rows), &(0..rows), &(0..columns))) };
     out.insert(id, own);
 }
 
