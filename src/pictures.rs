@@ -148,7 +148,7 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32)) {
 }
 
 /// A data address can be as long as a file.
-fn short(url: &str) -> String {
+pub fn short(url: &str) -> String {
     if url.len() > 200 { url.chars().take(100).chain("...".chars()).collect() } else { url.into() }
 }
 

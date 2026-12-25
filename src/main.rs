@@ -118,7 +118,8 @@ fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, Stri
     let mut styles = style::compute(&mut page, size);
     pictures::load(&mut page, &mut styles, size);
     let (text, is_any) = boxes::chosen(&page.tree, &styles, size, selector)?;
-    for warning in &page.warnings {
+    // Which fonts cannot be had shows only when a text wants them.
+    for warning in page.warnings.iter().chain(styles.fonts.failed.borrow().iter()) {
         complain(warning, &glow);
     }
     print(&text).map(|()| is_any)

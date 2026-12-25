@@ -3,7 +3,7 @@
 use crate::mac::{self, Member};
 use crate::style::properties::{Family, Font, FontStyle};
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Everything is in pixels at the size that was asked for.
@@ -54,6 +54,10 @@ pub struct WebFont {
     pub width: f64,
     pub is_italic: bool,
     pub ranges: Option<Rc<[(u32, u32)]>>,
+    /// How much larger it is drawn than it is asked for.
+    pub adjust: f64,
+    /// What stands for its own ascent, descent and line gap, in shares of its size.
+    pub overrides: [Option<f64>; 3],
     pub sources: Vec<Source>,
     /// Read when it is first needed. None inside if no source can be had.
     pub member: OnceCell<Option<Member>>,
@@ -65,7 +69,7 @@ pub enum Source {
 }
 
 /// The bytes at an address.
-pub type Load = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+pub type Load = Box<dyn Fn(&str) -> Result<Vec<u8>, String>>;
 
 /// Every font that was asked for before.
 #[derive(Default)]
@@ -73,6 +77,10 @@ pub struct Fonts {
     /// Those of the page win over installed ones of the same name.
     pub web: Vec<WebFont>,
     pub load: Option<Load>,
+    /// The characters of the page. A font for none of them is not loaded.
+    pub letters: HashSet<char>,
+    /// Why fonts of the page could not be had.
+    pub failed: RefCell<Vec<String>>,
     chosen: RefCell<HashMap<Key, Faces>>,
     families: RefCell<HashMap<String, Rc<Vec<Member>>>>,
 }
@@ -93,8 +101,8 @@ fn installed(family: &Family) -> &str {
 }
 
 impl Fonts {
-    pub fn new(load: Load) -> Fonts {
-        Fonts { load: Some(load), ..Fonts::default() }
+    pub fn new(load: Load, letters: HashSet<char>) -> Fonts {
+        Fonts { load: Some(load), letters, ..Fonts::default() }
     }
 
     pub fn metrics(&self, font: &Font) -> Metrics {
@@ -124,10 +132,10 @@ impl Fonts {
         // Chromium measures whole hundredths of a pixel, found in single precision. Core Text takes a size of nothing for "the usual size".
         let used = (size * 100.0).floor() as f64 / 100.0;
         let drawn = if used > 0.0 { used } else { 1.0 };
-        let face = |font: mac::Font, ranges| {
-            let metrics = Metrics::of(&font, drawn, if used > 0.0 { 1.0 } else { 0.0 });
+        let face = |font: mac::Font, size, ranges| {
+            let metrics = Metrics::of(&font, size, if used > 0.0 { 1.0 } else { 0.0 });
             let (name, has_old_kerning) = (font.name(), font.has_old_kerning());
-            Rc::new(Face { name, font, size: drawn, metrics, has_old_kerning, known: RefCell::default(), ranges })
+            Rc::new(Face { name, font, size, metrics, has_old_kerning, known: RefCell::default(), ranges })
         };
         let (weight, width) = (weight as f64, width as f64);
         let mut faces = Vec::new();
@@ -136,19 +144,27 @@ impl Fonts {
             let web = if let Family::Name(name) = family { self.web(name, weight, width, is_italic) } else { Vec::new() };
             if !web.is_empty() {
                 let of = |font: &&WebFont| {
-                    let found = mac::Font::of(font.member.get()?.as_ref()?, drawn)?;
+                    let own = drawn * font.adjust;
+                    let found = mac::Font::of(font.member.get()?.as_ref()?, own)?;
                     let (least, most) = font.weights;
-                    let found = if least < most { found.weighing(drawn, weight.clamp(least, most))? } else { found };
-                    Some(face(found, font.ranges.clone()))
+                    let found = if least < most { found.weighing(own, weight.clamp(least, most))? } else { found };
+                    let mut face = face(found, own, font.ranges.clone());
+                    if let Some(face) = Rc::get_mut(&mut face) {
+                        let metrics = &mut face.metrics;
+                        for (own_share, value) in font.overrides.iter().zip([&mut metrics.ascent, &mut metrics.descent, &mut metrics.leading]) {
+                            *value = own_share.map_or(*value, |share| (share * own).round());
+                        }
+                    }
+                    Some(face)
                 };
                 faces.extend(web.iter().filter_map(of));
             } else if matches!(name, "system-ui" | "BlinkMacSystemFont") {
-                faces.extend(mac::Font::system(drawn, weight, is_italic).map(|font| face(font, None)));
+                faces.extend(mac::Font::system(drawn, weight, is_italic).map(|font| face(font, drawn, None)));
             } else {
                 let members = self.members(name);
                 let away = |m: &&Member| distance((m.weight, m.width, m.slant > 0.0), weight, width, is_italic);
                 let nearest = members.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
-                faces.extend(nearest.and_then(|member| mac::Font::of(member, drawn)).map(|font| face(font, None)));
+                faces.extend(nearest.and_then(|member| mac::Font::of(member, drawn)).map(|font| face(font, drawn, None)));
             }
         }
         // The first one gives the line its height, and that is the first one with a space in its range.
@@ -171,19 +187,28 @@ impl Fonts {
             let own = (weight.clamp(font.weights.0, font.weights.1), (font.width - 100.0) / 100.0, font.is_italic);
             distance(own, weight, width, is_italic)
         };
-        let is_there = |font: &&WebFont| font.family == name && self.read(font).is_some();
+        let is_needed = |font: &WebFont| {
+            // A font for signs of its own is named by the content of a style, whose characters are not looked at.
+            let has_own = |ranges: &[(u32, u32)]| ranges.iter().any(|(from, to)| *from <= 0xF8FF && *to >= 0xE000);
+            font.ranges.as_ref().is_none_or(|ranges| has_own(ranges)) || self.letters.iter().any(|c| is_in(&font.ranges, *c))
+        };
+        let is_there = |font: &&WebFont| self.read(font).is_some();
         let mut found: Vec<&WebFont> = self.web.iter().filter(|font| font.family == name).collect();
         found.sort_by(|a, b| away(a).total_cmp(&away(b)));
         // One that cannot be had leaves its place to the next.
-        let Some(first) = found.iter().find(|font| is_there(font)).map(|font| away(font)) else { return Vec::new() };
-        self.web.iter().rev().filter(|font| font.family == name && away(font) == first).filter(is_there).collect()
+        let Some(first) = found.iter().find(|font| !is_needed(font) || is_there(font)).map(|font| away(font)) else { return Vec::new() };
+        self.web.iter().rev().filter(|font| font.family == name && away(font) == first && is_needed(font)).filter(is_there).collect()
     }
 
     fn read<'a>(&self, font: &'a WebFont) -> Option<&'a Member> {
         let (width, slant) = ((font.width - 100.0) / 100.0, if font.is_italic { 1.0 } else { 0.0 });
         let source = |source: &Source| match source {
             Source::Installed(name) => mac::members(name).into_iter().next(),
-            Source::File(url) => mac::read(&self.load.as_ref()?(url)?, font.weights.0, width, slant),
+            Source::File(url) => {
+                let bytes = self.load.as_ref()?(url);
+                let read = |bytes: Vec<u8>| mac::read(&bytes, font.weights.0, width, slant).ok_or_else(|| format!("not a font: {}", crate::pictures::short(url)));
+                bytes.and_then(read).map_err(|why| self.failed.borrow_mut().push(format!("no font: {why}"))).ok()
+            }
         };
         font.member.get_or_init(|| font.sources.iter().find_map(source)).as_ref()
     }
