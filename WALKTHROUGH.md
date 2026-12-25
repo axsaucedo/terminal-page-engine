@@ -310,7 +310,7 @@ make compare PAGE=.github/adrs/001-page-engine/research/spikes/real-pages/report
 
 ### 18. The same question to Firefox
 
-How hard is it to equal Chromium? Firefox does not on this page. Run it twice: the first run after Firefox starts gave other numbers both times that it was tried, 41 of 298 and not 176. The runs after it all gave 176. Nobody has looked into the cause yet.
+How hard is it to equal Chromium? Firefox does not on this page. Run it twice, because the first run after Firefox starts may give other numbers: 41 of 298 in three of four tries, and 176 in one. The runs after it all gave 176. Nobody has looked into the cause.
 
 ```sh
 make compare PAGE=https://sqlite.org/lang_select.html ENGINE=firefox
@@ -320,7 +320,7 @@ make compare PAGE=https://sqlite.org/lang_select.html ENGINE=firefox
 
 *A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
-- **Right:** a list of boxes, worst first, and a last line with the count: 176 of 298 from the second run on. Mostly the lines have another height. `ALL=1` prints the whole list.
+- **Right:** a list of boxes, worst first, under a title that does not name Firefox, and a last line with the count: 176 of 298 from the second run on. Mostly the lines have another height. `ALL=1` prints the whole list.
 - **Broken:** no list at all. That means that the command compares Chromium with itself.
 
 ### 19. Run the checks of the parser
