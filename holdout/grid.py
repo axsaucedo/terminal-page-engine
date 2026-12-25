@@ -6,11 +6,12 @@ Groups: real, rules, subgrid, nested, random, mixed. No group: all of them. "sub
 "mixed" puts grids, flexboxes, tables, floats and blocks into each other. The deep pages of "nested" are 20 to 30 levels deep: an engine that does
 not keep results does not end there. It has 30 seconds, twice, for a page that takes Chromium a few milliseconds.
 Pages stay in tmp/grid/pages. The options, the engines and how a page is judged are those of flex.py.
-Source of truth: live Chromium, scripts off, on every check.
+Source of truth: live Chromium, scripts off, on every check. Firefox agrees on 92 of 100 rules and on half of the grids of "random". It does not
+finish the page that is 20 grids of alternating directions deep in 2 minutes, so ask it group by group and leave out "nested".
 """
 import random, re, sys
 
-import blocks, flex, tables
+import blocks, flex
 from blocks import CASES, FITS, add
 from flex import ALIGN, BASE, SHEET, SPREAD
 from flow import FLAT, styled
@@ -174,13 +175,20 @@ def grid_box(r, style, child):
     return f'\n<div style="{style};display:{r.choice(["grid"] * 6 + ["inline-grid"])};{styled(r, BOX)}">{inside}</div>'
 
 
+def plain_table(r, style, child):
+    """tables.py has the hard ones. Firefox agrees on 14 of 260 pages with those, so they would hide what the mix is about."""
+    cell = lambda: f"<td>{child() if r.random() < .4 else 'X' * r.randint(1, 5)}</td>"
+    columns = r.randint(1, 3)
+    return f'\n<table style="border-spacing:0;{r.choice(["", "", "width:100%"])}">{"".join("<tr>" + "".join(cell() for _ in range(columns)) + "</tr>" for _ in range(r.randint(1, 3)))}</table>'
+
+
 def fill():
     flex.documents(DOCUMENTS)
     rules("rules", GRID)
     rules("subgrid", SUBGRID)
     nested()
     flex.generated("random", 300, grid_box, grid_box, grid_box, flex.block_box)
-    flex.generated("mixed", 300, grid_box, grid_box, flex.flex_box, tables.table_box, flex.block_box, flex.float_box)
+    flex.generated("mixed", 300, *[grid_box] * 4, *[flex.flex_box] * 2, plain_table, flex.block_box, flex.float_box)
 
 
 if __name__ == "__main__":
