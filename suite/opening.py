@@ -68,12 +68,10 @@ def main():
         (folder / "pages").symlink_to(o.pages.resolve())
         server = Server(("127.0.0.1", 0), lambda *a: Handler(*a, directory=str(folder)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
+        import reference
+        with reference.browser("chromium") as browser:
             tab = browser.new_context(java_script_enabled=False).new_page()
             checks(o, folder, f"http://127.0.0.1:{server.server_address[1]}", tab)
-            browser.close()
     print("\n".join(f"{n} checks by {truth}" for truth, n in COUNT.items()) + f"\n{len(WRONG)} wrong")
     return bool(WRONG)
 

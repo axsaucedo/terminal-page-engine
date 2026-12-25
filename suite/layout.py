@@ -92,10 +92,9 @@ def resources(wpt, page, text, out, change=bare):
 
 
 async def prepare(wpt, lists, out):
-    from playwright.async_api import async_playwright
+    from reference import browser_async
     pages, expected = os.path.join(out, "pages"), {}
-    async with async_playwright() as p:
-        browser = await p.chromium.launch()
+    async with browser_async("chromium") as browser:
         tab = await browser.new_page()
         for path in [line for name in lists for line in open(name).read().split()]:
             text = open(os.path.join(wpt, path), encoding="utf-8", newline="").read()
@@ -112,7 +111,6 @@ async def prepare(wpt, lists, out):
             expected[path] = {
                 "page": name, "tags": [tag for tag, _ in full["elements"]], "tests": full["tests"],
                 "data": {i: d for i, (_, a) in enumerate(full["elements"]) if (d := {k: v for k, v in a.items() if k.startswith("data-")})}}
-        await browser.close()
     json.dump(expected, open(os.path.join(out, "expected.json"), "w"))
     print(len(expected), "files,", sum(len(e["tests"]) for e in expected.values()), "subtests")
 

@@ -447,9 +447,9 @@ def main():
     for group in [real_event, network, types, encodings, files, commands] + [boxes] * ARGS.boxes:
         group()
     counts = collections.defaultdict(lambda: [0, 0])
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/suite")
+    import reference
+    with reference.browser("chromium") as browser:
         TAB = browser.new_context(java_script_enabled=False, viewport={"width": 1000, "height": 800}).new_page()
         for source, name, test in CHECKS:
             if ARGS.names and not any(n in name for n in ARGS.names):
@@ -461,7 +461,6 @@ def main():
             counts[source][0] += not problem
             counts[source][1] += 1
             print(ink("ok  ", DONE) if not problem else ink("FAIL", ERROR), f"[{source}] {name}" + (f": {problem}" if problem else ""), flush=True)
-        browser.close()
     server.shutdown()
     good, total = map(sum, zip(*counts.values())) if counts else (0, 0)
     print(table("opening pages", [(s, f"{a} of {b}") for s, (a, b) in sorted(counts.items())] + [("all", f"{good} of {total}")]))
