@@ -5,8 +5,8 @@ use crate::layout;
 use crate::layout::place::{Found, found};
 use crate::layout::tree::{holds, is_away};
 use crate::parse::names as n;
-use crate::parse::tree::{DOCUMENT, Data, NodeId, Quirks, Tree};
-use crate::style::properties::Position;
+use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Quirks, Tree};
+use crate::style::properties::{Display, Position};
 use crate::style::values::print_px;
 use crate::style::{self, Styles};
 
@@ -14,7 +14,8 @@ use crate::style::{self, Styles};
 pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, String> {
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
     let view = (view.0 as f64, view.1 as f64);
-    let (found, page) = found(tree, &boxes, flow, &window);
+    let (mut found, page) = found(tree, &boxes, flow, &window);
+    shapes(tree, styles, &mut found);
     let mut out = Vec::new();
     for node in tree.descendants(DOCUMENT) {
         let (Some(element), Some(style)) = (tree.element(node), styles.get(node)) else { continue };
@@ -67,6 +68,28 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         out.push(Json::Object(object));
     }
     Ok(Json::List(out))
+}
+
+/// STAND-IN for phase 7b: what is drawn in a picture made of shapes has a box, and until the shapes are known it is that of the whole picture.
+fn shapes(tree: &Tree, styles: &Styles, found: &mut [Option<Found>]) {
+    const AROUND: [&str; 7] = ["svg", "g", "a", "switch", "text", "tspan", "textPath"];
+    const DRAWN: [&str; 10] =
+        ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use", "image", "foreignObject"];
+    let name = |node: NodeId| {
+        tree.element(node).filter(|e| e.ns == Ns::Svg).map_or("", |element| tree.names.text(element.name))
+    };
+    for node in tree.descendants(DOCUMENT) {
+        let own = name(node);
+        let Some(parent) = tree[node].parent.filter(|parent| AROUND.contains(&name(*parent))) else { continue };
+        let is_shown = styles.get(node).is_some_and(|style| style.layout.display != Display::None);
+        if is_shown
+            && (AROUND.contains(&own) || DRAWN.contains(&own))
+            && let Some(around) = &found[parent.index()]
+        {
+            let Found { rect, flat, start, .. } = *around;
+            found[node.index()] = Some(Found { rect, flat, start, is_inline: true, ..Found::default() });
+        }
+    }
 }
 
 fn sides(b: &Found) -> [f64; 4] {
@@ -123,7 +146,8 @@ pub fn chosen(tree: &Tree, styles: &Styles, view: (u32, u32), selector: &str) ->
         return Ok(("[]\n".into(), false));
     }
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
-    let (found, _) = found(tree, &boxes, flow, &window);
+    let (mut found, _) = found(tree, &boxes, flow, &window);
+    shapes(tree, styles, &mut found);
     let line = |node: &NodeId| {
         let attr = |name| Json::Text(tree.attr(*node, name).unwrap_or_default().to_string());
         let tag = tree.element(*node).map_or("", |e| tree.names.text(e.name));
