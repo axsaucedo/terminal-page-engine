@@ -1,7 +1,9 @@
 //! From styles to boxes. A box that starts its own formatting context is laid out by one function, Work::lay, whatever is in it.
 //! Every length is a whole number of 1/64 pixels, and every size is that of the border box.
 
+mod align;
 mod block;
+mod flex;
 pub mod geometry;
 pub mod inline;
 mod lines;
@@ -41,17 +43,26 @@ pub struct Space {
     pub stretch: Axes<bool>,
     /// What percentages are of. None if that is not known, or hangs on the box itself.
     pub basis: Axes<Option<f32>>,
+    /// The settled height came from the content after all, so percentages in the box are of nothing known. Without a settled height it is asked what
+    /// the content makes of it, whatever the style says.
+    pub is_loose: bool,
+    /// What percentages in the box are of, where that is not the settled height.
+    pub whole: Option<f32>,
     pub parent: WritingMode,
 }
 
 /// A box that is laid out, in its own axes. It does not know where it stands.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub size: Axes<f32>,
     /// From the start of the box to its first and its last baseline.
     pub baselines: [Option<f32>; 2],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
+    /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
+    pub hangs: bool,
+    /// The height that the content asks for, with border and padding, whatever the style and the parent say.
+    pub natural: f32,
     pub children: Vec<Placed>,
     /// The absolute boxes in it that have not met the box that holds them.
     pub waiting: Vec<Waiting>,
@@ -104,8 +115,11 @@ pub struct Inner {
     pub block: Option<f32>,
     /// What the heights of the children are a percentage of. It is the height, but without a doctype it can come from further out.
     pub basis: Option<f32>,
-    /// The most height that the content can have, if that is known.
+    /// The most height that the content can have, if that is known, and the least.
     pub most: Option<f32>,
+    pub least: f32,
+    /// Whether more content makes the box higher, also if its height is known.
+    pub grows: bool,
     /// Whether the margins of the first and the last child touch those of the box itself.
     pub joins: (bool, bool),
 }
@@ -123,9 +137,9 @@ pub struct Work<'a> {
     pub fonts: &'a Fonts,
     pub calls: usize,
     most_calls: usize,
-    kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
-    /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
-    widths: HashMap<(BoxId, bool, u32, u32), f32>,
+    kept: HashMap<(BoxId, [u32; 9]), Rc<Layout>>,
+    /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
+    widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
 }
 
 /// The layout of the window, with the root element in it. The view is its width and height.
@@ -164,6 +178,8 @@ impl Work<'_> {
             block: Some(self.view.block),
             basis: Some(self.view.block),
             most: None,
+            least: 0.0,
+            grows: false,
             joins: (false, false),
         };
         let content = self.blocks(&[root], None, &inner, None);
@@ -191,8 +207,9 @@ impl Work<'_> {
         match boxed.kind {
             Kind::Lines => self.lines(id, inner, open),
             Kind::Replaced(_) => block::Content::default(),
-            // STAND-IN for the phases 6a, 6b and 7a: flexbox, tables and grids are blocks below each other.
-            Kind::Flex | Kind::Grid | Kind::Table => self.blocks(&boxed.children, Some(id), inner, open),
+            Kind::Flex => self.flex(id, inner),
+            // STAND-IN for the phases 6b and 7a: tables and grids are blocks below each other.
+            Kind::Grid | Kind::Table => self.blocks(&boxed.children, Some(id), inner, open),
             _ => self.blocks(&boxed.children, Some(id), inner, open),
         }
     }
@@ -240,11 +257,11 @@ impl Space {
             forced: self.forced.turned(is_across),
             stretch: self.stretch.turned(is_across),
             basis: self.basis.turned(is_across),
-            parent: self.parent,
+            ..self
         }
     }
 
-    fn key(&self) -> [u32; 8] {
+    fn key(&self) -> [u32; 9] {
         // Bit patterns of numbers that no length is.
         let available = |available| match available {
             Available::Length(length) => f32::to_bits(length),
@@ -258,8 +275,9 @@ impl Space {
             bits(self.forced.block),
             bits(self.basis.inline),
             bits(self.basis.block),
+            bits(self.whole),
             self.parent as u32,
-            self.stretch.inline as u32 * 2 + self.stretch.block as u32,
+            self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]
     }
 }
