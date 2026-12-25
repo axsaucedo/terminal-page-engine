@@ -43,3 +43,48 @@ ln -s ~/Programming/agentic/page-engine/tmp/data tmp/data
 So keep `tmp/venv` in the first checkout. If you work in that checkout and not in a clone, both folders are there already and you skip this.
 
 Every command below is typed in the root of the clone.
+
+## Feature tour
+
+In a ph pane the titles and names in our own output have one purple, `#b82cff`, which the shader lights up. In the pictures they turn from purple to blue to pink, as in a terminal without the shader. Text and JSON from a page have no colours yet. Steps 4 to 11 print JSON, and the picture there shows what the numbers mean.
+
+### 1. Read a live page as text
+
+```sh
+target/release/page-engine text https://sqlite.org/lang_select.html | head -n 8
+```
+
+![The first eight lines of the SQLite page about SELECT as plain text](docs/walkthrough/01-text.svg)
+
+*A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** the words of the page as it is today, in reading order, after about three seconds. Without `head` you get all of it, and `| less` works too.
+- **Broken:** tags, style rules or scripts between the words, or menus that a browser hides.
+
+### 2. Ask where something stands
+
+This is what an agent uses. It gets the place and size of every match in pixels, without a browser.
+
+```sh
+target/release/page-engine boxes https://sqlite.org/lang_select.html h1 | head -n 4
+```
+
+![Three headings of the SQLite page as JSON, each with its box](docs/walkthrough/02-boxes.svg)
+
+*A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** one JSON object for each heading, on a line of its own. Each `y` is larger than the one before, and the widths are 984, which is 1000 less the margins.
+- **Broken:** boxes of width 0, or two headings at the same `y`. Step 17 judges the numbers.
+
+### 3. Read a report with a table
+
+```sh
+target/release/page-engine text .github/adrs/001-page-engine/research/spikes/real-pages/reports/report-tests.html
+```
+
+![A test report as text, with its table separated by tabs](docs/walkthrough/03-report.svg)
+
+*A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** the cells of a row stand on one line with a tab between them, so the table can be pasted into a sheet.
+- **Broken:** cells of one row on several lines, or a row that runs into the next one. Long rows wrap in a narrow pane, and that is only the terminal.
