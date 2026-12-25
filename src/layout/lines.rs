@@ -713,10 +713,14 @@ impl Work<'_> {
         let mut filled = vec![false; around.len()];
         let (mut opened, mut closed) = (Vec::new(), Vec::new());
         let mut before = base;
+        let isolates = |id: BoxId| !matches!(self.style(id).layout.unicode_bidi, UnicodeBidi::Normal | UnicodeBidi::Embed | UnicodeBidi::BidiOverride);
         for piece in &line.pieces {
             let new = laid(*piece);
             match new.part {
                 Part::Open => {
+                    if isolates(new.id) && let Some((.., level)) = content.isolated.iter().find(|(from, ..)| *from == piece.from) {
+                        units.push((None, *level, around.clone()));
+                    }
                     around.push(new.id);
                     filled.push(false);
                     opened.push(new.id);
@@ -728,6 +732,9 @@ impl Work<'_> {
                     }
                     around.pop();
                     closed.push(new.id);
+                    if isolates(new.id) && let Some((.., level)) = content.isolated.iter().find(|(_, to, _)| *to == piece.from) {
+                        units.push((None, *level, around.clone()));
+                    }
                 }
                 _ => {
                     filled.fill(true);
@@ -1023,7 +1030,6 @@ impl Work<'_> {
         let block = layout.size.turned(own.is_across(flow)).block;
         let baseline = match style.layout.display {
             _ if own.is_across(flow) => None,
-            _ if matches!(self.boxes.boxes[id].kind, Kind::Replaced(_)) => None,
             Display::InlineFlex | Display::InlineGrid | Display::InlineTable => layout.baselines[0],
             // A box that scrolls has its baseline at its bottom.
             _ if scrolls(style) => None,

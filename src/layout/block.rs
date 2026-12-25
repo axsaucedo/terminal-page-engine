@@ -91,6 +91,12 @@ impl Work<'_> {
             joins: (false, false),
             at: At::default(),
         };
+        let legend = self.boxes.boxes[id].legend.map(|legend| self.on_border(legend, &inner, inner.flow.sides(frame.border).block_start));
+        // What the legend takes of the height, more than the border does.
+        let taken = legend.as_ref().map_or(0.0, |(_, taken)| *taken);
+        inner.origin.block += taken;
+        inner.block = inner.block.map(|block| (block - taken).max(0.0));
+        inner.basis = inner.basis.map(|block| (block - taken).max(0.0));
         let (starts_open, ends_open) =
             (open.is_some() && edge.block_start == 0.0, open.is_some() && edge.block_end == 0.0);
         inner.joins = (starts_open, ends_open);
@@ -125,7 +131,7 @@ impl Work<'_> {
         }
         let end = frame.margin.block_end;
         let given = open.unwrap_or_default();
-        let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block();
+        let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block() + taken;
         if let Some(room) = filling {
             let rise = if starts_open { content.rise.unwrap_or(content.open.sum()) } else { given.sum() };
             let margins = if open.is_none() {
@@ -137,7 +143,8 @@ impl Work<'_> {
             natural = natural.max(room - margins);
         }
         natural = natural.max(content.least);
-        let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0).max(content.least);
+        let least = if legend.is_some() { edge.block() + taken } else { content.least };
+        let block = self.block_size(id, space, frame, Some(inline), Some(natural)).unwrap_or(0.0).max(least);
         let size = Axes::new(inline, block);
         let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let (rise, open) = match content.rise {
@@ -151,12 +158,16 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
         };
-        let shift = self.content_shift(id, block - edge.block() - reach.max(0.0));
+        let shift = self.content_shift(id, block - edge.block() - taken - reach.max(0.0));
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
+        if content.baselines[1].is_none() && let Some(above) = super::controls::baseline(self.tree, self.boxes.boxes[id].node, self.style(id), edge.block_end) {
+            content.baselines[1] = Some(block - above);
+        }
+        content.children.extend(legend.map(|(legend, _)| legend));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -166,7 +177,7 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            reach: edge.block_start + shift + flowing,
+            reach: edge.block_start + taken + shift + flowing,
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
             children: content.children,
             waiting,
@@ -175,6 +186,36 @@ impl Work<'_> {
             text: None,
         };
         Flowed { layout: Rc::new(layout), rise, is_through, open }
+    }
+
+    /// Puts the legend of a fieldset in the middle of its upper border, and says how much lower the content starts because of it.
+    fn on_border(&mut self, id: BoxId, inner: &Inner, border: f32) -> (Placed, f32) {
+        let space = Space {
+            available: Axes::new(Available::Length(inner.inline), Available::Max),
+            forced: Axes::default(),
+            stretch: Axes::default(),
+            basis: Axes::new(Some(inner.inline), None),
+            parent: inner.flow.mode,
+        };
+        let layout = self.lay(id, &space.turned(Flow::of(self.style(id)).is_across(inner.flow)));
+        let margin = inner.flow.sides(Flow::of(self.style(id)).edges(self.frame(id, &space).margin));
+        let size = layout.size.turned(Flow::of(self.style(id)).is_across(inner.flow));
+        let (mut inline, margin) = self.across(id, None, inner, size.inline, margin, Align::NORMAL);
+        let l = &self.style(id).layout;
+        if ![&l.margin_left, &l.margin_right].into_iter().any(|margin| *margin == properties::Auto::Auto) {
+            // It takes the place that its own text-align says.
+            let free = (inner.inline - size.inline - margin.inline()).max(0.0);
+            inline += match self.style(id).text.text_align {
+                TextAlign::Center => snap(free as f64 / 2.0),
+                TextAlign::Left if inner.flow.is_rtl => free,
+                TextAlign::Right if !inner.flow.is_rtl => free,
+                TextAlign::End => free,
+                _ => 0.0,
+            };
+        }
+        let top = snap((border - size.block).max(0.0) as f64 / 2.0);
+        let taken = (top + size.block + margin.block_end - border).max(0.0);
+        (Placed { id, offset: Axes::new(inline, top), moved: Axes::default(), margin: [0.0; 4], layout }, taken)
     }
 
     /// Puts the marker of a list item beside its first line. If the marker reaches higher up, what holds the line goes down.
@@ -567,7 +608,7 @@ impl Work<'_> {
     pub fn shrinks(&self, id: BoxId) -> bool {
         let boxed = &self.boxes.boxes[id];
         matches!(boxed.kind, Kind::Table | Kind::Replaced(_))
-            || self.is_page_part(id, n::BUTTON)
+            || [n::BUTTON, n::INPUT, n::SELECT, n::TEXTAREA].into_iter().any(|name| self.is_page_part(id, name))
             || boxed.style.layout.float != properties::Float::None
     }
 

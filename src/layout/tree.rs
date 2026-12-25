@@ -1,5 +1,6 @@
 //! From elements to boxes: which there are, what is inside which, and what kind each is.
 
+use super::controls;
 use super::geometry::{Axes, Flow, Sides};
 use super::counters::{Counters, is_list_item, written};
 use super::inline::{Content, language_of};
@@ -35,6 +36,8 @@ pub struct Box {
     pub scrolled: Axes<bool>,
     /// The box beside a list item that holds its number or its bullet.
     pub marker: Option<BoxId>,
+    /// The legend of a fieldset, which stands on its upper border.
+    pub legend: Option<BoxId>,
     /// It is a marker in the line that ends with a space, and other spaces after that one fold.
     pub ends_in_space: bool,
 }
@@ -125,11 +128,11 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
     BoxTree { boxes: builder.boxes, words: builder.words, root, ..BoxTree::default() }
 }
 
-struct Builder<'a> {
-    tree: &'a Tree,
-    styles: &'a Styles,
-    first: Computed,
-    boxes: Vec<Box>,
+pub struct Builder<'a> {
+    pub tree: &'a Tree,
+    pub styles: &'a Styles,
+    pub first: Computed,
+    pub boxes: Vec<Box>,
     words: Vec<String>,
     counters: Counters,
     scrolled_by_window: Option<NodeId>,
@@ -138,20 +141,20 @@ struct Builder<'a> {
 }
 
 /// The children of one box while they are sorted into blocks and lines.
-struct Children {
+pub struct Children {
     of: BoxId,
     /// The style that a box without an element takes after.
-    style: Rc<Computed>,
-    blocks: Vec<BoxId>,
+    pub style: Rc<Computed>,
+    pub blocks: Vec<BoxId>,
     line: Vec<BoxId>,
     /// The inline boxes that are open at this point, outermost first.
     open: Vec<BoxId>,
 }
 
 impl Builder<'_> {
-    fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
+    pub fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
         let scrolled = scrolled(&style);
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new(), holder: None, scrolled, marker: None, ends_in_space: false });
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new(), holder: None, scrolled, marker: None, legend: None, ends_in_space: false });
         self.boxes.len() - 1
     }
 
@@ -176,7 +179,19 @@ impl Builder<'_> {
         self.children(node, &mut content);
         self.holders = before;
         self.fill(id, content);
+        if self.is(node, n::FIELDSET) {
+            let legend = self.boxes[id].children.iter().position(|child| self.is_legend(*child));
+            self.boxes[id].legend = legend.map(|at| self.boxes[id].children.remove(at));
+        }
         id
+    }
+
+    fn is(&self, node: NodeId, name: n::Name) -> bool {
+        self.tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name)
+    }
+
+    fn is_legend(&self, id: BoxId) -> bool {
+        self.boxes[id].node.is_some_and(|node| self.is(node, n::LEGEND)) && !is_out_of_flow(&self.boxes[id].style)
     }
 
     fn fill(&mut self, id: BoxId, mut content: Children) {
@@ -210,6 +225,9 @@ impl Builder<'_> {
         self.generated(parent, Pseudo::Before, content);
         let (tree, summary) = (self.tree, summary_of_closed(self.tree, parent));
         if let Some(summary) = summary {
+            if summary.is_none() {
+                self.usual_summary(content);
+            }
             self.some(tree.children(parent).filter(|node| Some(*node) == summary), parent, content);
             // Chromium lays out what is closed, but its box has no height.
             let mut style = Computed::child_of(&content.style, &self.first);
@@ -222,9 +240,12 @@ impl Builder<'_> {
             self.some(tree.children(parent).filter(|node| Some(*node) != summary), parent, &mut closed);
             self.fill(id, closed);
             self.whole(id, content);
+        } else if self.is(parent, n::DETAILS) && !tree.children(parent).any(|child| self.is(child, n::SUMMARY)) {
+            self.usual_summary(content);
+            self.some(tree.children(parent), parent, content);
         } else if self.is_missing(parent) {
             self.put_instead(parent, content);
-        } else {
+        } else if !self.put_control(parent, content) {
             self.some(tree.children(parent), parent, content);
         }
         self.generated(parent, Pseudo::After, content);
@@ -245,7 +266,11 @@ impl Builder<'_> {
             if style.layout.display == Display::None || self.is_nothing(node) {
                 continue;
             }
-            let style = if self.is_missing(node) { self.without_picture(node, style) } else { style };
+            let style = if self.is_missing(node) { self.without_picture(node, style) } else { self.control_style(node, style) };
+            let mut style = style;
+            if is_inline_level(style.layout.display) && self.is(node, n::LEGEND) && self.is(parent, n::FIELDSET) {
+                Rc::make_mut(&mut Rc::make_mut(&mut style).layout).display = Display::Block;
+            }
             self.counters.enter(self.tree, Some(node), &style);
             match style.layout.display {
                 _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
@@ -274,9 +299,20 @@ impl Builder<'_> {
         }
     }
 
+    /// Details without a summary have one that says so.
+    fn usual_summary(&mut self, content: &mut Children) {
+        let mut style = Computed::child_of(&content.style, &self.first);
+        Rc::make_mut(&mut style.layout).display = Display::Block;
+        let id = self.add(Rc::new(style), None, Kind::Lines);
+        let (inner, mut out) = (Rc::new(Computed::child_of(&self.boxes[id].style, &self.first)), Vec::new());
+        self.words(&mut "Details".to_string(), &inner, &mut out);
+        self.boxes[id].children = out;
+        content.blocks.push(id);
+    }
+
     /// A picture that cannot be had: its words stand for it.
     fn is_missing(&self, node: NodeId) -> bool {
-        self.tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == n::IMG) && self.styles.pictures.of(node).flatten().is_none()
+        self.tree.element(node).is_some_and(|e| e.ns == Ns::Html && (e.name == n::IMG || e.name == n::INPUT && self.tree.attr(node, n::TYPE).is_some_and(|kind| kind.eq_ignore_ascii_case("image")))) && self.styles.pictures.of(node).flatten().is_none()
     }
 
     /// As in Chromium, an embed element without an address makes no box.
@@ -287,6 +323,9 @@ impl Builder<'_> {
     /// The words for a missing picture, and whether there is a small sign before them.
     fn instead(&self, node: NodeId) -> (&str, bool) {
         let get = |name| self.tree.attr(node, name);
+        if self.tree.element(node).is_some_and(|e| e.name == n::INPUT) {
+            return (get(n::ALT).or(get(n::TITLE)).filter(|words| !words.trim().is_empty()).unwrap_or("Submit"), true);
+        }
         let words = get(n::ALT).or(get(n::TITLE)).unwrap_or("").trim();
         (words, !words.is_empty() || get(n::ALT) != Some("") && get(n::SRC).or(get(n::SRCSET)).is_some())
     }
@@ -385,7 +424,7 @@ impl Builder<'_> {
         out
     }
 
-    fn words(&mut self, words: &mut String, style: &Rc<Computed>, out: &mut Vec<BoxId>) {
+    pub fn words(&mut self, words: &mut String, style: &Rc<Computed>, out: &mut Vec<BoxId>) {
         if !words.is_empty() {
             self.words.push(std::mem::take(words));
             out.push(self.add(style.clone(), None, Kind::Generated(self.words.len() - 1)));
@@ -538,6 +577,9 @@ impl Builder<'_> {
         {
             return Kind::Replaced(natural);
         }
+        if self.tree.element(node).is_some_and(|e| matches!(e.name, n::INPUT | n::SELECT | n::TEXTAREA)) {
+            return controls::natural(self.tree, node, style).or(self.styles.pictures.of(node).flatten()).map_or(Kind::Block, Kind::Replaced);
+        }
         natural_size(self.styles, self.tree, node).map_or(kind_of(style.layout.display), Kind::Replaced)
     }
 }
@@ -629,6 +671,11 @@ pub fn is_out_of_flow(style: &Computed) -> bool {
     is_away(style) || style.layout.float != Float::None
 }
 
+/// A size without a ratio.
+pub fn flat(width: f32, height: f32) -> Natural {
+    Natural { ratio: None, ..Natural::new(width, height) }
+}
+
 /// What comes from outside, with its own size. None is an element with boxes inside.
 fn natural_size(styles: &Styles, tree: &Tree, node: NodeId) -> Option<Natural> {
     let element = tree.element(node)?;
@@ -639,7 +686,6 @@ fn natural_size(styles: &Styles, tree: &Tree, node: NodeId) -> Option<Natural> {
         return None;
     }
     let number = |name| tree.attr(node, name).and_then(|value| value.trim().parse::<u32>().ok());
-    let flat = |width, height| Natural { ratio: None, ..Natural::new(width, height) };
     let named = styles.pictures.of(node);
     let picture = named.flatten();
     let is_page = |name| tree.attr(node, name).is_some_and(|address| !address.trim().is_empty()) && named.is_none();
@@ -652,7 +698,7 @@ fn natural_size(styles: &Styles, tree: &Tree, node: NodeId) -> Option<Natural> {
         n::OBJECT => picture.or(is_page(n::DATA).then_some(flat(300.0, 150.0))),
         n::IFRAME => Some(flat(300.0, 150.0)),
         n::IMG => picture,
-        n::INPUT | n::SELECT | n::TEXTAREA | n::PROGRESS => Some(flat(0.0, 0.0)),
+        n::PROGRESS => Some(flat(0.0, 0.0)),
         _ => None,
     }
 }

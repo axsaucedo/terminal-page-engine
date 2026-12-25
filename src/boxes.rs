@@ -23,7 +23,9 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
     let mut words: Vec<Vec<Json>> = vec![Vec::new(); if with_words { tree.len() } else { 0 }];
     let mut last: Option<&Shown> = None;
     for piece in &shown {
-        let Some(parent) = tree[piece.node].parent.map(NodeId::index) else { continue };
+        // As in Chromium, nothing tells where the words of an option are.
+        let Some(parent) = tree[piece.node].parent.filter(|parent| tree.element(*parent).is_none_or(|e| e.name != n::OPTION)) else { continue };
+        let parent = parent.index();
         if piece.flat.width() > 0.0 {
             tops[parent].insert((piece.flat.top + 0.5).floor() as i64);
         }

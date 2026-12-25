@@ -12,6 +12,8 @@ pub struct Metrics {
     pub x_height: f64,
     pub cap_height: f64,
     pub zero_width: f64,
+    /// The usual width of a letter in a field of a form, and how much more there is for the widest.
+    pub letter: (f64, f64),
     pub ascent: f64,
     pub descent: f64,
     pub leading: f64,
@@ -103,6 +105,7 @@ impl Fonts {
                 x_height: size * 0.5,
                 cap_height: size * 0.7,
                 zero_width: size * 0.5,
+                letter: (size * 0.5, 0.0),
                 ascent: size * 0.8,
                 descent: size * 0.2,
                 leading: 0.0,
@@ -224,10 +227,13 @@ impl Metrics {
         // Three old fonts are made higher than they say, as measured from Chromium.
         let is_low = matches!(&*font.family(), "Times" | "Helvetica" | "Courier");
         let (ascent, descent) = (face.ascent.round(), face.descent.round());
+        let letter = face.x_width.max(face.x_width.round());
         Metrics {
             x_height: face.x_height * share,
             cap_height: face.cap_height * share,
             zero_width: face.zero_width * share,
+            // Measured from Chromium with nine fonts: the x counts, and the widest letter is as wide as the font is high.
+            letter: if is_low { (face.zero_width * share, 0.0) } else { (letter * share, (ascent - letter).max(0.0) * share) },
             ascent: (ascent + if is_low { ((ascent + descent) * 0.15).round() } else { 0.0 }) * share,
             descent: descent * share,
             leading: face.leading * share,

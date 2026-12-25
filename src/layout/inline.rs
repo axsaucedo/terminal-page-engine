@@ -52,6 +52,8 @@ pub struct Content {
     pub others: Vec<(usize, usize, Metrics)>,
     /// The way that each character runs, as an even or an odd level. Empty if all run as the box does and that is to the right.
     pub levels: Vec<u8>,
+    /// Where each isolated element starts and ends, with the level of what stands for it.
+    pub isolated: Vec<(usize, usize, u8)>,
     /// Whether an inline box in it has all its edges on each of its lines.
     pub has_clone: bool,
 }
@@ -125,7 +127,7 @@ impl Content {
                 out.breaks[i] = true;
             }
         }
-        out.levels = out.levels(boxes, id);
+        (out.levels, out.isolated) = out.levels(boxes, id);
         out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
         out.pairs.resize(out.text.len(), [0.0; 2]);
@@ -136,7 +138,7 @@ impl Content {
         out
     }
 
-    fn levels(&self, boxes: &BoxTree, id: BoxId) -> Vec<u8> {
+    fn levels(&self, boxes: &BoxTree, id: BoxId) -> (Vec<u8>, Vec<(usize, usize, u8)>) {
         let mut open = Vec::new();
         let mut spans = Vec::new();
         for item in self.items.iter().filter(|item| matches!(item.part, Part::Open | Part::Close)) {

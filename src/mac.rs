@@ -284,6 +284,8 @@ pub struct Face {
     pub x_height: f64,
     pub cap_height: f64,
     pub zero_width: f64,
+    /// How far an x reaches.
+    pub x_width: f64,
 }
 
 /// What stands beside each other in one font.
@@ -391,13 +393,13 @@ impl Font {
             let (mut glyphs, mut advances, mut boxes) = ([0; 2], [0; 2], [CGRect::default(); 2]);
             let units = [b'0' as u16, b'x' as u16];
             let has_all = CTFontGetGlyphsForCharacters(font, units.as_ptr(), glyphs.as_mut_ptr(), 2);
-            let mut zero_width = size / 2.0;
+            let (mut zero_width, mut x_width) = (size / 2.0, size / 2.0);
             if has_all {
                 CTFontGetBoundingRectsForGlyphs(font, 0, glyphs.as_ptr(), boxes.as_mut_ptr(), 2);
                 // Core Text sets the letters of the system font closer or wider by size. Chromium does so in text, but not for ch.
                 if let Some(drawn) = own(CTFontCopyGraphicsFont(font, null())) {
                     CGFontGetGlyphAdvances(drawn.0, glyphs.as_ptr(), 2, advances.as_mut_ptr());
-                    zero_width = advances[0] as f64 / CGFontGetUnitsPerEm(drawn.0).max(1) as f64 * size;
+                    [zero_width, x_width] = advances.map(|advance| advance as f64 / CGFontGetUnitsPerEm(drawn.0).max(1) as f64 * size);
                 }
             }
             let top = |CGRect([_, y, _, height])| y + height;
@@ -408,6 +410,7 @@ impl Font {
                 x_height: if has_all { top(boxes[1]) } else { size / 2.0 },
                 cap_height: CTFontGetCapHeight(font),
                 zero_width,
+                x_width,
             }
         }
     }

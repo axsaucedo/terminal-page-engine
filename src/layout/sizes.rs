@@ -276,6 +276,9 @@ impl Work<'_> {
             // STAND-IN for the phases 6a, 6b and 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
+        // Chromium gives a list that opens whole pixels.
+        let is_menu = self.is_page_part(id, n::SELECT) && self.boxes.boxes[id].children.first().is_some_and(|child| self.boxes.boxes[*child].node.is_none());
+        let widest = if is_menu { widest.ceil() } else { widest };
         self.widths.insert(key, widest);
         widest + edge
     }
@@ -306,7 +309,8 @@ impl Work<'_> {
         }
         // Chromium counts the marker of a list item that has no lines itself.
         let marker = boxes.boxes[id].marker.map_or(0.0, |marker| self.width_of_lines(marker, block, true));
-        widest.max(marker).max(if is_widest { row.most() } else { 0.0 })
+        let legend = boxes.boxes[id].legend.map_or(0.0, |legend| self.outer_width(legend, id, block, is_widest));
+        widest.max(marker).max(legend).max(if is_widest { row.most() } else { 0.0 })
     }
 
     /// What a child adds to the width of its parent: its margin box. The two heights are that of the parent and what percentages are of.

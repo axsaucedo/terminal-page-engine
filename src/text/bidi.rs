@@ -51,11 +51,12 @@ fn way(c: char) -> Way {
 }
 
 /// The level of each character: even ones run to the right, and odd ones to the left. Empty if all have the level of the whole.
-pub fn levels(text: &[char], spans: &[Span], is_rtl: bool) -> Vec<u8> {
+/// Then where each isolated span starts and ends, and the level of the signs that stand there, which keep what is in it apart from what is around it.
+pub fn levels(text: &[char], spans: &[Span], is_rtl: bool) -> (Vec<u8>, Vec<(usize, usize, u8)>) {
     if !is_rtl && !text.iter().any(|c| is_right(*c)) && spans.iter().all(|span| span.is_rtl != Some(true)) {
-        return Vec::new();
+        return Default::default();
     }
-    let mut out = vec![is_rtl as u8; text.len()];
+    let mut out = (vec![is_rtl as u8; text.len()], Vec::new());
     let (mut start, all) = (0, Span { from: 0, to: text.len(), is_rtl: Some(is_rtl), is_isolated: true, is_forced: false });
     for end in 0..=text.len() {
         if text.get(end).is_none_or(|c| *c == '\n') {
@@ -67,7 +68,7 @@ pub fn levels(text: &[char], spans: &[Span], is_rtl: bool) -> Vec<u8> {
 }
 
 /// One piece of a paragraph. The spans in it are worked out first and count as one character each. The spans stand in the order of their starts.
-fn run(text: &[char], spans: &[Span], own: Span, level: u8, out: &mut [u8]) {
+fn run(text: &[char], spans: &[Span], own: Span, level: u8, out: &mut (Vec<u8>, Vec<(usize, usize, u8)>)) {
     let base = if level % 2 == 1 { Way::Right } else { Way::Left };
     let (mut ways, mut places) = (Vec::new(), Vec::new());
     let (mut at, mut next) = (own.from, 0);
@@ -86,24 +87,28 @@ fn run(text: &[char], spans: &[Span], own: Span, level: u8, out: &mut [u8]) {
             let inner = level + if (level % 2 == 1) == is_rtl { 2 } else { 1 };
             run(text, &spans[next + 1..], span, inner, out);
             ways.push(if span.is_isolated { Way::Other } else if is_rtl { Way::Right } else { Way::Left });
-            places.push(None);
+            places.push(Err(span));
             at = span.to;
             next += 1;
             continue;
         }
         ways.push(if own.is_forced { base } else { way(text[at]) });
-        places.push(Some(at));
+        places.push(Ok(at));
         at += 1;
     }
-    let signs: Vec<char> = places.iter().map(|place| place.map_or('\u{FFFC}', |at| text[at])).collect();
+    let signs: Vec<char> = places.iter().map(|place| place.map_or('\u{FFFC}', |at: usize| text[at])).collect();
     resolve(&mut ways, &signs, base);
     for (way, place) in ways.iter().zip(places) {
-        let Some(place) = place else { continue };
-        out[place] = level + match way {
+        let own = level + match way {
             Way::Number | Way::ArabicNumber if base == Way::Left => 2,
             Way::Number | Way::ArabicNumber => 1,
             way => (*way != base) as u8,
         };
+        match place {
+            Ok(at) => out.0[at] = own,
+            Err(span) if span.is_isolated => out.1.push((span.from, span.to, own)),
+            Err(_) => {}
+        }
     }
 }
 
