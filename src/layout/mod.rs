@@ -104,6 +104,8 @@ pub struct Inner {
     /// The most height that the content can have, if that is known, and the least.
     pub most: Option<f32>,
     pub least: f32,
+    /// Whether more content makes the box higher, also if its height is known.
+    pub grows: bool,
     /// Whether the margins of the first and the last child touch those of the box itself.
     pub joins: (bool, bool),
 }
@@ -163,6 +165,7 @@ impl Work<'_> {
             basis: Some(self.view.block),
             most: None,
             least: 0.0,
+            grows: false,
             joins: (false, false),
         };
         let content = self.blocks(&[root], None, &inner, None);

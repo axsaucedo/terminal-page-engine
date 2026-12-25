@@ -52,6 +52,8 @@ struct Item {
     is_definite: Axes<bool>,
     grow: f32,
     shrink: f32,
+    /// The height that its style gives in pixels, in a column of one line and no known height. Nothing is laid out again for it.
+    asked: Option<f32>,
     /// The main size to start from, and the same within its limits.
     base: f32,
     hypothetical: f32,
@@ -71,6 +73,11 @@ struct Line {
     /// The size across that its items ask for.
     natural: f32,
     baselines: Baselines,
+}
+
+/// Whether a size is one of the words for the size of the content.
+fn is_content(size: &Size) -> bool {
+    matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent)
 }
 
 fn clamp(size: f32, (least, most): (f32, f32)) -> f32 {
@@ -97,10 +104,9 @@ impl<'a> Container<'a> {
         let inline = Some(inner.inline).filter(|inline| inline.is_finite());
         let gap = |gap: &Gap, basis: Option<f32>| gap.0.as_ref().map_or(0.0, |gap| gap.resolve(basis.unwrap_or(0.0)));
         let [_, least, most] = asked(style).block;
-        let is_word = |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
         Container {
             style,
-            by_content: (is_word(least), is_word(most)),
+            by_content: (is_content(least), is_content(most)),
             flow: inner.flow,
             is_row,
             is_multi: flex.flex_wrap != FlexWrap::Nowrap,
@@ -115,14 +121,13 @@ impl<'a> Container<'a> {
     /// The size of its content along one axis, when its items ask for this much.
     fn settled(&self, natural: f32, is_main: bool) -> f32 {
         let (room, limits) = if is_main { (self.room.inline, self.limits.inline) } else { (self.room.block, self.limits.block) };
-        match room {
-            Some(room) if is_main == self.is_row => room,
-            Some(room) => {
-                let (least, most) = self.by_content;
-                clamp(room, (if least { natural } else { 0.0 }, if most { natural } else { f32::INFINITY }))
-            }
-            None => clamp(natural, limits),
+        let size = room.unwrap_or_else(|| clamp(natural, limits));
+        if is_main == self.is_row {
+            return size;
         }
+        let (least, most) = self.by_content;
+        let most = if most { natural.max(limits.0) } else { f32::INFINITY };
+        clamp(size, (if least { natural } else { 0.0 }, most))
     }
 
     /// Between the axes of the box and main and cross with their own starts. It is the same way there and back.
@@ -163,7 +168,8 @@ impl Work<'_> {
         let boxes = self.boxes;
         let mut c = Container::of(&boxes.boxes[id].style, inner);
         if self.has_ratio(id) {
-            c.by_content = (false, false);
+            // The height goes by the ratio, but gives way to the content where that is its least.
+            c.by_content = (inner.grows, false);
         }
         let (mut items, mut lines) = self.flex_lines(id, &c, inner);
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
@@ -309,8 +315,14 @@ impl Work<'_> {
                 && !auto.block_end;
         let edges = Axes::new(frame.edge.inline(), frame.edge.block()).turned(!is_along);
         // Across first, because a ratio can make the main size from it.
-        let least = self.resolved(id, &space, &frame, cross_least, !is_along).unwrap_or(0.0).max(edges.block);
-        let most = self.resolved(id, &space, &frame, cross_most, !is_along).unwrap_or(f32::INFINITY);
+        let has_ratio = self.has_ratio(id);
+        // With a ratio a height by content follows from the width, so it is no limit before that is known.
+        let limit = |work: &mut Self, size: &Size| {
+            let is_open = has_ratio && is_along && is_content(size);
+            if is_open { None } else { work.resolved(id, &space, &frame, size, !is_along) }
+        };
+        let least = limit(self, cross_least).unwrap_or(0.0).max(edges.block);
+        let most = limit(self, cross_most).unwrap_or(f32::INFINITY);
         let cross_limits = (least, most);
         let known = match cross_size {
             Size::Auto => c
@@ -336,7 +348,8 @@ impl Work<'_> {
             self.by_ratio(id, &frame, least, is_along).unwrap_or(0.0),
             self.by_ratio(id, &frame, most, is_along).unwrap_or(f32::INFINITY),
         );
-        let is_definite = c.is_definite.inline || is_length(basis) && base.is_some() || known_ratio.is_some();
+        let is_definite =
+            c.is_definite.inline || is_length(basis) && base.is_some() || known_ratio.is_some() || !is_along && has_ratio;
         let base = match base.or(known_ratio) {
             Some(base) if is_length(basis) || *basis == Size::Stretch => base,
             Some(base) => clamp(base, ratio_limits),
@@ -344,7 +357,8 @@ impl Work<'_> {
             _ => self.natural_block(id, &along, &frame),
         }
         .max(edges.inline);
-        let most = self.resolved(id, &along, &frame, main_most, is_along).unwrap_or(f32::INFINITY);
+        let most = self.resolved(id, &along, &frame, main_most, is_along);
+        let most = most.map(|most| if is_content(main_most) { clamp(most, ratio_limits) } else { most }).unwrap_or(f32::INFINITY);
         let least = match main_least {
             Size::Auto if scrolls(style) => 0.0,
             Size::Auto => {
@@ -352,12 +366,15 @@ impl Work<'_> {
                 let content = match known_ratio {
                     Some(by_ratio) if is_along => by_ratio.max(content),
                     Some(by_ratio) => by_ratio.max(content).min(ratio_limits.1),
-                    None if !is_along && self.has_ratio(id) => {
+                    None if !is_along && has_ratio => {
                         clamp(content, ratio_limits).max(self.natural_block(id, &along, &frame))
                     }
                     None => clamp(content, ratio_limits),
                 };
-                let given = self.resolved(id, &along, &frame, main_size, is_along);
+                let mut given = self.resolved(id, &along, &frame, main_size, is_along);
+                if given.is_none() && is_length(main_size) && !is_along && has_ratio {
+                    given = Some(self.natural_block(id, &along, &frame));
+                }
                 let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
                 given.map_or(content, |given| given.min(content)).min(most)
             }
@@ -366,6 +383,7 @@ impl Work<'_> {
         .max(edges.inline);
         let limits = Axes::new((least, most), cross_limits);
         let hypothetical = clamp(base, limits.inline);
+        let is_asked = !c.is_multi && !c.is_definite.inline && !is_across && matches!(main_size, Size::Length(Length::Px(_)));
         Item {
             id,
             own,
@@ -378,9 +396,10 @@ impl Work<'_> {
             align,
             is_stretched,
             fills,
-            is_definite: Axes::new(is_definite, is_stretched || is_length(cross_size)),
+            is_definite: Axes::new(is_definite, is_stretched || known.is_some()),
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
+            asked: if is_asked { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
             base,
             hypothetical,
             is_open: false,
@@ -416,7 +435,7 @@ impl Work<'_> {
             let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
-            is_loose = !measured.hangs && main == Some(measured.size.block);
+            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked);
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
@@ -450,8 +469,9 @@ impl Work<'_> {
                 let (least, most) = item.limits.block;
                 let limits =
                     (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
-                let by_content = item.is_along && item.is_stretched && !self.has_ratio(item.id) && matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
-                let limits = if by_content { (limits.0, f32::INFINITY) } else { limits };
+                let by_content = item.is_along && item.is_stretched && is_content(asked(self.style(item.id)).block[2]);
+                let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, false).filter(|_| by_content);
+                let limits = if by_content { (limits.0, by_ratio.unwrap_or(f32::INFINITY)) } else { limits };
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
                 let hangs = (item.layout.hangs || self.is_column(item.id)) && !self.has_ratio(item.id);
@@ -459,11 +479,15 @@ impl Work<'_> {
                     item.size.block = size;
                     item.layout = self.lay_item(item, Some(size));
                     let most = item.layout.natural.max(limits.0);
-                    if by_content && most < size {
+                    if by_content && by_ratio.is_none() && most < size {
                         // What is in it has seen the whole line, and still is the most that it can be high.
                         item.size.block = most;
-                        let size = Axes::new(item.layout.size.inline, most);
-                        item.layout = Rc::new(Layout { size, ..(*item.layout).clone() });
+                        item.layout = if item.layout.hangs {
+                            let size = Axes::new(item.layout.size.inline, most);
+                            Rc::new(Layout { size, ..(*item.layout).clone() })
+                        } else {
+                            self.lay_item(item, Some(most))
+                        };
                     }
                 }
             }
@@ -485,8 +509,8 @@ impl Work<'_> {
             let line = if is_last { order.last() } else { order.first() }?;
             let items = &items[line.items.clone()];
             let on_line = |item: &&Item| c.is_row && item.is_on_baseline() && item.is_along;
-            // In a column that runs in reverse the last item stands first.
-            let is_first = is_last == (c.flipped.inline && !c.is_row);
+            // Where the items run in reverse the last one stands first.
+            let is_first = is_last == c.flipped.inline;
             let item = items.iter().find(on_line).or(if is_first { items.first() } else { items.last() })?;
             let lines = item.layout.baselines[n].filter(|_| !item.is_across);
             let height = item.layout.size.turned(item.is_across).block;
@@ -647,7 +671,7 @@ fn flex_out(items: &mut [Item], room: f32) {
         let sum = |of: &dyn Fn(&Item) -> f64| items.iter().filter(|item| item.is_open).map(of).sum::<f64>();
         let (factors, mut weights) = (sum(&factor), sum(&weight));
         if factors < 1.0 && (first * factors).abs() < left.abs() {
-            left = first * factors;
+            left = (first * factors * 64.0).trunc() / 64.0;
         }
         if grows != (left > 0.0) {
             left = 0.0;

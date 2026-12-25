@@ -345,6 +345,7 @@ impl Work<'_> {
                     basis,
                     most,
                     least: 0.0,
+                    grows: false,
                     joins: (false, false),
                 };
                 self.width_of_flex(id, &inner, is_widest)

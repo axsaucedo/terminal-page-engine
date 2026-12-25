@@ -81,6 +81,7 @@ impl Work<'_> {
             most: self.most_block(id, space, frame).map(within),
             // What the box would be without any content.
             least: within(self.block_size(id, space, frame, Some(inline), Some(edge.block())).unwrap_or(0.0)),
+            grows: settled < self.block_size(id, space, frame, Some(inline), Some(f32::INFINITY)),
             joins: (false, false),
         };
         let (starts_open, ends_open) =
@@ -127,10 +128,6 @@ impl Work<'_> {
             }
         };
         let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
-        if is_flex && self.has_ratio(id) && space.forced.block.is_none() && inner.block.is_some_and(|known| known < within(block)) {
-            // A height from a ratio gives way to the content, and then the items have more room.
-            content = self.content(id, &Inner { block: Some(within(block)), ..inner }, None);
-        }
         let shift = if is_flex { 0.0 } else { self.content_shift(id, block - edge.block() - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
@@ -340,7 +337,7 @@ impl Work<'_> {
         Space {
             available: Axes::new(
                 Available::Length(inner.inline),
-                inner.block.filter(|_| inner.basis.is_some()).or(around).map_or(Available::Max, Available::Length),
+                inner.block.and(inner.basis).or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
