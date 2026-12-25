@@ -6,7 +6,7 @@ Groups: real, rules, nested, random. No group: all of them. A random page that f
 Pages stay in tmp/flex/pages. Only one run at a time in a worktree. Asked and judged as in blocks.py and flow.py: a page is right if all its
 boxes are, within 0.5 pixel if the only font is Ahem, whose letters are squares, and within 1 where real glyphs decide.
 The last pages of "nested" are 40 flexboxes deep. An engine that does not keep results does not end there. It has 30 seconds, twice.
-"zeros" says 0 for every box, "blocks" is Chromium with every flexbox and table made a block, and --css breaks the pages for a browser:
+"zeros" says 0 for every box, "blocks" is Chromium with every flexbox, grid and table made a block, and --css breaks the pages for a browser:
 they show what is caught. "blocks" is given the right "display", or that word alone would fail every page.
 Source of truth: live Chromium, scripts off, on every check.
 """
@@ -213,7 +213,7 @@ PARTS = "table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th"
 
 
 def as_blocks(html):
-    html = re.sub(r"display: ?(inline-)?(flex|table[\w-]*)", lambda m: f"display:{m[1] or ''}block", html)
+    html = re.sub(r"display: ?(inline-)?(flex|grid|table[\w-]*)", lambda m: f"display:{m[1] or ''}block", html)
     return html.replace("<style>", f"<style>{PARTS}{{display:block}}", 1) if "<style>" in html else f"<style>{PARTS}{{display:block}}</style>{html}"
 
 
