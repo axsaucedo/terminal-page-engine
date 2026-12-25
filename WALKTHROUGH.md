@@ -351,7 +351,7 @@ make score SETS=tokens,tree,url,layout
 *A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
 - **Right:** the total of the layout is far above the floors printed below it. Version 1 needs 7,182 together with the held files, which only the run itself counts. 23 checks count as lost, because they passed while less was built: 16 are masonry, and 7 are about baselines and balance. `make score SETS=layout ALL=1` names them.
-- **Broken:** a total below the one in the picture, or more lost checks than in `STATUS.md` and `DECISIONS.md`.
+- **Broken:** a total below the one in the picture, or more than 23 lost checks.
 
 ## Try it on your own things
 
