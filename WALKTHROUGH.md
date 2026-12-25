@@ -352,3 +352,26 @@ make score SETS=tokens,tree,url,layout
 
 - **Right:** the total of the layout is far above the floors printed below it. Version 1 needs 7,182 together with the held files, which only the run itself counts. The 23 lost checks are known: they passed by chance before, or belong to masonry. `make score SETS=layout ALL=1` names all of them.
 - **Broken:** a total below the one in the picture, or more lost checks than in `STATUS.md` and `DECISIONS.md`.
+
+## Try it on your own things
+
+Start with a report that one of your agents wrote as HTML, or any saved page:
+
+```sh
+target/release/page-engine text ~/path/to/report.html | less
+target/release/page-engine boxes ~/path/to/report.html 'h1, h2'
+```
+
+- **What it reads:** the file, and the style sheets, fonts and pictures that it names. A local page may name files on the web, and then `curl` fetches them, as a browser would. It sends no cookies and does not read your `.curlrc`.
+- **What it writes:** nothing. There is nothing to undo.
+
+To judge the layout of your page, compare it with Chromium, and draw its boxes:
+
+```sh
+make compare PAGE=~/path/to/report.html
+tmp/venv/bin/python docs/walkthrough/render.py boxes tmp/mine.png ~/path/to/report.html 1000 && open tmp/mine.png
+```
+
+These write only into `tmp/` of the clone. For an address, `make compare` keeps a copy of the page in `tmp/saved`. To undo it, delete that folder. `make stop-browsers` stops the two hidden browsers at once; they also stop after 20 minutes without use.
+
+**Never tried:** your own reports, notes and repositories, and any page behind a login. It has no logins, and an address with a password in it is refused. It has been tried on 24 saved pages of documentation, on the three reports in the repository, on the pages of this tour and on published tests.
