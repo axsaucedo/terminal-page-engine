@@ -32,6 +32,16 @@ What turns a page into boxes and pixels.
 - Blocks inside one block formatting context are laid out by the block code itself, which passes floats and open margins along. Those never cross this interface.
 - Minimum and maximum size are this same function with min-content or max-content space.
 
+**Text.**
+
+- Core Text gives glyphs, widths, metrics and fallback fonts. The generic families are those the text spike measured. `-apple-system` is unknown and the next name counts, as in Chromium. The `lang` attribute helps to choose a fallback font.
+- With a normal line height a fallback font makes its line grow. With any other line height it does not. Kerning and ligatures are on, and letter spacing turns ligatures off. Bold that has no font of its own is drawn thicker and stays as wide.
+- Lines break as UAX 14 says, and as Chromium where the two differ, such as in addresses.
+- In version 1: soft hyphens, `text-wrap: balance` and `line-clamp`. Not in version 1: automatic hyphens, dictionary breaks for Thai and its neighbours, `::first-letter`, `::first-line`, columns, ruby, `text-wrap: pretty`, `text-box` and hanging punctuation.
+- Words in right-to-left scripts are measured and broken into lines, so blocks have the right size. They are not reordered inside a line, so inline boxes in such a line may stand in the wrong place. Boxes and left-to-right words in an `rtl` block are placed from the right.
+- An inline box reports 0 for its client and scroll sizes, `br` has an `offsetLeft` of 0, and `wbr` has no box.
+- Web fonts are always waited for, whatever `font-display` says, up to the time limit of the page. A picture that is missing is as large as its `alt` text. Form controls have Chromium's size.
+
 **What a box reports**, where the standards are silent or browsers differ. All of it was measured in Chromium.
 
 - Scroll bars take no room. Scroll sizes also count for boxes that do not scroll, and there the padding at the end is left out.

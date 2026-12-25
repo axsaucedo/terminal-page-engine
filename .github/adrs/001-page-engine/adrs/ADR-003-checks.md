@@ -33,7 +33,7 @@ Status: accepted on 2026-12-24.
 | 4. Blocks and lines | real pages, both counts |
 | 5 to 7. Flexbox, grid, tables and positioned boxes | their folders in the layout set, each with its own count |
 | 8. Picture in a pane | a pseudo-terminal that decodes what was sent, compared with our painted page; the picture set |
-| 9. Plain text | Chromium's `innerText` without `select` and `svg`, line by line with runs of spaces made one |
+| 9. Plain text | Chromium's `innerText` without `select` and `svg`, line by line with runs of spaces made one, and empty lines left out. That includes the words of buttons and labels, a tab between table cells, and no typed text, closed `details`, list markers or generated content. The exact spaces and empty lines are checked apart and are no condition for a gate |
 | 10. Boxes by selector | `boxes PAGE '*'` against Chromium's `getBoundingClientRect` plus scroll on the real pages |
 | 11. Keys, search, links, back | real key presses in a pseudo-terminal; our own rule |
 | 12. Compare | boxes broken on purpose are all named |
