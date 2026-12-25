@@ -472,11 +472,7 @@ impl Builder<'_> {
         // Among items everything but text is a block, whatever stands before it.
         if content.style.layout.blockifies {
             self.block(id, content);
-        } else if is_inline_level(style.layout.display)
-            || is_float
-            || is_away(style) && is_in_line
-            || matches!(self.boxes[id].kind, Kind::Replaced(_)) && is_table_part(style.layout.display)
-        {
+        } else if is_inline_level(style.layout.display) || is_float || is_away(style) && is_in_line {
             self.put(id, content);
         } else {
             self.block(id, content);
