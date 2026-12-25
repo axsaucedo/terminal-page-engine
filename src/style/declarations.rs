@@ -197,8 +197,8 @@ const ALIASES: &[(&str, &str)] = &[
 const WITH_WEBKIT: &str = "align-content align-items align-self appearance background-clip background-origin background-size
     border-bottom-left-radius border-bottom-right-radius border-top-left-radius border-top-right-radius border-radius box-shadow box-sizing
     clip-path column-count column-gap column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap
-    font-feature-settings justify-content mask-image opacity order perspective perspective-origin transform transform-origin
-    transform-style writing-mode";
+    font-feature-settings justify-content mask-image opacity order perspective perspective-origin text-orientation transform
+    transform-origin transform-style writing-mode";
 
 const SHORTHANDS: &[&str] = &[
     "margin",
