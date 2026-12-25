@@ -83,6 +83,7 @@ tfoot { display: table-footer-group; vertical-align: middle; unicode-bidi: isola
 table > tr { vertical-align: middle; }
 tr { display: table-row; vertical-align: inherit; unicode-bidi: isolate; border-color: inherit; }
 td, th { display: table-cell; vertical-align: inherit; unicode-bidi: isolate; }
+:is(table, thead, tbody, tfoot, tr) > form { display: none !important; }
 th { text-align: -internal-center; }
 
 img, canvas, embed, iframe, object, video { overflow: clip; overflow-clip-margin: content-box; }
