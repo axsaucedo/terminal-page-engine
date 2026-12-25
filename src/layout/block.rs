@@ -240,12 +240,10 @@ impl Work<'_> {
                 _ => out.open.and(margin.block_start),
             };
             let justified = self.justified(id, around_style);
-            space.stretch.inline = !is_across
-                && match justified.word {
-                    AlignWord::Stretch => !is_out_of_flow(self.style(id)),
-                    AlignWord::Normal | AlignWord::Auto => !self.shrinks(id),
-                    _ => false,
-                };
+            let is_told = justified.word == AlignWord::Stretch && !is_out_of_flow(self.style(id));
+            let fills = matches!(justified.word, AlignWord::Normal | AlignWord::Auto) && !self.shrinks(id);
+            // Only the word stretches a box whose lines run across.
+            space.stretch = Axes::new(!is_across && (is_told || fills), is_across && is_told);
             let flowed = if self.starts_context(id, around_style) {
                 Flowed {
                     layout: self.lay(id, &space),

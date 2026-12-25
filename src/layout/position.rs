@@ -296,7 +296,11 @@ impl Work<'_> {
         // With a ratio one stretched side settles the other, unless that is told to stretch as well.
         if self.has_ratio(id) {
             let is_told = words.block.word == AlignWord::Stretch;
-            let is_known = stretch.inline || *sizes.inline != Size::Auto;
+            // A word for the content says nothing here, because the content goes by the ratio as well.
+            let is_known = match sizes.inline {
+                Size::Auto => stretch.inline,
+                size => !matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent),
+            };
             if stretch.block && is_told && *sizes.inline == Size::Auto && words.inline.word != AlignWord::Stretch {
                 stretch.inline = false;
             } else if stretch.block && !is_told && is_known {
