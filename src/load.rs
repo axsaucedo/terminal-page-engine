@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const LIMIT: usize = 20_000_000;
 const TIME: Duration = Duration::from_secs(10);
+/// For all files of one page together. A page with many dead links must still come up.
+const TIME_FOR_ALL: Duration = Duration::from_secs(30);
 const REDIRECTS: usize = 10;
 
 pub struct Page {
@@ -26,6 +28,10 @@ pub struct Page {
     pub encoding: Encoding,
     /// What went wrong without stopping the page, each on one line.
     pub warnings: Vec<String>,
+    /// Where addresses that start with / begin, for a page from a folder that stands for a server.
+    pub root: Option<PathBuf>,
+    /// No file of the page is waited for any longer.
+    pub deadline: Instant,
 }
 
 /// Opens what a person typed: `-`, the name of a file or a pipe, or an address.
@@ -67,7 +73,7 @@ fn open_address(url: &Url) -> Result<Page, String> {
         let path = file_path(url)?;
         return open_file(&path, Some(url.clone())).unwrap_or_else(|| Err(format!("no such file: {}", path.display())));
     }
-    let answer = get(url)?;
+    let answer = get(url, Instant::now() + TIME)?;
     let name = answer.url.to_string();
     let is_html =
         is_html(&answer.body, answer.content_type.as_deref(), None).map_err(|word| not_a_page(&name, &word))?;
@@ -115,7 +121,7 @@ fn page(bytes: &[u8], url: Url, header: Option<Encoding>, is_html: bool, guess: 
     let encoding = mark(bytes).or(header).or_else(meta).unwrap_or(guess);
     let text = decode(bytes, encoding);
     let tree = if is_html { builder::parse(&text, false) } else { plain_text(&text) };
-    Page { tree, url, encoding, warnings: Vec::new() }
+    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL }
 }
 
 /// Text without tags stands in one `pre`, as in Chromium.
@@ -208,8 +214,11 @@ struct Answer {
 }
 
 /// Fetches an address and follows its redirects. Our own parser reads each new address, so the rules hold for all of them.
-fn get(url: &Url) -> Result<Answer, String> {
-    let (start, mut url) = (Instant::now(), url.clone());
+fn get(url: &Url, deadline: Instant) -> Result<Answer, String> {
+    let (end, mut url) = (deadline.min(Instant::now() + TIME), url.clone());
+    if Instant::now() >= end {
+        return Err(format!("the files of the page take longer than 30 seconds: {url}"));
+    }
     for _ in 0..=REDIRECTS {
         if !matches!(url.scheme.as_str(), "http" | "https") {
             return Err(format!("a redirect to an address that is not http or https: {url}"));
@@ -218,7 +227,7 @@ fn get(url: &Url) -> Result<Answer, String> {
             let shown = without_user(&url.to_string());
             return Err(format!("addresses with a name or a password in them are not supported: {shown}"));
         }
-        let time = TIME.saturating_sub(start.elapsed());
+        let time = end.saturating_duration_since(Instant::now());
         let answer = curl(&url, time).map_err(|why| format!("cannot load {url}: {why}"))?;
         let (head, body) = split_head(&answer);
         if body.len() > LIMIT {
@@ -316,13 +325,13 @@ fn split_head(answer: &[u8]) -> (String, &[u8]) {
 
 // Files that belong to a page.
 
-/// A style sheet that the page names, in the order of the page.
-#[allow(dead_code)] // The cascade is the first to read them.
+/// A style sheet of the page, from a file or from a `style` element.
 pub struct Sheet {
-    pub link: NodeId,
     /// The addresses in it start here.
     pub url: Url,
     pub css: String,
+    /// The attribute `media`, which says for what kind of screen it is.
+    pub media: String,
 }
 
 /// Where relative addresses in the page start: its `base` element, or the page itself.
@@ -333,32 +342,55 @@ pub fn document_base(page: &Page) -> Url {
     href.and_then(|href| url::parse(href, Some(&page.url))).unwrap_or(page.url.clone())
 }
 
-/// Loads what every `link rel=stylesheet` names. One that cannot be had becomes a warning of the page.
+/// The style sheets in the order of the page. One that cannot be had becomes a warning of the page.
 pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
     let (base, tree) = (document_base(page), &page.tree);
-    let wanted = |&link: &NodeId| {
+    let title = |node: NodeId| tree.attr(node, n::TITLE).unwrap_or("");
+    // The first title names the set that counts. Sheets with another title are for a person to choose, and nobody does.
+    let is_alternate = |node: NodeId| {
+        let is_link = tree.element(node).is_some_and(|e| e.name == n::LINK);
+        is_link
+            && tree
+                .attr(node, n::REL)
+                .unwrap_or("")
+                .split_ascii_whitespace()
+                .any(|w| w.eq_ignore_ascii_case("alternate"))
+    };
+    let mut wanted: Vec<NodeId> = Vec::new();
+    for node in tree.descendants(DOCUMENT) {
+        let Some(element) = tree.element(node) else { continue };
+        let kind = tree.attr(node, n::TYPE).map_or("", essence);
+        let is_css = kind.is_empty() || kind.eq_ignore_ascii_case("text/css");
         let word = |word: &str| {
-            tree.attr(link, n::REL).unwrap_or("").split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case(word))
+            tree.attr(node, n::REL).unwrap_or("").split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case(word))
         };
-        let kind = tree.attr(link, n::TYPE).map_or("", essence);
-        tree.element(link).is_some_and(|e| e.ns == Ns::Html && e.name == n::LINK)
+        let is_link = element.ns == Ns::Html
+            && element.name == n::LINK
             && word("stylesheet")
-            && !word("alternate")
-            && tree.attr(link, n::DISABLED).is_none()
-            && (kind.is_empty() || kind.eq_ignore_ascii_case("text/css"))
-            && tree.attr(link, n::HREF).is_some_and(|href| !href.is_empty())
-    };
-    let links: Vec<(NodeId, String)> = (tree.descendants(DOCUMENT).filter(wanted))
-        .map(|link| (link, tree.attr(link, n::HREF).unwrap_or("").to_string()))
-        .collect();
-    let load = |href: &str| {
-        let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
-        style_sheet(&url, &page.url, page.encoding, tree.quirks)
-    };
+            && tree.attr(node, n::DISABLED).is_none()
+            && tree.attr(node, n::HREF).is_some_and(|href| !href.is_empty());
+        let is_style = element.name == n::STYLE && element.ns != Ns::Math;
+        if !is_css || !(is_link || is_style) {
+            continue;
+        }
+        wanted.push(node);
+    }
+    let preferred =
+        wanted.iter().filter(|node| !is_alternate(**node)).map(|node| title(*node)).find(|title| !title.is_empty());
+    wanted.retain(|node| if title(*node).is_empty() { !is_alternate(*node) } else { Some(title(*node)) == preferred });
+    let load =
+        |node: NodeId| match tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK))
+        {
+            Some(href) => {
+                let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
+                style_sheet(&url, &page.url, page)
+            }
+            None => Ok((base.clone(), tree.text(node))),
+        };
     // Two at a time.
     let loaded: Vec<Result<(Url, String), String>> = std::thread::scope(|scope| {
-        let pairs = links.chunks(2).flat_map(|pair| {
-            let threads: Vec<_> = pair.iter().map(|(_, href)| scope.spawn(|| load(href))).collect();
+        let pairs = wanted.chunks(2).flat_map(|pair| {
+            let threads: Vec<_> = pair.iter().map(|node| scope.spawn(|| load(*node))).collect();
             threads
                 .into_iter()
                 .map(|t| t.join().unwrap_or(Err("a style sheet broke the engine".into())))
@@ -367,41 +399,49 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
         pairs.collect()
     });
     let mut sheets = Vec::new();
-    for ((link, _), result) in links.into_iter().zip(loaded) {
+    let mut warnings = Vec::new();
+    for (node, result) in wanted.into_iter().zip(loaded) {
         match result {
-            Ok((url, css)) => sheets.push(Sheet { link, url, css }),
-            Err(why) => page.warnings.push(format!("no style sheet: {why}")),
+            Ok((url, css)) => {
+                sheets.push(Sheet { url, css, media: tree.attr(node, n::MEDIA).unwrap_or("").to_string() });
+            }
+            Err(why) => warnings.push(format!("no style sheet: {why}")),
         }
     }
+    page.warnings.extend(warnings);
     sheets
 }
 
 /// One style sheet, for a link or an `@import`, with its address after redirects. `from` is the page or the sheet that names it.
-pub fn style_sheet(url: &Url, from: &Url, encoding: Encoding, quirks: Quirks) -> Result<(Url, String), String> {
-    let (url, header, bytes) = load_part(url, from)?;
+pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), String> {
+    let (url, header, bytes) = load_part(url, from, page)?;
     let kind = essence(header.as_deref().unwrap_or("")).to_ascii_lowercase();
-    if !kind.is_empty() && kind != "text/css" && quirks != Quirks::Yes {
+    if !kind.is_empty() && kind != "text/css" && page.tree.quirks != Quirks::Yes {
         return Err(format!("the server says it is {kind}: {url}"));
     }
     let named =
         || bytes.strip_prefix(b"@charset \"").and_then(|rest| rest.split(|&b| b == b'"').next()).and_then(in_ascii);
-    let encoding = mark(&bytes).or(charset(header.as_deref().unwrap_or(""))).or_else(named).unwrap_or(encoding);
+    let encoding = mark(&bytes).or(charset(header.as_deref().unwrap_or(""))).or_else(named).unwrap_or(page.encoding);
     Ok((url, decode(&bytes, encoding)))
 }
 
 /// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
-pub fn load_part(url: &Url, from: &Url) -> Result<(Url, Option<String>, Vec<u8>), String> {
+pub fn load_part(url: &Url, from: &Url, page: &Page) -> Result<(Url, Option<String>, Vec<u8>), String> {
     match url.scheme.as_str() {
         "http" | "https" => {
-            let answer = get(url)?;
+            let answer = get(url, page.deadline)?;
             match answer.error {
                 Some(status) => Err(format!("the server answered {status}: {}", answer.url)),
                 None => Ok((answer.url, answer.content_type, answer.body)),
             }
         }
+        "data" => data_address(url).ok_or_else(|| "a data address that is not valid".into()),
         "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
         "file" => {
-            let path = file_path(url)?;
+            let mut path = file_path(url)?;
+            if let Some(root) = page.root.as_ref().filter(|root| !path.starts_with(root)) {
+                path = root.join(path.strip_prefix("/").unwrap_or(&path));
+            }
             // Reading a pipe or a device could take for ever.
             if !path.is_file() {
                 return Err(format!("no such file: {}", path.display()));
@@ -412,6 +452,49 @@ pub fn load_part(url: &Url, from: &Url) -> Result<(Url, Option<String>, Vec<u8>)
         }
         scheme => Err(format!("{scheme} addresses are not supported")),
     }
+}
+
+/// What an address holds that starts with data: its type and its bytes.
+fn data_address(url: &Url) -> Option<(Url, Option<String>, Vec<u8>)> {
+    let text = Url { fragment: None, ..url.clone() }.to_string();
+    let (kind, body) = text.strip_prefix("data:")?.split_once(',')?;
+    let body = url::decode(body);
+    let kind = String::from_utf8_lossy(&url::decode(kind)).trim().to_string();
+    let last = kind.rsplit(';').next().unwrap_or("").trim();
+    let (kind, body) = if kind.contains(';') && last.eq_ignore_ascii_case("base64") {
+        (kind[..kind.rfind(';').unwrap_or(0)].trim().to_string(), base64(&body)?)
+    } else {
+        (kind, body)
+    };
+    // Without a type it is plain text, and then it is no style sheet.
+    let kind = if kind.is_empty() || kind.starts_with(';') { format!("text/plain{kind}") } else { kind };
+    Some((url.clone(), Some(kind), body))
+}
+
+fn base64(text: &[u8]) -> Option<Vec<u8>> {
+    let mut text: Vec<u8> = text.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
+    if text.len() % 4 == 0 {
+        let end = text.len() - text.iter().rev().take(2).take_while(|b| **b == b'=').count();
+        text.truncate(end);
+    }
+    let (mut out, mut bits, mut count) = (Vec::new(), 0u32, 0);
+    for b in &text {
+        let value = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | value as u32;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    (text.len() % 4 != 1).then_some(out)
 }
 
 // Types.

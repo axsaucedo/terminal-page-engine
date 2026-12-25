@@ -96,7 +96,12 @@ def checks(o, folder, site, tab):
         """The same words, and the same style sheets for the links of the page. One that is missing has no sheet in Chromium."""
         tab.goto(address)
         theirs = tab.evaluate(WORDS, LEFT_OUT)
-        sheets = tab.evaluate("[...document.styleSheets].filter(s => s.href && !s.ownerNode.relList.contains('alternate')).map(s => s.href)")
+        # A sheet that another one imports is asked for too, unless it is for another medium.
+        sheets = tab.evaluate("""() => {
+          const imported = s => [...s.cssRules].filter(r => r.styleSheet && matchMedia(r.media.mediaText || 'all').matches).flatMap(r => [r.styleSheet, ...imported(r.styleSheet)]);
+          const own = [...document.styleSheets].filter(s => !s.ownerNode.relList || !s.ownerNode.relList.contains('alternate'));
+          return own.flatMap(s => [s, ...(location.protocol == 'file:' ? [] : imported(s))]).map(s => s.href).filter(href => href);
+        }""")
         Handler.asked.clear()
         code, ours, err = run("text", *(args or [address]))
         check(CHROMIUM, name + ", the words", code == 0 and squeeze(ours) == squeeze(theirs), (code, err, first_difference(squeeze(ours), squeeze(theirs))))

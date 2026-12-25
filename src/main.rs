@@ -3,6 +3,7 @@ mod load;
 mod mac;
 mod parse;
 mod serve;
+mod style;
 
 use parse::names as n;
 use parse::tree::{DOCUMENT, Data, NodeId, Tree};
@@ -10,6 +11,8 @@ use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::exit;
+use style::Styles;
+use style::properties::{Display, WhiteSpaceCollapse};
 
 const USAGE: &str = "usage: page-engine [text] PAGE | boxes PAGE SELECTOR | serve ROOT | --help";
 const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
@@ -89,20 +92,20 @@ fn run(args: Vec<OsString>) -> Result<(), String> {
             Err(format!("boxes takes a page and a selector and not also: {}", shown[2..].join(" ")))
         }
         (Some("serve"), [root]) if !Path::new(root).is_dir() => Err(format!("not a folder: {}", shown[0])),
-        (Some("serve"), [_]) => serve::serve().map_err(|error| format!("serve stopped: {error}")),
+        (Some("serve"), [root]) => serve::serve(Path::new(root)).map_err(|error| format!("serve stopped: {error}")),
         _ => Err(USAGE.into()),
     }
 }
 
 /// The words of the page, until there are lines to lay them out in.
-fn text(page: &OsString, _size: (u32, u32)) -> Result<(), String> {
+fn text(page: &OsString, size: (u32, u32)) -> Result<(), String> {
     let mut page = load::open(page)?;
-    load::style_sheets(&mut page);
+    let styles = style::compute(&mut page, size);
     for warning in &page.warnings {
         complain(warning, &glow);
     }
     let mut out = Words { text: String::new(), space: false };
-    out.add(&page.tree, DOCUMENT, false);
+    out.add(&page.tree, &styles, DOCUMENT);
     out.end_line();
     print(&out.text)
 }
@@ -125,7 +128,9 @@ impl Words {
         self.space = false;
     }
 
-    fn add(&mut self, tree: &Tree, parent: NodeId, is_pre: bool) {
+    fn add(&mut self, tree: &Tree, styles: &Styles, parent: NodeId) {
+        let is_pre =
+            styles.get(parent).is_some_and(|style| style.text.white_space_collapse == WhiteSpaceCollapse::Preserve);
         for node in tree.children(parent) {
             match &tree[node].data {
                 Data::Text(text) => text.chars().for_each(|c| self.add_char(c, is_pre)),
@@ -134,20 +139,34 @@ impl Words {
                     self.text.push('\n');
                     self.space = false;
                 }
-                Data::Element(element) => {
-                    let is_block = is_block(element.name);
+                Data::Element(_) => {
+                    use Display::*;
+                    // What is not displayed is still a word of the page, and gets a line of its own.
+                    let display = styles.get(node).map_or(Inline, |style| style.layout.display);
+                    let is_block = !matches!(
+                        display,
+                        Inline
+                            | InlineBlock
+                            | InlineFlex
+                            | InlineGrid
+                            | InlineTable
+                            | InlineListItem
+                            | InlineBlockListItem
+                            | WebkitInlineBox
+                            | Contents
+                            | TableCell
+                            | Ruby
+                            | RubyText
+                            | Math
+                    );
                     if is_block {
                         self.end_line();
                     }
-                    if matches!(element.name, n::TD | n::TH) && !self.at_line_start() {
+                    if display == TableCell && !self.at_line_start() {
                         self.text.push('\t');
                         self.space = false;
                     }
-                    self.add(
-                        tree,
-                        node,
-                        is_pre || matches!(element.name, n::PRE | n::LISTING | n::XMP | n::TEXTAREA | n::PLAINTEXT),
-                    );
+                    self.add(tree, styles, node);
                     if is_block {
                         self.end_line();
                     }
@@ -174,15 +193,6 @@ impl Words {
 #[rustfmt::skip]
 fn is_left_out(name: n::Name) -> bool {
     matches!(name, n::SCRIPT | n::STYLE | n::TITLE | n::TEMPLATE | n::DATALIST | n::IFRAME | n::NOEMBED | n::NOFRAMES)
-}
-
-#[rustfmt::skip]
-fn is_block(name: n::Name) -> bool {
-    matches!(name, n::ADDRESS | n::ARTICLE | n::ASIDE | n::BLOCKQUOTE | n::BODY | n::CAPTION | n::CENTER | n::DD | n::DETAILS
-        | n::DIALOG | n::DIR | n::DIV | n::DL | n::DT | n::FIELDSET | n::FIGCAPTION | n::FIGURE | n::FOOTER | n::FORM | n::H1
-        | n::H2 | n::H3 | n::H4 | n::H5 | n::H6 | n::HEADER | n::HGROUP | n::HR | n::LEGEND | n::LI | n::LISTING | n::MAIN
-        | n::MENU | n::NAV | n::OL | n::OPTGROUP | n::OPTION | n::P | n::PLAINTEXT | n::PRE | n::SEARCH | n::SECTION
-        | n::SUMMARY | n::TABLE | n::TR | n::UL | n::XMP)
 }
 
 /// A reader that has seen enough, such as `head`, is no error.
