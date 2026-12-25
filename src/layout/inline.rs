@@ -37,6 +37,8 @@ pub struct Item {
 pub struct Content {
     pub items: Vec<Item>,
     pub text: Vec<char>,
+    /// Where a space folded into one that does not wrap, although it does itself. A line may end there.
+    chances: Vec<usize>,
     /// Whether a line may end before each character.
     pub breaks: Vec<bool>,
     /// Where each character ends, as if all stood on one line. Tabs and atomic boxes are 0 wide here.
@@ -45,6 +47,11 @@ pub struct Content {
     pub pairs: Vec<[f32; 2]>,
     /// The fonts that stand in for others, from where to where.
     pub others: Vec<(usize, usize, Metrics)>,
+}
+
+/// Rounded up to 1/64 pixel. A sum of many widths may be a hair too large.
+pub fn up(width: f64) -> f32 {
+    ((width * 64.0 - 0.001).ceil() / 64.0) as f32
 }
 
 /// The characters of a text that a script or an address may hide in it but nobody sees.
@@ -91,7 +98,14 @@ impl Content {
             let before = if out.text[i - 1] == '\u{FFFC}' { &boxes.boxes[id].style.text } else { style(i - 1) };
             let is_hyphen = out.text[i - 1] == '\u{AD}' && before.hyphens == Hyphens::None;
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
+            // A space that wraps lets go of one that does not.
+            let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
             out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
+        }
+        for i in std::mem::take(&mut out.chances) {
+            if i > 0 && out.text.get(i).is_some_and(|c| !c.is_whitespace()) {
+                out.breaks[i] = true;
+            }
         }
         let mut sum = 0.0;
         out.pairs.resize(out.text.len(), [0.0; 2]);
@@ -102,12 +116,20 @@ impl Content {
         out
     }
 
-    /// How wide the characters from one place to another are, rounded up to 1/64 pixel.
-    pub fn width(&self, from: usize, to: usize) -> f32 {
+    /// How far a character is from the start of a piece that goes from one place to another. What the first and the last letter have
+    /// because of letters on other lines does not count, but Chromium keeps what the last one has because of a space.
+    pub fn reach(&self, from: usize, to: usize, at: usize) -> f64 {
+        if at == from {
+            return 0.0;
+        }
         let start = if from == 0 { 0.0 } else { self.ends[from - 1] };
-        let end = if to == 0 { 0.0 } else { self.ends[to - 1] };
-        // A sum of many widths may be a hair too large.
-        (((end - start) * 64.0 - 0.001).ceil() / 64.0) as f32
+        let lost = self.pairs[from][0] + if at == to && self.text.get(to) != Some(&' ') { self.pairs[to - 1][1] } else { 0.0 };
+        self.ends[at - 1] - start - lost as f64
+    }
+
+    /// How wide a piece is.
+    pub fn width(&self, from: usize, to: usize) -> f32 {
+        up(self.reach(from, to, to))
     }
 
     fn add(&mut self, tree: &Tree, boxes: &BoxTree, parent: BoxId, state: &mut State) {
@@ -185,6 +207,8 @@ impl Content {
             if !state.after_space && !is_dropped {
                 self.text.push(' ');
                 state.after_space = true;
+            } else if style.text.text_wrap_mode == TextWrapMode::Wrap {
+                self.chances.push(self.text.len());
             }
         }
     }

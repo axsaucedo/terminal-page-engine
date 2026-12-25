@@ -1,8 +1,8 @@
 //! How wide each character of a text is.
 
-use super::breaks::class;
+use super::breaks::{class, is_joined};
 use super::font::{Faces, Fonts, Metrics};
-use crate::style::properties::{Computed, Font, FontCaps, FontKerning, TextOrientation, WritingMode};
+use crate::style::properties::{Computed, Font, FontCaps, FontKerning, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
 
 /// The widths of the characters, and the fonts that stand in for those that lack some.
 #[derive(Default)]
@@ -37,6 +37,12 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
         let faces = if is_small { small.as_ref().unwrap_or(&usual) } else { &usual };
         (is_small, faces.iter().position(|face| face.has(c)).unwrap_or(0))
     };
+    // Letters of Latin and of East Asia are not kerned with each other, and the spaces and signs go with what is before them.
+    let script = |c: char| match class(c) {
+        b'i' | b'N' | b'J' | b'j' | b't' | b'v' if c.is_alphabetic() => 2,
+        _ if c.is_alphabetic() => 1,
+        _ => 0,
+    };
     let mut from = 0;
     while from < text.len() {
         if is_cut(text[from]) {
@@ -45,7 +51,14 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
         }
         let face = face_of(text[from]);
         let is_same = |c: char| !is_cut(c) && (matches!(class(c), b'M' | b'z' | b'm') || if face.0 { c != ' ' && text[from] != ' ' && face_of(c) == face } else { c == ' ' || face_of(c) == face });
-        let to = from + 1 + text[from + 1..].iter().position(|c| !is_same(*c)).unwrap_or(text.len() - from - 1);
+        let mut last = script(text[from]);
+        let mut ends = |c: char| {
+            let next = script(c);
+            let is_other = next != 0 && last != 0 && next != last;
+            last = if next != 0 { next } else { last };
+            is_other || !is_same(c)
+        };
+        let to = from + 1 + text[from + 1..].iter().position(|c| ends(*c)).unwrap_or(text.len() - from - 1);
         let faces = if face.0 { small.as_ref().unwrap_or(&usual) } else { &usual };
         piece(fonts, faces, face.1, &text[from..to], from, style, language, face.0, &mut out);
         from = to;
@@ -108,6 +121,7 @@ fn piece(
     }
     let has_ligatures = style.text.letter_spacing.0.resolve(0.0) == 0.0 && *style.font.font_variant_ligatures.0 != *"none";
     let has_kerning = style.font.font_kerning != FontKerning::None;
+    let may_break = style.text.word_break != WordBreak::Normal || style.text.overflow_wrap != OverflowWrap::Normal || style.text.line_break == LineBreak::Anywhere;
     let mut others = Vec::new();
     for run in used.font.shape(&units, language, has_ligatures, has_kerning) {
         let name = run.font.name();
@@ -130,6 +144,14 @@ fn piece(
             // An upright letter is as long as its font is high. Those of East Asia are squares and stand upright anyway.
             if let Some(height) = upright.filter(|_| *advance > 0.0 && !matches!(class(text[place - from]), b'i' | b'N' | b'J' | b'c' | b'o' | b'D' | b'q')) {
                 out.widths[place] = height;
+                continue;
+            }
+            // Where a line may break the word, letters drawn as one come apart, and each then has its own width.
+            let next = run.glyphs.get(i + 1).map_or(text.len(), |next| places[next.0] - from);
+            if may_break && next == place - from + 2 && !is_joined(text[next - 2], text[next - 1]) {
+                let own = |c: char| used.font.shape(&c.encode_utf16(&mut [0; 2]).to_vec(), None, false, false).iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.1).sum::<f64>();
+                out.pairs[place][1] += (advance - own(text[next - 2])) as f32;
+                out.pairs[place + 1][0] -= own(text[next - 1]) as f32;
                 continue;
             }
             let pair = advance - alone;

@@ -1,6 +1,7 @@
 //! What a script would read of the boxes of a page: all of it for the test runners, and the rectangles for `page-engine boxes PAGE SELECTOR`.
 
 use crate::json::Json;
+use crate::layout::inline::up;
 use crate::layout::{self, Found, Shown, tree::BoxTree, tree::is_away};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Quirks, Tree};
@@ -92,12 +93,12 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
     for i in from..=to {
         let is_word = i < to && !content.text[i].is_whitespace();
         if is_word && start.is_none() {
-            start = Some((i, content.width(from, i) + gaps));
+            start = Some((i, up(content.reach(from, to, i)) + gaps));
         }
         if let (false, Some((first, at))) = (is_word, start) {
             // A soft hyphen shows at the end of a line.
             let is_hyphen = i == to && content.text[i - 1] == '\u{AD}' && !is_vertical;
-            let width = if is_hyphen { piece.width - at } else { content.width(first, i) };
+            let width = if is_hyphen { piece.width - at } else { up(content.reach(from, to, i) - content.reach(from, to, first)) };
             let word: String = content.text[first..i].iter().collect();
             let place = match mode {
                 WritingMode::HorizontalTb => [piece.x + at, piece.y, width, piece.height],

@@ -84,7 +84,7 @@ pub struct Waiting {
 }
 
 /// The lines around the content of a box, in its own axes. Margins that are auto count nothing here.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     pub margin: Sides<f32>,
     pub border: [f32; 4],
@@ -333,6 +333,12 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
     let mut shown = Vec::new();
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
+        // As in Chromium, a piece without any area counts only if there is nothing else.
+        Some(_) if new.width == 0.0 || new.height == 0.0 => {}
+        Some(old) if old.width == 0.0 || old.height == 0.0 => {
+            let start = old.start;
+            *old = Found { start, ..new };
+        }
         Some(old) => {
             let right = (old.x + old.width).max(new.x + new.width);
             let bottom = (old.y + old.height).max(new.y + new.height);

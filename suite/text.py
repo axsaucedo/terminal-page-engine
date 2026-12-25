@@ -113,7 +113,7 @@ def random_paragraph(rng):
 
     def style():
         out = []
-        for name, chance, value in (("font-size", .3, lambda: pick("12px", "20px", "0.8em", "1.7em")), ("font-family", .15, lambda: pick("Helvetica", "Courier", "Georgia", "system-ui")), ("font-weight", .2, lambda: "bold"), ("font-style", .1, lambda: "italic"),
+        for name, chance, value in (("font-size", .3, lambda: pick("12px", "20px", "0.75em", "1.75em")), ("font-family", .15, lambda: pick("Helvetica", "Courier", "Georgia", "Verdana")), ("font-weight", .2, lambda: "bold"), ("font-style", .1, lambda: "italic"),
             ("vertical-align", .15, lambda: pick("sub", "super", "middle", "top", "bottom", "text-top", "3px")), ("line-height", .15, lambda: pick("1", "1.6", "30px", "normal")), ("padding", .15, lambda: pick("2px 5px", "0 1em")), ("border", .1, lambda: "1px solid"),
             ("margin", .1, lambda: pick("0 4px", "0 -3px")), ("white-space", .1, lambda: pick("nowrap", "pre-wrap", "pre")), ("letter-spacing", .06, lambda: pick("1px", "-.3px")), ("word-spacing", .05, lambda: "4px"), ("text-transform", .05, lambda: pick("uppercase", "capitalize"))):
             if rng.random() < chance:

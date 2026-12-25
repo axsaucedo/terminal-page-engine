@@ -7,7 +7,7 @@ use super::tree::{BoxId, Kind, is_inline_display};
 use super::{Frame, Inner, Layout, Placed, Text, Waiting, Work, lifted, scrolls};
 use crate::parse::tree::Quirks;
 use crate::style::properties::*;
-use crate::style::values::snap;
+use crate::style::values::{Color, Ink, snap};
 use crate::text::breaks::is_joined;
 use crate::text::font::Metrics;
 use std::rc::Rc;
@@ -251,7 +251,7 @@ impl Work<'_> {
             while place.item < content.items.len() && count <= MOST_LINES {
                 let line = self.next_line(content, widths, place, indent(style, room, count == 0), room, false);
                 // A line that is too long is no better than another line.
-                count += if line.width > room { MOST_LINES + 1 } else { 1 };
+                count += if line.width > room + 1.0 / 64.0 { MOST_LINES + 1 } else { 1 };
                 place = line.next;
             }
             count
@@ -274,9 +274,13 @@ impl Work<'_> {
         let Content { items, text, breaks, .. } = content;
         let mut line = Line { next: Place { item: items.len(), at: text.len() }, is_ended: true, ..Line::default() };
         let mut width = indent;
+        // Chromium lets a line be this much too long.
+        let room = room + 1.0 / 64.0;
         // After the last thing on the line, and after the last such place where the line may end.
         let (mut point, mut best): (Option<Stop>, Option<Stop>) = (None, None);
-        let mut opened = 0;
+        let mut opened = 0usize;
+        // The spaces at the end so far, and whether a box in the line is the last thing on it.
+        let (mut tail, mut is_boxed) = (0.0, false);
         let mut index = start.item;
         while let Some(item) = items.get(index) {
             let boxed = &self.boxes.boxes[item.id];
@@ -293,13 +297,23 @@ impl Work<'_> {
                 }
                 Part::Close => {
                     width += widths[index];
-                    if opened > 0 {
-                        opened -= 1;
-                    } else if point.is_some() {
+                    opened = opened.saturating_sub(1);
+                    // An empty inline box stays on the line of what is before it.
+                    if opened == 0 && point.is_some() {
                         let next = Place { item: index + 1, at: item.to };
                         point = Some(Stop { is_hyphen: point.is_some_and(|p| p.is_hyphen), ..stop(&line, item.to, next) });
                     }
-                    if width > room && widths[index] > 0.0 {
+                    // Chromium looks at the end of an inline box only right after a text.
+                    let before = items[start.item..index].iter().rfind(|item| item.part != Part::Close);
+                    let is_after_text = before.is_some_and(|item| {
+                        item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
+                    });
+                    if width - tail > room && widths[index] > 0.0 && is_after_text {
+                        if breaks.get(item.to) == Some(&true) {
+                            line.next = after_closes(items, &mut line.pieces, index + 1, widths);
+                            line.is_ended = false;
+                            break;
+                        }
                         end = best;
                     }
                 }
@@ -312,9 +326,10 @@ impl Work<'_> {
                         end = best;
                     }
                     whole(&mut line);
-                    opened = 0;
+                    (opened, tail, is_boxed) = (0, 0.0, true);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
+                Part::Break if width - tail > room && (is_boxed || best.is_some()) => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
                     line.next = after_closes(items, &mut line.pieces, index + 1, widths);
@@ -328,10 +343,27 @@ impl Work<'_> {
                 Part::Text => {
                     let style = &*boxed.style;
                     let is_split = may_split(style, for_width);
+                    // A space that folds at the start of a line goes away, where one that was kept ended the line before.
+                    let from = from + (point.is_none() && from < item.to && start.at > 0 && vanishes(text[from], style)) as usize;
+                    if let Some(piece) = line.pieces.last_mut() {
+                        (piece.from, piece.to) = (from, from);
+                    }
                     let before = width;
-                    let mut piece = (from, before);
+                    let (mut piece, mut reached) = ((from, before), before);
                     for i in from..item.to {
                         let c = text[i];
+                        // The edges of an inline box, or a box, were too much already.
+                        if i == from && width > room && !for_width {
+                            end = match best {
+                                _ if is_boxed && !vanishes(c, style) => point,
+                                _ if tail > 0.0 || !hangs(c, style) => None,
+                                None if opened > 0 => point,
+                                best => best,
+                            };
+                            if end.is_some() {
+                                break;
+                            }
+                        }
                         if c == '\n' {
                             let last = line.pieces.len() - 1;
                             line.pieces[last].to = i + 1;
@@ -378,6 +410,9 @@ impl Work<'_> {
                         if !is_tab(c) {
                             line.pieces[last].width = width - piece.1;
                         }
+                        let had = tail;
+                        tail = if hangs(c, style) { had + width - reached } else { 0.0 };
+                        (reached, is_boxed) = (width, false);
                         let next = if i + 1 == item.to { Place { item: index + 1, at: i + 1 } } else { Place { item: index, at: i + 1 } };
                         let is_hyphen = c == '\u{AD}';
                         opened = 0;
@@ -407,7 +442,7 @@ impl Work<'_> {
 
     /// Takes the spaces at the end away, and adds up what is left.
     fn finished(&self, content: &Content, mut line: Line) -> Line {
-        let mut hanging = 0.0;
+        let (mut hanging, mut has_folded) = (0.0, false);
         for piece in line.pieces.iter_mut().rev() {
             let item = &content.items[piece.item];
             match item.part {
@@ -426,18 +461,17 @@ impl Work<'_> {
             }
             if to < end {
                 (piece.to, piece.width) = (to, content.width(piece.from, to));
-                // The last letter no longer stands close to the space.
-                piece.width -= if to > piece.from { snap(content.pairs[to - 1][1] as f64) } else { 0.0 };
             }
             let kept = to;
             while to > piece.from && hangs(content.text[to - 1], style) {
                 to -= 1;
             }
             // At the end of a text these spaces count, and before a line that goes on they do not.
-            if to < kept && style.text.text_wrap_mode == TextWrapMode::Wrap && !line.is_ended {
+            has_folded |= kept < end;
+            if to < kept && !has_folded && style.text.text_wrap_mode == TextWrapMode::Wrap && !line.is_ended {
                 hanging += piece.width - if is_tab(content.text[piece.from]) { 0.0 } else { content.width(piece.from, to) };
             }
-            if to > piece.from || old == piece.from && piece.width > 0.0 {
+            if kept > piece.from || old == piece.from && piece.width > 0.0 {
                 break;
             }
         }
@@ -492,9 +526,7 @@ impl Work<'_> {
         let mut nodes = vec![self.node(id, 0, 0.0, Frame::default())];
         for id in around.iter() {
             let frame = self.inline_frame(*id, &self.space_in(inner, false));
-            let mut node = self.node(*id, nodes.len() - 1, 0.0, frame);
-            node.shift = self.shift(self.style(*id), &nodes[node.parent], node.strut);
-            nodes.push(node);
+            nodes.push(self.node(*id, nodes.len() - 1, 0.0, frame));
         }
         let style = &*self.boxes.boxes[id].style;
         let (gap, shift) = self.aligned(style, content, line, room - indent - line.width);
@@ -512,9 +544,7 @@ impl Work<'_> {
                 Part::Open => {
                     let frame = self.inline_frame(item.id, &self.space_in(inner, false));
                     is_there |= has_edge(&frame);
-                    let mut node = self.node(item.id, current, at + frame.margin.inline_start, frame);
-                    node.shift = self.shift(&boxed.style, &nodes[current], node.strut);
-                    nodes.push(node);
+                    nodes.push(self.node(item.id, current, at + frame.margin.inline_start, frame));
                     around.push(item.id);
                     current = nodes.len() - 1;
                 }
@@ -533,7 +563,7 @@ impl Work<'_> {
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     out.waiting.push(Waiting { id: item.id, offset: Axes::new(inline, start.block) });
                 }
-                Part::Chance => {}
+                Part::Chance => is_there = true,
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;
                     let (mut height, mut drop) = (Height::NONE, 0.0);
@@ -581,20 +611,20 @@ impl Work<'_> {
         for node in nodes.iter_mut().filter(|node| around.contains(&node.id)) {
             node.to = at;
         }
-        let height = if is_there { self.stack(&mut nodes, &leaves) } else { 0.0 };
+        let height = self.stack(&mut nodes, &leaves);
+        let height = if is_there { height } else { 0.0 };
+        let extents = self.extents(&nodes);
         // The next line of vertical-lr stands to the right, which is where the letters have their top.
         let is_turned = self.style(id).text.writing_mode == WritingMode::VerticalLr;
         let place = |top: f32, size: f32| start.block + if is_turned { height - top - size } else { top };
         for i in below {
             out.waiting[i].offset.block += height;
         }
-        for node in nodes.iter().skip(1) {
+        for (node, extent) in nodes.iter().zip(extents).skip(1) {
             let own = Flow::of(self.style(node.id));
-            let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
-            let block = if is_there { above + below + node.frame.edge.block() } else { 0.0 };
+            let block = if is_there { extent.sum() } else { 0.0 };
             let size = Axes::new((node.to - node.from).max(0.0), block);
-            let over = if is_turned { node.frame.edge.block_end } else { node.frame.edge.block_start };
-            let top = if is_there { node.base - above - over } else { 0.0 };
+            let top = if is_there { node.base - extent.above } else { node.base - nodes[0].base };
             let offset = Axes::new(start.inline + node.from, place(top, block));
             let layout = Layout { size, border: node.frame.border, padding: node.frame.padding, ..Layout::default() };
             let margin = own.edges(node.frame.margin);
@@ -631,6 +661,45 @@ impl Work<'_> {
         Some(height)
     }
 
+    /// How far each inline box reaches above and below its baseline, with its edges. As in Chromium, one that differs in nothing from what
+    /// is around it has no box of its own, and reaches as far as its text and the boxes in it.
+    fn extents(&self, nodes: &[Node]) -> Vec<Height> {
+        let mut out: Vec<Height> = nodes.iter().map(|node| {
+            let edge = &node.frame.edge;
+            let is_turned = self.style(nodes[0].id).text.writing_mode == WritingMode::VerticalLr;
+            let (over, under) = if is_turned { (edge.block_end, edge.block_start) } else { (edge.block_start, edge.block_end) };
+            Height { above: node.metrics.ascent as f32 + over, below: node.metrics.descent as f32 + under }
+        }).collect();
+        // Whether an inline box stands as its parent does.
+        let is_plain = |style: &Computed, around: &Computed| {
+            style.layout.vertical_align == VerticalAlign::Baseline && {
+                let (own, other) = (self.fonts.metrics(&style.font), self.fonts.metrics(&around.font));
+                (own.ascent, own.descent, own.leading) == (other.ascent, other.descent, other.leading)
+            }
+        };
+        for i in (1..nodes.len()).rev() {
+            let (node, style) = (&nodes[i], self.style(nodes[i].id));
+            let mut inside = nodes.iter().enumerate().filter(|(_, inner)| inner.parent == i).peekable();
+            let children = &self.boxes.boxes[node.id].children;
+            if inside.peek().is_none()
+                || node.frame != Frame::default()
+                || style.layout.position != Position::Static
+                || style.paint.background_color != Ink::Fixed(Color::TRANSPARENT)
+                || style.paint.background_image.iter().any(|image| *image != Image::None)
+                || children.iter().any(|child| match self.boxes.boxes[*child].kind {
+                    Kind::Text(_) | Kind::Break | Kind::Chance => false,
+                    Kind::Inline => !is_plain(self.style(*child), style),
+                    _ => true,
+                })
+            {
+                continue;
+            }
+            let own = if node.has_text { out[i] } else { Height::NONE };
+            out[i] = inside.fold(own, |sum, (at, _)| sum.and(out[at]));
+        }
+        out
+    }
+
     fn node(&self, id: BoxId, parent: usize, from: f32, frame: Frame) -> Node {
         let style = self.style(id);
         let metrics = middled(style, self.fonts.metrics(&style.font));
@@ -656,7 +725,7 @@ impl Work<'_> {
             VerticalAlign::Super => -(size / 3.0 + 1.0),
             VerticalAlign::TextTop => own.above - parent.metrics.ascent as f32,
             VerticalAlign::TextBottom => parent.metrics.descent as f32 - own.below,
-            VerticalAlign::Middle => -x_height / 2.0 + (own.above - own.below) / 2.0,
+            VerticalAlign::Middle => (own.above - own.below) / 2.0 - (x_height * 32.0).round() / 64.0,
             VerticalAlign::BaselineMiddle => (own.above - own.below) / 2.0,
             VerticalAlign::Length(length) => {
                 let metrics = self.fonts.metrics(&style.font);
@@ -711,7 +780,11 @@ impl Work<'_> {
             if edge.is_some() {
                 edges.push((edge, nodes[i].reach.sum()));
             } else {
-                let (parent, reach) = (nodes[i].parent, nodes[i].reach.down(nodes[i].shift));
+                // All that is in it is known now, and some kinds of vertical-align go by that.
+                let parent = nodes[i].parent;
+                let own = if nodes[i].reach == Height::NONE { nodes[i].strut } else { nodes[i].reach };
+                nodes[i].shift = self.shift(self.style(nodes[i].id), &nodes[parent], own);
+                let reach = nodes[i].reach.down(nodes[i].shift);
                 nodes[parent].reach = nodes[parent].reach.and(reach);
             }
         }

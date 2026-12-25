@@ -70,7 +70,10 @@ pub fn opportunities(text: &[char], rules: impl Fn(usize) -> (WordBreak, LineBre
         }
         let last = text[i - 1];
         let is_word = |class: u8| matches!(class, b'A' | b'H' | b'U');
-        if line_break == LineBreak::Anywhere {
+        if last == '\u{FFFC}' || c == '\u{FFFC}' {
+            // Chromium ends a line on both sides of a box, whatever stands there.
+            out[i] = !is_space(now);
+        } else if line_break == LineBreak::Anywhere {
             out[i] = !is_joined(last, c) && c != ' ' || last == ' ';
         } else if last == ' ' || last == '\t' {
             // Chromium ends a line after any space, whatever comes next.
