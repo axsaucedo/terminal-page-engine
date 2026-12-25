@@ -5,11 +5,12 @@
 article  a real page with headings, links, bold words, code and long addresses, at three widths
 rules    short paragraphs for one rule each, many to a page
 random   random paragraphs with a fixed seed
+plain    the command text prints innerText with every space and empty line, for a page of all rules and for the real pages
 
 Each compares the box of every element, and the place and size of every word on every line, which Chromium gives through Range.getClientRects.
 Our program answers the request of pages.py with "words": true, and each element then has a list of [left, top, width, height, word].
 """
-import argparse, asyncio, collections, pathlib, random, sys, tempfile
+import argparse, asyncio, collections, pathlib, random, re, subprocess, sys, tempfile
 
 from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
 
@@ -61,6 +62,15 @@ RULES = {
     "vertical": [f"<div style='writing-mode: {m}; height: 150px; text-orientation: {o}'>The quick brown fox 日本語 and <b style='font-size: 24px'>dog</b> {BOX('')}</div>" for m in ("vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr") for o in ("mixed", "sideways", "upright")],
     "old pages": ["<!-- quirks -->" + t for t in ("<div><span style='font-size: 10px'>small</span></div>", f"<div>{BOX('height: 5px')}</div>", "<div style='line-height: 30px'><span style='line-height: 10px'>x</span></div>")],
 }
+
+# ADR-003 leaves the words of select and svg out on both sides.
+PLAIN = "() => { for (const e of document.querySelectorAll('svg, select')) e.replaceChildren(); return document.body.innerText; }"
+EVERYTHING = """<!doctype html><meta charset=utf-8><body><div>one<p>two</p>three<br>four <b>x </b> y<table><caption>cap</caption><tr><td>1<td>2<tr><td> <td>3<p>4</table>
+<span style="visibility: hidden">hid<b style="visibility: visible">seen</b></span> z<div style="display: flex"><i>f</i> <i>g</i></div><div style="display: inline-block">ib<p>q</p></div>w
+<details>loose<summary>s</summary>in</details><details open><summary>s</summary>in</details><ul><li>l<li>m</ul><button>btn<div>u</div></button><textarea>ta</textarea><input value=v><video>vv</video>
+<pre>\np1\n\n  p2\t|\n</pre><p></p>end<div style="float: left">fl</div>more<div style="position: absolute">abs</div>tail<table><tr><td>last</table>
+<table><thead><tr><th>h1<th>h2<tbody><tr><td>b1<td>b2<tfoot><tr><td>f</table><ruby>base<rt>rt</rt></ruby><h1>H</h1><hr>e<div style="content-visibility: hidden">cv</div><div style="display: contents">dc<p>k</p></div>
+<label style="text-transform: uppercase">lab</label><div style="opacity: 0">clear</div><div hidden>no</div><p>a<!-- -->   b&nbsp;c <svg><text>no</text></svg><select><option>no</select> d</p><style>p::before { content: "no" }</style></div>"""
 
 
 def check(name, is_right, seen):
@@ -141,11 +151,28 @@ def compare(o, folder, names, width=1000):
     program.stop()
 
 
+def plain(o, folder, names):
+    base = serve(folder)
+
+    async def visit(tab, name):
+        await tab.goto(base + name)
+        return await tab.evaluate(PLAIN)
+    right = asyncio.run(in_browser("chromium", names.values(), visit, size=(1000, 800), scripts=False))[0]
+    for name, file in names.items():
+        ours = subprocess.run([o.engine, "text", folder / file], capture_output=True, text=True).stdout.split("\n")
+        # Our program ends the last line, and leaves out what could drive the terminal.
+        want = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", right[file]).rstrip("\n").split("\n")
+        while len(ours) > 1 and not ours[-1]:
+            ours.pop()
+        off = [f"line {i + 1}: Chromium {a!r}, ours {b!r}" for i, (a, b) in enumerate(zip(want, ours)) if a != b]
+        check(name, want == ours, [f"{len(want)} lines, ours {len(ours)}", *off])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pages", type=pathlib.Path, default=DATA / "pages")
     ap.add_argument("--engine", default=DEFAULT)
-    ap.add_argument("--only", default="", help="article, rules, random, or the name of a rule")
+    ap.add_argument("--only", default="", help="article, rules, random, plain, or the name of a rule")
     ap.add_argument("--cases", type=int, default=300, help="how many random paragraphs, ten to a page")
     ap.add_argument("--keep", type=pathlib.Path, help="write the pages here and keep them")
     o = ap.parse_args()
@@ -166,6 +193,10 @@ def main():
             (folder / files[name]).write_text(text)
         if files:
             compare(o, folder, files)
+        if o.only in ("", "plain"):
+            (folder / "everything.html").write_text(EVERYTHING)
+            plain(o, folder, {"plain text": "everything.html"})
+            plain(o, o.pages, {f"plain text of {p}": f"{p}/index.html" for p in (HERE / "suite/pages.txt").read_text().split()})
     print("\n".join(f"{n:,} checks by {truth}" for truth, n in COUNT.items()))
     print(f"{len(WRONG)} wrong" if WRONG else "text is Chromium's")
     return bool(WRONG)

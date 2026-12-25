@@ -3,4 +3,5 @@
 mod break_table;
 pub mod breaks;
 pub mod font;
+pub mod plain;
 pub mod shape;

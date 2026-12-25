@@ -4,7 +4,8 @@ use super::geometry::{Axes, Flow};
 use super::inline::{Content, generated};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
-use crate::style::properties::{Computed, Display, Float, Overflow, Position, TransformStyle, WhiteSpaceCollapse};
+use crate::style::properties::{Computed, Display, Float, Overflow, Position, Size, TransformStyle, WhiteSpaceCollapse};
+use crate::style::values::Length;
 use crate::style::{Pseudo, Styles};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -157,14 +158,18 @@ impl Builder<'_> {
         let mut content = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
         self.children(node, &mut content);
         self.holders = before;
-        if content.blocks.is_empty() && kind == Kind::Block && !self.is_blank(&content.line) {
+        self.fill(id, content);
+        id
+    }
+
+    fn fill(&mut self, id: BoxId, mut content: Children) {
+        if content.blocks.is_empty() && self.boxes[id].kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
             self.boxes[id].children = content.line;
         } else {
             self.wrap(&mut content);
             self.boxes[id].children = content.blocks;
         }
-        id
     }
 
     /// Makes a box the holder of the absolute boxes in it, if it is one. Gives back what was there before.
@@ -180,7 +185,28 @@ impl Builder<'_> {
 
     fn children(&mut self, parent: NodeId, content: &mut Children) {
         self.generated(parent, Pseudo::Before, content);
-        for node in self.tree.children(parent) {
+        let (tree, summary) = (self.tree, summary_of_closed(self.tree, parent));
+        if let Some(summary) = summary {
+            self.some(tree.children(parent).filter(|node| Some(*node) == summary), parent, content);
+            // Chromium lays out what is closed, but its box has no height.
+            let mut style = Computed::child_of(&content.style, &self.first);
+            let layout = Rc::make_mut(&mut style.layout);
+            (layout.display, layout.height) = (Display::Block, Size::Length(Length::Px(0.0)));
+            (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
+            let style = Rc::new(style);
+            let id = self.add(style.clone(), None, Kind::Block);
+            let mut closed = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+            self.some(tree.children(parent).filter(|node| Some(*node) != summary), parent, &mut closed);
+            self.fill(id, closed);
+            self.whole(id, content);
+        } else {
+            self.some(tree.children(parent), parent, content);
+        }
+        self.generated(parent, Pseudo::After, content);
+    }
+
+    fn some(&mut self, nodes: impl Iterator<Item = NodeId>, parent: NodeId, content: &mut Children) {
+        for node in nodes {
             if self.boxes.len() > MOST_BOXES {
                 return;
             }
@@ -216,7 +242,6 @@ impl Builder<'_> {
                 }
             }
         }
-        self.generated(parent, Pseudo::After, content);
     }
 
     /// A box that is laid out on its own, in a line or as a block.
@@ -329,6 +354,13 @@ fn kind_of(display: Display) -> Kind {
         Table | InlineTable => Kind::Table,
         _ => Kind::Block,
     }
+}
+
+/// For a details element that is not open, the child that still shows, if there is one.
+pub fn summary_of_closed(tree: &Tree, node: NodeId) -> Option<Option<NodeId>> {
+    let is = |node: NodeId, name| tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name);
+    (is(node, n::DETAILS) && tree.attr(node, n::OPEN).is_none())
+        .then(|| tree.children(node).find(|child| is(*child, n::SUMMARY)))
 }
 
 fn is_white(text: &str, style: &Computed) -> bool {
