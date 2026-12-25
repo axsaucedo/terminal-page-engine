@@ -846,7 +846,7 @@ impl Work<'_> {
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
-                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default() });
+                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None });
                 }
                 Part::Float => {}
                 Part::Chance => is_there = true,
@@ -1209,7 +1209,7 @@ pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
 }
 
 /// Whether letters may stand upright in a vertical line. Then all share the middle of the line and not its bottom.
-fn is_middled(style: &Computed) -> bool {
+pub fn is_middled(style: &Computed) -> bool {
     let text = &style.text;
     matches!(text.writing_mode, WritingMode::VerticalRl | WritingMode::VerticalLr) && text.text_orientation != TextOrientation::Sideways
 }

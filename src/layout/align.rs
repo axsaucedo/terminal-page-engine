@@ -2,8 +2,9 @@
 
 use super::Layout;
 use super::geometry::Flow;
+use super::lines::is_middled;
 use super::position::Edge;
-use crate::style::properties::{Align, AlignWord, WritingMode};
+use crate::style::properties::{Align, AlignWord, Computed, WritingMode};
 use crate::style::values::snap;
 
 /// So much of a length falls to the first of several equal parts. The ends of the parts are rounded and not the parts, so nothing is left over.
@@ -69,12 +70,13 @@ impl Baselines {
 
 /// The baseline of a box along one axis of the box around it: whether it is measured from the end of that axis, and how far it is from that edge of the
 /// box. Lines that stack along the axis give one, and any other box stands on its edge.
-pub fn baseline(layout: &Layout, own: Flow, around: Flow, is_inline: bool, is_last: bool) -> (bool, f32) {
+pub fn baseline(layout: &Layout, own: Flow, style: &Computed, is_inline: bool, is_last: bool) -> (bool, f32) {
+    let around = Flow::of(style);
     let is_along = own.is_across(around) == is_inline;
     let far = if is_inline { around.far().inline } else { around.far().block };
     let (size, from_start, is_against) = if is_along {
         let size = layout.size.block;
-        let line = layout.baselines[is_last as usize].unwrap_or(edge_line(around, own.mode, size));
+        let line = layout.baselines[is_last as usize].unwrap_or(edge_line(style, own.mode, size));
         // Chromium turns this round for lines that run upwards.
         let is_against = (own.far().block != far) != (around.mode == WritingMode::SidewaysLr);
         // Across a row only lines of the same mode share a baseline.
@@ -84,17 +86,21 @@ pub fn baseline(layout: &Layout, own: Flow, around: Flow, is_inline: bool, is_la
         // Such a box is seen as if its lines ran across the axis and stood on the side that the letters of the box around it have below them.
         match around.mode {
             WritingMode::HorizontalTb if is_inline => (size, if far { size } else { 0.0 }, false),
-            mode => (size, edge_line(around, mode, size), is_inline && (mode == WritingMode::SidewaysLr) != far),
+            mode => (
+                size,
+                edge_line(style, if is_inline { WritingMode::HorizontalTb } else { mode }, size),
+                is_inline && (mode == WritingMode::SidewaysLr) != far,
+            ),
         }
     };
     (is_against != is_last, if is_last { size - from_start } else { from_start })
 }
 
-/// The baseline of a box without lines, from the side where lines would start. It is the edge under them, or the middle in a box whose lines stand
-/// upright.
-pub fn edge_line(around: Flow, mode: WritingMode, size: f32) -> f32 {
+/// The baseline of a box without lines, from the side where lines would start. It is the edge under them, or the middle in a box whose letters may
+/// stand upright.
+pub fn edge_line(around: &Computed, mode: WritingMode, size: f32) -> f32 {
     match mode {
-        _ if matches!(around.mode, WritingMode::VerticalRl | WritingMode::VerticalLr) => snap(size as f64 / 2.0),
+        _ if is_middled(around) => snap(size as f64 / 2.0),
         WritingMode::VerticalLr => 0.0,
         _ => size,
     }
