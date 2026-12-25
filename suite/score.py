@@ -92,6 +92,7 @@ def own_checks(o, sets):
         todo["blocks and the command boxes equal Chromium's, on real pages and at random"] = [here + "/blocks.py", "--pages", str(o.data / "pages")]
         todo["flexboxes equal Chromium's, on written pages, at random and 40 deep"] = [here + "/flex.py"]
         todo["tables equal Chromium's, on written pages, by rule and at random"] = [here + "/tables.py"]
+        todo["grids equal Chromium's, on written pages, by rule, at random, 20 deep and with 2,000 items"] = [here + "/grid.py"]
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
     if not o.sets:  # a minute and a half, so only in the full form
         todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
