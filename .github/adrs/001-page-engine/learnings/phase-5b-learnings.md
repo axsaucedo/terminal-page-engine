@@ -21,3 +21,11 @@
 - 2026-12-25. A break that clears floats does nothing in Chromium if an inline box ends behind it on its line.
 - 2026-12-25. getBoundingClientRect of a span takes its last piece if none has any area, and offsetWidth takes all of them.
 - 2026-12-25. Snippets that name a picture have to stand beside that picture. A folder without it compared the missing picture twice and looked like a wrong rule.
+- 2026-12-25. A line around a table that stands in a block passes over the table's lines, but a flex item takes its last baseline from them. So a box has three baselines: first, last, and last for a line around it.
+- 2026-12-25. A form right inside a table or a row shows nothing in Chromium. A picture with `display: table-cell` is a block and no cell.
+- 2026-12-25. A space stays with the font of the words before it only if that is the first font of the list, or the first that has a space.
+- 2026-12-25. Core Text needs kerning and ligatures switched off by hand when `font-feature-settings` says so.
+- 2026-12-25. Chromium gives up the room above a float that stands lower and does not reach in. Where left and right floats overlap, not even a thing without a width has room.
+- 2026-12-25. Margins that run through a box with clearance stay inside the box around it. Whether the box moves at all depends on the margins of its content.
+- 2026-12-25. The start of a span that does not fit goes to the next line before a block, as before a word.
+- 2026-12-25. A reducer of random pages wanders off to other known faults. It stays on the new one if it only accepts pages that the older engine has right.
