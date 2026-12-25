@@ -187,7 +187,7 @@ target/release/page-engine boxes docs/walkthrough/pages/form.html 'input, select
 
 *Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
-- **Right:** the first field is 153 by 21, and check boxes and radio buttons are 13 by 13.
+- **Right:** the first field is 153 by 21, and check boxes and radio buttons are 13 by 13. In the picture the two groups begin higher on the left, because the outline includes the title, and Chromium draws the frame through its middle.
 - **Broken:** controls of width 0, or a button as wide as the page.
 
 ### 11. Web fonts
