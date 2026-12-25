@@ -163,7 +163,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             facts: &facts,
             page,
             names: Names::new(),
-            fonts: Fonts::new(font_loader(page)),
+            fonts: if page.is_plain { Fonts::default() } else { Fonts::new(font_loader(page)) },
             view: (size.0 as f64, size.1 as f64),
             first: Rc::new(Computed::first()),
             no_border: no_border(),

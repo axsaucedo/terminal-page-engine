@@ -104,6 +104,7 @@ fn run(args: Vec<OsString>) -> Result<bool, String> {
 
 fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
     let mut page = load::open(page)?;
+    page.is_plain = true;
     let styles = style::compute(&mut page, size);
     for warning in &page.warnings {
         complain(warning, &glow);

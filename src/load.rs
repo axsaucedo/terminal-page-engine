@@ -32,6 +32,8 @@ pub struct Page {
     pub root: Option<PathBuf>,
     /// No file of the page is waited for any longer.
     pub deadline: Instant,
+    /// For the plain text no font is loaded, because no width matters.
+    pub is_plain: bool,
 }
 
 /// Opens what a person typed: `-`, the name of a file or a pipe, or an address.
@@ -121,7 +123,7 @@ fn page(bytes: &[u8], url: Url, header: Option<Encoding>, is_html: bool, guess: 
     let encoding = mark(bytes).or(header).or_else(meta).unwrap_or(guess);
     let text = decode(bytes, encoding);
     let tree = if is_html { builder::parse(&text, false) } else { plain_text(&text) };
-    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL }
+    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL, is_plain: false }
 }
 
 /// Text without tags stands in one `pre`, as in Chromium.
