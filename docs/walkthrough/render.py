@@ -1,6 +1,6 @@
 """The pictures of WALKTHROUGH.md. Each comes from really running the program. Run it from the root of the repository.
 
-  render.py terminal OUT.svg COLUMNS COMMAND   run COMMAND in a pseudo-terminal and draw what it prints, with its colours
+  render.py terminal OUT.svg COLUMNS COMMAND   run each line of COMMAND in a pseudo-terminal and draw what it prints
   render.py boxes OUT.png PAGE WIDTH           the outlines of "page-engine boxes PAGE '*'" beside Chromium's screenshot
   render.py diagram OUT.svg                    how the program is built
   render.py png IN.svg OUT.png                 an SVG as a picture, to look at it
@@ -69,7 +69,7 @@ def cells(text, columns):
 
 def terminal(out, columns, command):
     prompt = "\x1b[38;2;%d;%d;%dm" % look.STOPS[0] + "$ \x1b[0m"
-    body, rows = [], cells(prompt + command + "\n" + run(command, columns), columns)
+    body, rows = [], cells("".join(prompt + line + "\n" + run(line, columns) for line in command.split("\n")), columns)
     for y, row in enumerate(rows):
         x = 0
         while x < len(row):
