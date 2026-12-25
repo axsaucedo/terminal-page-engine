@@ -187,6 +187,7 @@ impl Work<'_> {
         let style = self.style(id);
         let [size, least, most] = asked(style).block;
         let size = match size {
+            _ if space.basis.block.is_none() && self.short.contains(&id) => &Size::Length(Length::Px(0.0)),
             _ if space.is_loose => &Size::Auto,
             Size::Auto if space.stretch.block => &Size::Stretch,
             size => size,
@@ -357,7 +358,7 @@ impl Work<'_> {
                 };
                 self.width_of_flex(id, &inner, is_widest)
             }
-            Kind::Table => self.width_of_table(id, is_widest, false),
+            Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
             // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };

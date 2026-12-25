@@ -22,7 +22,7 @@ use crate::style::properties::{Auto, Computed, Display, Overflow, Px, WritingMod
 use crate::style::values::Length;
 use geometry::{Axes, Flow, Sides};
 use position::Waiting;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tree::{BoxId, BoxTree, Kind};
 
@@ -145,6 +145,9 @@ pub struct Work<'a> {
     widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
     grids: HashMap<BoxId, Rc<table::Grid>>,
     tracks: HashMap<BoxId, Rc<Vec<table::Track>>>,
+    /// Of table::standing.
+    wide: HashSet<BoxId>,
+    short: HashSet<BoxId>,
     /// The borders of tables and cells that share them.
     borders: HashMap<BoxId, [f32; 4]>,
 }
@@ -156,6 +159,7 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         return Err(format!("too much work: more than {} boxes", tree::MOST_BOXES));
     }
     let (grids, borders) = table::grids(tree, &mut boxes);
+    let [wide, short] = table::standing(&boxes);
     let Some(root) = boxes.root else { return Ok((boxes, Flow::ROOT, Layout::default())) };
     let flow = Flow::of(&boxes.boxes[root].style);
     let view = Axes::new(view.0, view.1).turned(flow.is_vertical());
@@ -170,6 +174,8 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         kept: HashMap::new(),
         widths: HashMap::new(),
         grids,
+        wide,
+        short,
         tracks: HashMap::new(),
         borders,
     };

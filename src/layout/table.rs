@@ -12,7 +12,7 @@ use crate::style::properties::{
     VerticalAlign, Visibility,
 };
 use crate::style::values::{Length, snap};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -150,6 +150,35 @@ pub fn grids(tree: &Tree, boxes: &mut BoxTree) -> (HashMap<BoxId, Rc<Grid>>, Has
         grids.insert(id, Rc::new(grid));
     }
     (grids, borders)
+}
+
+/// Two sets that go by where a box stands. First the tables that ask their parent for so much width that the percentages of their columns are
+/// met: in a cell or a flexbox none does. Then the boxes that scroll and are a part of the height of a cell: they do not make it higher.
+pub fn standing(boxes: &BoxTree) -> [HashSet<BoxId>; 2] {
+    let [mut wide, mut short] = [HashSet::new(), HashSet::new()];
+    let has_height = |id: BoxId| matches!(asked(&boxes.boxes[id].style).block[0], Size::Length(Length::Px(_)));
+    let mut open: Vec<(BoxId, bool, bool)> = boxes.root.iter().map(|root| (*root, false, false)).collect();
+    while let Some((id, is_held, is_known)) = open.pop() {
+        let boxed = &boxes.boxes[id];
+        let is_held = is_held && !is_away(&boxed.style);
+        let is_cell = boxed.style.layout.display == Display::TableCell;
+        if boxed.kind == Kind::Table && !is_held && !matches!(asked(&boxed.style).inline[0], Size::MinContent | Size::MaxContent) {
+            wide.insert(id);
+        }
+        let is_known = match boxed.kind {
+            Kind::Table => has_height(id),
+            Kind::TablePart => is_known,
+            _ => is_cell && (is_known || has_height(id)),
+        };
+        for &child in &boxed.children {
+            let style = &boxes.boxes[child].style;
+            if is_cell && is_known && scrolls(style) && matches!(asked(style).block[0], Size::Length(Length::Percent(_))) {
+                short.insert(child);
+            }
+            open.push((child, is_held || is_cell || boxed.kind == Kind::Flex, is_known));
+        }
+    }
+    [wide, short]
 }
 
 fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
@@ -820,9 +849,6 @@ impl Work<'_> {
                 let sides = self.frame(cell.id, &space.turned(is_across)).edge;
                 let sides = if is_across { sides.turned() } else { sides };
                 let (least, percent) = self.part_height(cell.id, flow, sides.block());
-                // A cell that scrolls takes its part of a height that is known, however much is in it.
-                let is_part = percent.is_some() && settled.is_some() && scrolls(self.style(cell.id));
-                let natural = if is_part { sides.block() } else { natural };
                 let is_single = cell.rows.len() == 1;
                 let baseline = self.stands_on_line(cell.id).then(|| {
                     layout.baselines[0].filter(|_| !is_across).unwrap_or(natural - sides.block_end)
