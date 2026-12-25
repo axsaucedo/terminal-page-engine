@@ -477,7 +477,7 @@ impl Context<'_> {
     pub fn line_height(&self, font: &Font) -> f64 {
         match font.line_height {
             LineHeight::Normal => self.metrics(font).line() as f64,
-            LineHeight::Number(factor) => factor as f64 * font.font_size as f64,
+            LineHeight::Number(factor) => factor as f64 * font.drawn_size() as f64,
             LineHeight::Px(px) => px as f64,
         }
     }

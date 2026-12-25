@@ -61,7 +61,7 @@ impl Fonts {
             return *known;
         }
         // Chromium measures whole hundredths of a pixel. Core Text takes a size of nothing for "the usual size".
-        let used = (size as f64 * 100.0 + 0.001).floor() / 100.0;
+        let used = (size * 100.0).floor() as f64 / 100.0;
         let metrics = mac::face(name, if used > 0.0 { used } else { 1.0 }, is_bold, is_italic).map(|face: Face| {
             let share = if used > 0.0 { 1.0 } else { 0.0 };
             // Three old fonts are made higher than they say, as measured from Chromium.
