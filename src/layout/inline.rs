@@ -1,7 +1,7 @@
 //! What stands in the lines of a box as one row of characters: white space folded, letters transformed, each with its width and with the
 //! places where a line may end.
 
-use super::tree::{BoxId, BoxTree, Kind, is_away};
+use super::tree::{BoxId, BoxTree, Kind, is_away, is_out_of_flow};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
 use crate::style::properties::{Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, WhiteSpaceCollapse, WordBreak};
@@ -20,6 +20,8 @@ pub enum Part {
     Atomic,
     /// Absolute, so it only marks a place.
     Away,
+    /// It leaves the line and makes the ones beside it shorter.
+    Float,
     Break,
     /// wbr: a line may end here.
     Chance,
@@ -224,6 +226,7 @@ impl Content {
                     self.items.push(Item { part: Part::Close, id, from: end, to: end });
                 }
                 _ if is_away(&boxed.style) => item(self, Part::Away),
+                _ if is_out_of_flow(&boxed.style) => item(self, Part::Float),
                 _ => {
                     self.text.push('\u{FFFC}');
                     item(self, Part::Atomic);

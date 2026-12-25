@@ -163,6 +163,7 @@ impl Builder<'_> {
     }
 
     fn fill(&mut self, id: BoxId, mut content: Children) {
+        // Floats and nothing else are blocks, and else they stand in the lines that go around them.
         if content.blocks.is_empty() && self.boxes[id].kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
             self.boxes[id].children = content.line;
@@ -249,7 +250,8 @@ impl Builder<'_> {
         let style = &self.boxes[id].style;
         // What is out of the flow stands in a line only if one is open there.
         let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
-        if is_inline_level(style.layout.display) || is_out_of_flow(style) && is_in_line {
+        let is_float = !is_away(style) && style.layout.float != Float::None;
+        if is_inline_level(style.layout.display) || is_float || is_away(style) && is_in_line {
             self.put(id, content);
         } else {
             self.block(id, content);
@@ -314,7 +316,12 @@ impl Builder<'_> {
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
     fn wrap(&mut self, content: &mut Children) {
         let line = std::mem::take(&mut content.line);
-        if self.is_blank(&line) {
+        let is_float = |id: &BoxId| is_out_of_flow(&self.boxes[*id].style) && !matches!(self.boxes[*id].kind, Kind::Text(_) | Kind::Generated);
+        // The floats before the first words are blocks of their own, as in Chromium.
+        let first = line.iter().position(|id| !self.is_blank(&[*id])).unwrap_or(line.len());
+        content.blocks.extend(line[..first].iter().filter(|id| is_float(id)));
+        let line = line[first..].to_vec();
+        if line.is_empty() {
             return;
         }
         let mut style = Computed::child_of(&content.style, &self.first);
@@ -331,6 +338,7 @@ impl Builder<'_> {
                 Data::Text(text) => is_white(text, &self.boxes[*id].style),
                 _ => true,
             },
+            _ if !is_away(&self.boxes[*id].style) && is_out_of_flow(&self.boxes[*id].style) => true,
             Kind::Generated => is_white(&generated(&self.boxes[*id].style), &self.boxes[*id].style),
             _ => false,
         })

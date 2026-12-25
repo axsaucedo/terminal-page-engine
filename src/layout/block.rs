@@ -3,7 +3,8 @@
 use super::geometry::{Axes, Flow};
 use super::position::{Edge, Waiting, edge, moved};
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
-use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
+use super::floats::clears;
+use super::{At, Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
 use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, TextAlign};
 use crate::style::values::snap;
@@ -59,8 +60,9 @@ pub struct Flowed {
 
 impl Work<'_> {
     /// Lays out one box of a known width. With open margins it is a block in the flow of its parent, else it keeps its margins to itself.
-    pub fn boxed(&mut self, id: BoxId, space: &Space, frame: &Frame, inline: f32, open: Option<Margins>) -> Flowed {
+    pub fn boxed(&mut self, id: BoxId, space: &Space, frame: &Frame, inline: f32, chain: Option<(Margins, At)>) -> Flowed {
         self.calls += 1;
+        let open = chain.map(|(open, _)| open);
         let edge = &frame.edge;
         let settled = self.block_size(id, space, frame, Some(inline), None);
         let filling = self.filling(id, space);
@@ -79,10 +81,19 @@ impl Work<'_> {
             basis: block.or_else(|| self.passed_basis(id, space)),
             most: self.most_block(id, space, frame).map(within),
             joins: (false, false),
+            at: At::default(),
         };
         let (starts_open, ends_open) =
             (open.is_some() && edge.block_start == 0.0, open.is_some() && edge.block_end == 0.0);
         inner.joins = (starts_open, ends_open);
+        if let Some((open, at)) = chain {
+            inner.at.left = at.left + if inner.flow.is_rtl { edge.inline_end } else { edge.inline_start };
+            if starts_open {
+                (inner.at.top, inner.at.margins) = (at.top, at.margins);
+            } else {
+                inner.at.top = at.top + self.guess(open, at.margins) + edge.block_start;
+            }
+        }
         let mut content = if self.is_over() {
             Content::default()
         } else {
@@ -94,6 +105,10 @@ impl Work<'_> {
         let mut reach = content.block;
         if !ends_open && content.rise.is_some() {
             reach += content.open.sum();
+        }
+        if chain.is_none() {
+            // A box that starts a formatting context holds its floats.
+            reach = reach.max(self.floats.end());
         }
         let end = frame.margin.block_end;
         let given = open.unwrap_or_default();
@@ -212,11 +227,23 @@ impl Work<'_> {
             },
             ..Content::default()
         };
+        // Where the content starts in the formatting context, once no open margin can move it.
+        let content_top = |out: &Content| inner.at.top + if open.is_some() { out.rise.unwrap_or(0.0) } else { 0.0 };
         for &id in children {
             if self.is_over() {
                 break;
             }
             let start = inner.origin.block + out.block;
+            if self.style(id).layout.float != properties::Float::None && !is_away(self.style(id)) {
+                let loose = self.loose(id, inner);
+                let content = content_top(&out) + if out.rise.is_none() { self.guess(out.open, inner.at.margins) } else { 0.0 };
+                let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
+                let mut floats = std::mem::take(&mut self.floats);
+                let place = self.settle(&loose, &mut floats, content + out.block + gap, inner);
+                self.floats = floats;
+                self.hang(loose, place, content, inner, &mut out);
+                continue;
+            }
             if is_away(self.style(id)) {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
@@ -245,30 +272,81 @@ impl Work<'_> {
             let fills = matches!(justified.word, AlignWord::Normal | AlignWord::Auto) && !self.shrinks(id);
             // Only the word stretches a box whose lines run across.
             space.stretch = Axes::new(!is_across && (is_told || fills), is_across && is_told);
-            let flowed = if self.starts_context(id, around_style) {
-                Flowed {
-                    layout: self.lay(id, &space),
-                    rise: open.sum(),
-                    is_through: false,
-                    open: Margins::default().and(margin.block_end),
+            let is_context = self.starts_context(id, around_style);
+            let clears = clears(self.style(id), inner.flow);
+            // Where the box starts in the formatting context, if floats have a say in it, and what they leave of the lines around it.
+            let (mut top, mut room, mut done) = (None, *inner, None);
+            if self.floats.count() > 0 && (is_context || clears != [false; 2]) {
+                let wanted = match out.rise {
+                    None => inner.at.top + inner.at.margins.unwrap_or(open.sum()),
+                    Some(_) => content_top(&out) + out.block + open.sum(),
+                };
+                let cleared = self.floats.cleared(clears);
+                // Floats that would move down together with this box by its margin are not passed that way, so that margin does not count.
+                let wanted = match self.floats.guessed {
+                    Some((least, _)) if out.rise.is_none() && inner.at.margins.is_none() && self.floats.cleared_since(clears) > inner.at.top + least => {
+                        wanted.min(inner.at.top + least)
+                    }
+                    _ => wanted,
+                };
+                let least = wanted.max(cleared);
+                if is_context && self.floats.end() > least {
+                    let (at, layout);
+                    (at, room, layout) = self.beside(id, inner, &space, margin, least);
+                    (top, done) = (Some(at).filter(|at| *at > wanted), Some(layout));
+                } else if cleared > wanted {
+                    top = Some(cleared);
                 }
+            }
+            if top.is_some() {
+                // The margins above it end here.
+                out.rise.get_or_insert(out.open.sum());
+            } else if self.floats.count() > 0 && (is_context || clears != [false; 2]) && out.rise.is_none() {
+                self.guess(open, inner.at.margins);
+            }
+            let content = content_top(&out);
+            let own_margin = Margins { most: 0.0, least: 0.0, usual: 0.0, ..open };
+            let own_margin = if usual.block_start { own_margin.and_usual(margin.block_start) } else { own_margin.and(margin.block_start) };
+            let flowed;
+            let (inline, margin) = if is_context {
+                let layout = done.unwrap_or_else(|| self.lay(id, &space));
+                let place = self.across(id, around_style, &room, layout.size.turned(is_across).inline, margin, justified);
+                flowed = Flowed { layout, rise: open.sum(), is_through: false, open: Margins::default().and(margin.block_end) };
+                place
             } else {
-                let inline = self.inline_size(id, &space, &frame);
-                self.boxed(id, &space, &frame, inline, Some(open))
+                let width = self.inline_size(id, &space, &frame);
+                let (inline, margin) = self.across(id, around_style, inner, width, margin, justified);
+                let (first, last) = inner.ends();
+                let way = inline - inner.origin.inline;
+                let left = if inner.flow.is_rtl { last - way - width } else { first + way };
+                let (open, at) = match (top, out.rise) {
+                    (Some(top), _) => (own_margin, At { left, top, margins: Some(0.0) }),
+                    (_, None) => (open, At { left, ..inner.at }),
+                    _ => (open, At { left, top: content + out.block, margins: None }),
+                };
+                flowed = self.flowed(id, &space, &frame, width, open, at, out.rise.is_some());
+                (inline, margin)
             };
             let size = flowed.layout.size.turned(is_across);
-            let (inline, margin) = self.across(id, around_style, inner, size.inline, margin, justified);
-            let top = if out.rise.is_none() { 0.0 } else { flowed.rise };
             let mut moved = moved(self.style(id), inner.flow, Axes::new(Some(inner.inline), inner.basis));
             for &around in &boxes.boxes[id].inside {
                 let basis = Axes::new(Some(inner.inline), inner.basis);
                 moved = moved.plus(super::position::moved(self.style(around), inner.flow, basis));
             }
-            let place = Axes::new(inline, start + top);
+            // How far down it starts in the content.
+            let down = match top {
+                Some(top) => top - content,
+                None if out.rise.is_none() => out.block,
+                None => out.block + flowed.rise,
+            };
+            let place = Axes::new(inline, inner.origin.block + down);
             let offset = place.plus(moved);
             if !flowed.is_through {
                 out.rise.get_or_insert(flowed.rise);
-                out.block += top + size.block;
+                out.block = down + size.block;
+            } else if top.is_some() {
+                // What comes next still collapses with its margins, which start above it.
+                out.block = down - own_margin.sum();
             }
             out.open = flowed.open;
             if !is_across {
@@ -280,6 +358,70 @@ impl Work<'_> {
             out.children.push(Placed { id, offset, moved, margin: inner.flow.edges(margin), layout });
         }
         out
+    }
+
+    /// What the open margins come to. If that is not known yet, whoever knows it later has to compare it with this.
+    pub fn guess(&mut self, open: Margins, known: Option<f32>) -> f32 {
+        known.unwrap_or_else(|| {
+            self.floats.guess(open.sum());
+            open.sum()
+        })
+    }
+
+    /// A block in the flow of its parent. The place of a float in it hangs on margins that may come after it. Where a new row of open margins
+    /// starts, all is known at the end, and if a float was placed by a wrong guess the block is laid out once more.
+    #[allow(clippy::too_many_arguments)]
+    fn flowed(&mut self, id: BoxId, space: &Space, frame: &Frame, width: f32, open: Margins, at: At, is_first: bool) -> Flowed {
+        let (before, first, count) = (self.floats.guessed, self.floats.first, self.floats.count());
+        if is_first {
+            (self.floats.guessed, self.floats.first) = (None, count);
+        }
+        let mut flowed = self.boxed(id, space, frame, width, Some((open, at)));
+        if is_first {
+            let right = (flowed.rise, flowed.rise);
+            if at.margins.is_none() && self.floats.guessed.is_some_and(|guessed| guessed != right) {
+                self.floats.truncate(count);
+                flowed = self.boxed(id, space, frame, width, Some((open, At { margins: Some(flowed.rise), ..at })));
+            }
+            (self.floats.guessed, self.floats.first) = (before, first);
+        }
+        flowed
+    }
+
+    /// Lays out a box that starts a formatting context in the first room between floats that it fits in, from this height on. The margins may
+    /// lie below the floats. Gives the height, and the box around as if it had only that room.
+    fn beside(&mut self, id: BoxId, inner: &Inner, space: &Space, margin: super::geometry::Sides<f32>, top: f32) -> (f32, Inner, Rc<Layout>) {
+        let is_across = Flow::of(self.style(id)).is_across(inner.flow);
+        let ends = inner.ends();
+        let (before, after) =
+            if inner.flow.is_rtl { (margin.inline_end, margin.inline_start) } else { (margin.inline_start, margin.inline_end) };
+        let (mut top, mut height) = (top, 0.0);
+        loop {
+            let (left, right) = self.floats.sides(top, height, ends);
+            let is_free = (left, right) == ends;
+            let first = if left > ends.0 { left.max(ends.0 + before) - before } else { left };
+            let last = if right < ends.1 { right.min(ends.1 - after) + after } else { right };
+            let room = Inner { inline: last - first, at: At { left: first, ..inner.at }, ..*inner };
+            let mut own = *space;
+            *(if is_across { &mut own.available.block } else { &mut own.available.inline }) = Available::Length(room.inline);
+            let layout = self.lay(id, &own);
+            let size = layout.size.turned(is_across);
+            let inside = last - first - before - after;
+            if !is_free && (size.inline > inside || inside <= 0.0)
+                && let Some(below) = self.floats.below(top)
+            {
+                (top, height) = (below, 0.0);
+                continue;
+            }
+            // A higher box may meet floats further down.
+            if size.block > height && self.floats.sides(top, size.block, ends) != (left, right) {
+                height = size.block;
+                continue;
+            }
+            let shift = if inner.flow.is_rtl { ends.1 - last } else { first - ends.0 };
+            let origin = Axes::new(inner.origin.inline + shift, inner.origin.block);
+            return (top, Inner { origin, ..room }, layout);
+        }
     }
 
     /// Which margins of an element the browser gives and a page start can do without.
@@ -357,12 +499,11 @@ impl Work<'_> {
         let boxed = &self.boxes.boxes[id];
         matches!(boxed.kind, Kind::Table | Kind::Replaced(_))
             || self.is_page_part(id, n::BUTTON)
-            // STAND-IN for phase 5b: a float is a block as wide as its content.
             || boxed.style.layout.float != properties::Float::None
     }
 
     /// Whether a block keeps the margins and floats in it to itself.
-    fn starts_context(&self, id: BoxId, around: Option<&Computed>) -> bool {
+    pub fn starts_context(&self, id: BoxId, around: Option<&Computed>) -> bool {
         use Display::*;
         let boxed = &self.boxes.boxes[id];
         let style = &*boxed.style;

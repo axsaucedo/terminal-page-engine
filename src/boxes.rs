@@ -31,7 +31,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
             let (list, own) = (&mut words[parent], words_in(&boxes, piece));
             // The two halves of a word that runs both ways come from left to right.
             let is_split = last.is_some_and(|last| {
-                last.text.lines == piece.text.lines && last.text.to == piece.text.from && last.flat.top == piece.flat.top && last.flat.left > piece.flat.left
+                last.text.lines == piece.text.lines && last.text.to == piece.text.from && (last.flat.top == piece.flat.top && last.flat.left > piece.flat.left || last.flat.left == piece.flat.left && last.flat.top > piece.flat.top)
             }) && splits_word(&boxes, piece);
             let at = if is_split { list.len().saturating_sub(1) } else { list.len() };
             list.splice(at..at, own);

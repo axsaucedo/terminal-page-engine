@@ -1,6 +1,7 @@
 //! Lines: what fits on each, how high it is, and where everything on it stands.
 
 use super::block::{Content as Flow_, Margins};
+use super::floats::{Floats, Loose, Row, clears};
 use super::geometry::{Axes, Flow, Sides};
 use super::inline::{Content, Item, Part, gaps, hangs, is_tab, may_split, vanishes};
 use super::position::{Waiting, moved};
@@ -78,6 +79,58 @@ struct Stop {
 struct Measured {
     widths: Vec<f32>,
     boxes: Vec<Option<(Rc<Layout>, Frame)>>,
+    loose: Vec<Option<Loose>>,
+}
+
+/// The floats around the line that is being made.
+struct Beside<'a> {
+    floats: Floats,
+    loose: &'a [Option<Loose>],
+    inner: &'a Inner,
+    top: f32,
+    /// How high the line is, once that is known.
+    height: f32,
+    /// What the floats leave of it.
+    ends: (f32, f32),
+    /// The floats of these lines that have a place: the item, its left end and top, and how many floats there were before it.
+    placed: Vec<(usize, (f32, f32), usize)>,
+    /// Those that did not fit on the line. They come below it.
+    pending: Vec<usize>,
+}
+
+impl Beside<'_> {
+    fn place(&mut self, work: &Work, item: usize, top: f32) {
+        let Some(loose) = &self.loose[item] else { return };
+        let count = self.floats.count();
+        let at = work.settle(loose, &mut self.floats, top, self.inner);
+        self.placed.push((item, at, count));
+    }
+
+    /// Meets a float on the line. Gives the new room if it stands beside the line.
+    fn meet(&mut self, work: &Work, item: usize, fits: impl Fn(f32) -> bool) -> Option<f32> {
+        let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
+        if !self.pending.is_empty() || !fits(loose.size.inline) {
+            self.pending.push(item);
+            return None;
+        }
+        self.place(work, item, self.top);
+        self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
+        Some(self.ends.1 - self.ends.0)
+    }
+
+    /// Takes back the floats that the line does not reach after all. Those right at its end stay.
+    fn end(&mut self, line: &mut Line, content: &Content) {
+        while self.placed.iter().any(|(item, ..)| *item == line.next.item) {
+            let item = line.next.item + 1;
+            line.next = Place { item, at: content.items.get(item).map_or(content.text.len(), |item| item.from) };
+        }
+        self.pending.retain(|item| *item < line.next.item);
+        if let Some(first) = self.placed.iter().position(|(item, ..)| *item >= line.next.item) {
+            self.floats.truncate(self.placed[first].2);
+            self.placed.truncate(first);
+            self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
+        }
+    }
 }
 
 /// A piece at its place in the line, which is not that in the text where some of it runs the other way.
@@ -167,19 +220,67 @@ impl Work<'_> {
         let mut clamped = None;
         let balance = style.text.text_wrap_style == TextWrapStyle::Balance && style.text.text_wrap_mode == TextWrapMode::Wrap;
         let narrow = if balance { self.balanced(id, &content, &measured.widths, inner.inline) } else { None };
+        // Where the content starts in the formatting context, which only floats have to know.
+        let has_floats = self.floats.count() > 0 || measured.loose.iter().any(Option::is_some);
+        let base = match open {
+            Some(open) if has_floats => inner.at.top + self.guess(open, inner.at.margins),
+            _ => inner.at.top,
+        };
+        let ends = inner.ends();
+        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new() };
         loop {
-            let (left, right) = self.sides_of_line(inner, top);
             let indent = indent(style, inner.inline, is_first);
-            let room = right - left;
-            let line = self.next_line(&content, &measured.widths, place, indent, narrow.unwrap_or(room), false);
+            let (first, count_before) = (beside.placed.len(), beside.floats.count());
+            beside.height = 0.0;
+            let (line, height) = loop {
+                beside.top = base + top;
+                beside.ends = beside.floats.sides(beside.top, beside.height, ends);
+                let room = beside.ends.1 - beside.ends.0;
+                let mut line = self.next_line(&content, &measured.widths, place, indent, narrow.unwrap_or(room).min(room), false, Some(&mut beside));
+                beside.end(&mut line, &content);
+                let (left, right) = beside.ends;
+                let room = right - left;
+                // Where not even one word fits, the line goes down to where the floats leave more room.
+                if line.width + indent > room + 1.0 / 64.0
+                    && beside.ends != ends
+                    && let Some(below) = beside.floats.below(beside.top)
+                {
+                    (top, beside.height) = (below - base, 0.0);
+                    beside.pending.clear();
+                    continue;
+                }
+                let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
+                let start = Axes::new(inner.origin.inline + start, inner.origin.block + top);
+                let before = (out.children.len(), out.waiting.len(), out.baselines, around.clone());
+                let height = self.put_line(id, &content, &measured, &line, (indent, room), start, inner, &mut around, &mut out);
+                // A high line may meet floats that start further down.
+                if let Some(height) = height.filter(|height| *height > beside.height)
+                    && beside.floats.sides(beside.top, height, ends) != beside.ends
+                {
+                    out.children.truncate(before.0);
+                    out.waiting.truncate(before.1);
+                    (out.baselines, around) = (before.2, before.3);
+                    beside.placed.truncate(first);
+                    beside.floats.truncate(count_before);
+                    beside.pending.clear();
+                    beside.height = height;
+                    continue;
+                }
+                break (line, height);
+            };
             place = line.next;
             let is_last = place.item >= content.items.len();
-            let start = Axes::new(inner.origin.inline + left, inner.origin.block + top);
-            let height = self.put_line(id, &content, &measured, &line, (indent, room), start, inner, &mut around, &mut out);
             if let Some(height) = height {
                 top += height;
                 count += 1;
                 is_first = style.text.text_indent.is_each_line && line.is_ended;
+            }
+            for item in std::mem::take(&mut beside.pending) {
+                beside.place(self, item, base + top);
+            }
+            let ended = line.pieces.iter().rfind(|piece| content.items[piece.item].part != Part::Close).map(|piece| content.items[piece.item]);
+            if let Some(ended) = ended.filter(|item| item.part == Part::Break) {
+                top = top.max(beside.floats.cleared(clears(self.style(ended.id), inner.flow)) - base);
             }
             if clamped.is_none() && style.flex.line_clamp == Some(count) && is_clamped(style) {
                 clamped = Some(top);
@@ -188,6 +289,12 @@ impl Work<'_> {
                 break;
             }
         }
+        for (item, at, _) in std::mem::take(&mut beside.placed) {
+            if let Some(loose) = measured.loose[item].clone() {
+                self.hang(loose, at, base, inner, &mut out);
+            }
+        }
+        self.floats = beside.floats;
         let open = open.unwrap_or_default();
         if count == 0 {
             return Flow_ { open, ..out };
@@ -195,14 +302,9 @@ impl Work<'_> {
         Flow_ { block: clamped.unwrap_or(top), rise: Some(open.sum()), ..out }
     }
 
-    /// Where a line may start and end at this height below the start of the content. PHASE 5b: floats make it shorter.
-    fn sides_of_line(&self, inner: &Inner, _top: f32) -> (f32, f32) {
-        (0.0, inner.inline)
-    }
-
     /// Lays out the boxes that stand in the lines, and adds up the edges of the inline boxes.
     fn measure(&mut self, content: &Content, inner: &Inner) -> Measured {
-        let mut out = Measured { widths: Vec::new(), boxes: Vec::new() };
+        let mut out = Measured { widths: Vec::new(), boxes: Vec::new(), loose: Vec::new() };
         for item in &content.items {
             let own = Flow::of(self.style(item.id));
             let is_across = own.is_across(inner.flow);
@@ -222,6 +324,7 @@ impl Work<'_> {
                 }
                 _ => {}
             }
+            out.loose.push((item.part == Part::Float).then(|| self.loose(item.id, inner)));
             out.widths.push(width);
             out.boxes.push(layout);
         }
@@ -247,16 +350,26 @@ impl Work<'_> {
                     };
                     edge(&self.inline_frame(item.id, &space, flow), item.part)
                 }
-                Part::Atomic => self.outer_width(item.id, id, block, is_widest),
+                Part::Atomic | Part::Float => self.outer_width(item.id, id, block, is_widest),
                 _ => 0.0,
             });
         }
+        // Floats stand beside the line that they are in, and have no width there.
+        let floats: Vec<f32> = content.items.iter().zip(&mut widths).map(|(item, width)| if item.part == Part::Float { std::mem::take(width) } else { 0.0 }).collect();
         let (mut place, mut most, mut is_first) = (Place::default(), 0.0f32, true);
         while place.item < content.items.len() {
             let indent = indent(style, 0.0, is_first);
             let room = if is_widest { f32::INFINITY } else { 0.0 };
-            let line = self.next_line(&content, &widths, place, indent, room, true);
-            most = most.max(line.width + indent);
+            let line = self.next_line(&content, &widths, place, indent, room, true, None);
+            let mut row = Row::default();
+            for item in place.item..line.next.item {
+                if content.items[item].part == Part::Float {
+                    let own = content.items[item].id;
+                    row.add(floats[item], self.is_left(own, flow), clears(self.style(own), flow));
+                    most = most.max(floats[item]);
+                }
+            }
+            most = most.max(line.width + indent + if is_widest { row.most() } else { 0.0 });
             place = line.next;
             is_first = style.text.text_indent.is_each_line && line.is_ended;
         }
@@ -270,7 +383,7 @@ impl Work<'_> {
         let count = |room: f32| {
             let (mut place, mut count) = (Place::default(), 0);
             while place.item < content.items.len() && count <= MOST_LINES {
-                let line = self.next_line(content, widths, place, indent(style, room, count == 0), room, false);
+                let line = self.next_line(content, widths, place, indent(style, room, count == 0), room, false, None);
                 // A line that is too long is no better than another line.
                 count += if line.width > room + 1.0 / 64.0 { MOST_LINES + 1 } else { 1 };
                 place = line.next;
@@ -291,12 +404,12 @@ impl Work<'_> {
 
     /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
     #[allow(clippy::too_many_arguments)]
-    fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool) -> Line {
+    fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool, mut beside: Option<&mut Beside>) -> Line {
         let Content { items, text, breaks, .. } = content;
         let mut line = Line { next: Place { item: items.len(), at: text.len() }, is_ended: true, ..Line::default() };
         let mut width = indent;
         // Chromium lets a line be this much too long.
-        let room = room + 1.0 / 64.0;
+        let mut room = room + 1.0 / 64.0;
         // A box that shows all its edges on every line has its start here too. Chromium keeps no room for its end.
         if content.has_clone {
             let is_open = |i: &usize| {
@@ -323,6 +436,12 @@ impl Work<'_> {
             let mut end = None;
             match item.part {
                 Part::Away => {}
+                Part::Float => {
+                    let fits = |float: f32| point.is_none() || width - tail + float <= room;
+                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
+                        room = new + 1.0 / 64.0;
+                    }
+                }
                 Part::Open => {
                     width += widths[index];
                     opened += 1;
@@ -481,7 +600,7 @@ impl Work<'_> {
         for piece in line.pieces.iter_mut().rev() {
             let item = &content.items[piece.item];
             match item.part {
-                Part::Open | Part::Close | Part::Away | Part::Chance => continue,
+                Part::Open | Part::Close | Part::Away | Part::Float | Part::Chance => continue,
                 Part::Text => {}
                 Part::Break if piece.width == 0.0 => continue,
                 _ => break,
@@ -709,6 +828,7 @@ impl Work<'_> {
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
                     out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default() });
                 }
+                Part::Float => {}
                 Part::Chance => is_there = true,
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;

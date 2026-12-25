@@ -1,10 +1,11 @@
 //! How wide and how high a box is: lengths, percentages, the words for sizes by content, limits, and the preferred ratio.
 
+use super::floats::{Row, clears};
 use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Px, Size};
+use crate::style::properties::{BoxSizing, Computed, Float, Px, Size};
 use crate::style::values::{Length, snap};
 
 /// The preferred width for each pixel of height, in the axes of the box.
@@ -275,12 +276,27 @@ impl Work<'_> {
     fn width_of_blocks(&mut self, id: BoxId, block: [Option<f32>; 2], is_widest: bool) -> f32 {
         let boxes = self.boxes;
         let mut widest = 0.0f32;
+        let flow = Flow::of(self.style(id));
+        let around = &*boxes.boxes[id].style;
+        let mut row = Row::default();
         for &child in &boxes.boxes[id].children {
-            if !is_away(self.style(child)) && !self.is_over() {
-                widest = widest.max(self.outer_width(child, id, block, is_widest));
+            if is_away(self.style(child)) || self.is_over() {
+                continue;
+            }
+            let width = self.outer_width(child, id, block, is_widest);
+            let clears = clears(self.style(child), flow);
+            if boxes.boxes[child].style.layout.float != Float::None {
+                row.add(width, self.is_left(child, flow), clears);
+                widest = widest.max(width);
+            } else {
+                row.clear(clears);
+                // Only a box that starts a formatting context stands beside the floats before it.
+                let (left, right) = if self.starts_context(child, Some(around)) { row.ends() } else { (0.0, 0.0) };
+                widest = widest.max(width + if is_widest { left + right } else { 0.0 });
+                row.clear([true, true]);
             }
         }
-        widest
+        widest.max(if is_widest { row.most() } else { 0.0 })
     }
 
     /// What a child adds to the width of its parent: its margin box. The two heights are that of the parent and what percentages are of.

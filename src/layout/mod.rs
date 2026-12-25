@@ -2,6 +2,7 @@
 //! Every length is a whole number of 1/64 pixels, and every size is that of the border box.
 
 mod block;
+mod floats;
 pub mod geometry;
 pub mod inline;
 mod lines;
@@ -112,6 +113,25 @@ pub struct Inner {
     pub most: Option<f32>,
     /// Whether the margins of the first and the last child touch those of the box itself.
     pub joins: (bool, bool),
+    pub at: At,
+}
+
+/// Where the content of a box starts in its formatting context.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct At {
+    /// The left end of its lines.
+    pub left: f32,
+    /// The height that its open margins count from, or else the start of the content.
+    pub top: f32,
+    /// What those margins come to, if that is known before all of them are.
+    pub margins: Option<f32>,
+}
+
+impl Inner {
+    /// The left and the right end of its lines in the formatting context.
+    pub fn ends(&self) -> (f32, f32) {
+        (self.at.left, self.at.left + self.inline)
+    }
 }
 
 /// More calls than this for each box are too much work for one page, but a small page may have the least number. It is a count and no time, so a
@@ -126,6 +146,8 @@ pub struct Work<'a> {
     pub quirks: bool,
     pub fonts: &'a Fonts,
     pub calls: usize,
+    /// Those of the formatting context that is being laid out.
+    floats: floats::Floats,
     most_calls: usize,
     kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
@@ -148,6 +170,7 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         quirks: tree.quirks == Quirks::Yes,
         fonts: &styles.fonts,
         calls: 0,
+        floats: Default::default(),
         most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),
         widths: HashMap::new(),
@@ -169,6 +192,7 @@ impl Work<'_> {
             basis: Some(self.view.block),
             most: None,
             joins: (false, false),
+            at: At::default(),
         };
         let content = self.blocks(&[root], None, &inner, None);
         let mut children = content.children;
@@ -184,7 +208,10 @@ impl Work<'_> {
         }
         let frame = self.frame(id, space);
         let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, &frame));
+        // No float reaches into another formatting context.
+        let outer = std::mem::take(&mut self.floats);
         let layout = self.boxed(id, space, &frame, inline, None).layout;
+        self.floats = outer;
         self.kept.insert(key, layout.clone());
         layout
     }
