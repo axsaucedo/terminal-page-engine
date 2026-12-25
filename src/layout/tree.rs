@@ -210,7 +210,10 @@ impl Builder<'_> {
         let style = &self.boxes[id].style;
         // What is out of the flow stands in a line only if one is open there.
         let is_in_line = !content.open.is_empty() || !self.is_blank(&content.line);
-        if is_inline_level(style.layout.display) || is_out_of_flow(style) && is_in_line {
+        // Among items everything but text is a block, whatever stands before it.
+        if content.style.layout.blockifies {
+            self.block(id, content);
+        } else if is_inline_level(style.layout.display) || is_out_of_flow(style) && is_in_line {
             self.put(id, content);
         } else {
             self.block(id, content);
@@ -263,7 +266,12 @@ impl Builder<'_> {
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
     fn wrap(&mut self, content: &mut Content) {
         let line = std::mem::take(&mut content.line);
-        if self.is_blank(&line) {
+        let is_white = |id: &BoxId| match self.boxes[*id].kind {
+            Kind::Text(node) => matches!(&self.tree[node].data, Data::Text(text) if text.chars().all(|c| c.is_ascii_whitespace())),
+            _ => false,
+        };
+        // White space makes no item, not even where it is kept.
+        if self.is_blank(&line) || content.style.layout.blockifies && line.iter().all(is_white) {
             return;
         }
         let mut style = Computed::child_of(&content.style, &self.first);

@@ -1,7 +1,9 @@
 //! From styles to boxes. A box that starts its own formatting context is laid out by one function, Work::lay, whatever is in it.
 //! Every length is a whole number of 1/64 pixels, and every size is that of the border box.
 
+mod align;
 mod block;
+mod flex;
 pub mod geometry;
 mod lines;
 pub mod place;
@@ -117,8 +119,8 @@ pub struct Work<'a> {
     pub calls: usize,
     most_calls: usize,
     kept: HashMap<(BoxId, [u32; 8]), Rc<Layout>>,
-    /// The widths of contents, by box, min or max, the height that is known, and what percentages of heights are of.
-    widths: HashMap<(BoxId, bool, u32, u32), f32>,
+    /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
+    widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
 }
 
 /// The layout of the window, with the root element in it. The view is its width and height.
@@ -185,8 +187,9 @@ impl Work<'_> {
         match boxed.kind {
             Kind::Lines => self.lines(id, inner, open),
             Kind::Replaced(_) => block::Content::default(),
-            // STAND-IN for the phases 6a, 6b and 7a: flexbox, tables and grids are blocks below each other.
-            Kind::Flex | Kind::Grid | Kind::Table => self.blocks(&boxed.children, Some(id), inner, open),
+            Kind::Flex => self.flex(id, inner),
+            // STAND-IN for the phases 6b and 7a: tables and grids are blocks below each other.
+            Kind::Grid | Kind::Table => self.blocks(&boxed.children, Some(id), inner, open),
             _ => self.blocks(&boxed.children, Some(id), inner, open),
         }
     }

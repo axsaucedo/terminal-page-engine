@@ -36,6 +36,24 @@ pub struct Sides<T> {
     pub block_end: T,
 }
 
+impl<T> Sides<T> {
+    /// The same four things with the two axes in each other's place.
+    pub fn turned(self) -> Sides<T> {
+        let Sides { inline_start, inline_end, block_start, block_end } = self;
+        Sides { inline_start: block_start, inline_end: block_end, block_start: inline_start, block_end: inline_end }
+    }
+
+    /// The same seen from the other end of each axis that is flipped.
+    pub fn flipped(self, is_flipped: Axes<bool>) -> Sides<T> {
+        let Sides { inline_start, inline_end, block_start, block_end } = self;
+        let (inline_start, inline_end) =
+            if is_flipped.inline { (inline_end, inline_start) } else { (inline_start, inline_end) };
+        let (block_start, block_end) =
+            if is_flipped.block { (block_end, block_start) } else { (block_start, block_end) };
+        Sides { inline_start, inline_end, block_start, block_end }
+    }
+}
+
 impl Sides<f32> {
     pub fn inline(&self) -> f32 {
         self.inline_start + self.inline_end

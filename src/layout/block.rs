@@ -125,7 +125,8 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
         };
-        let shift = self.content_shift(id, block - edge.block() - reach.max(0.0));
+        let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
+        let shift = if is_flex { 0.0 } else { self.content_shift(id, block - edge.block() - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -140,7 +141,8 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            reach: edge.block_start + shift + reach,
+            // How far the items of a flexbox reach is seen from where they stand, because they can run in reverse.
+            reach: edge.block_start + if is_flex { 0.0 } else { shift + reach },
             natural: asked,
             children: content.children,
             waiting,

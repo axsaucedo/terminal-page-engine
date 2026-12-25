@@ -2,7 +2,7 @@
 
 use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
-use super::{Available, Frame, Space, Work, bits};
+use super::{Available, Frame, Inner, Space, Work, bits};
 use crate::parse::names as n;
 use crate::style::properties::{BoxSizing, Computed, Px, Size};
 use crate::style::values::{Length, snap};
@@ -306,14 +306,28 @@ impl Work<'_> {
         let block = self.block_size(id, space, frame, None, None);
         let block = block.map(|block| (block - frame.edge.block()).max(0.0));
         let basis = block.or_else(|| self.passed_basis(id, space));
-        let key = (id, is_widest, bits(block), bits(basis));
+        let most = self.most_block(id, space, frame).map(|most| (most - frame.edge.block()).max(0.0));
+        let key = (id, is_widest, bits(block), bits(basis), bits(most));
         if let Some(known) = self.widths.get(&key) {
             return known + edge;
         }
         self.calls += 1;
         let widest = match self.boxes.boxes[id].kind {
             Kind::Lines => self.width_of_lines(id, [block, basis], is_widest),
-            // STAND-IN for the phases 6a, 6b and 7a, as in Work::content.
+            Kind::Flex => {
+                let inner = Inner {
+                    flow: Flow::of(self.style(id)),
+                    origin: Axes::default(),
+                    inline: f32::INFINITY,
+                    block,
+                    basis,
+                    most,
+                    least: 0.0,
+                    joins: (false, false),
+                };
+                self.width_of_flex(id, &inner, is_widest)
+            }
+            // STAND-IN for the phases 6b and 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
         self.widths.insert(key, widest);
