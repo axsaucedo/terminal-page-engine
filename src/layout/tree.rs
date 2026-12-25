@@ -322,6 +322,8 @@ impl Builder<'_> {
                 display => self.place(content, Child::Box(display)),
             };
             let Some(content) = place else { continue };
+            // The end of a line stays one, also among items.
+            let is_break = self.tree.element(node).is_some_and(|e| e.name == n::BR);
             match style.layout.display {
                 Display::None => {}
                 _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
@@ -329,10 +331,11 @@ impl Builder<'_> {
                     self.put(id, content);
                 }
                 Display::Contents => self.children(node, content),
-                Display::Inline | Display::Ruby | Display::RubyText | Display::Math
-                    if !matches!(self.kind(node, &style), Kind::Replaced(_)) =>
+                display
+                    if is_break
+                        || matches!(display, Display::Inline | Display::Ruby | Display::RubyText | Display::Math)
+                            && !matches!(self.kind(node, &style), Kind::Replaced(_)) =>
                 {
-                    let is_break = self.tree.element(node).is_some_and(|e| e.name == n::BR);
                     let before = self.hold(&style, Holder { block: content.of, inline: Some(node) });
                     let id = self.add(style, Some(node), if is_break { Kind::Break } else { Kind::Inline });
                     self.put(id, content);
