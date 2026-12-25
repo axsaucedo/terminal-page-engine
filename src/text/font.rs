@@ -20,7 +20,17 @@ pub struct Metrics {
 /// A font at one size.
 pub struct Face {
     pub font: mac::Font,
+    pub name: String,
+    pub size: f64,
     pub metrics: Metrics,
+    /// Which characters it has, as far as anyone asked.
+    known: RefCell<HashMap<char, bool>>,
+}
+
+impl Face {
+    pub fn has(&self, c: char) -> bool {
+        *self.known.borrow_mut().entry(c).or_insert_with(|| self.font.has(c))
+    }
 }
 
 /// The installed fonts of a list of names, the first one first. Never empty, unless this machine has no font at all.
@@ -86,7 +96,7 @@ impl Fonts {
                 mac::Font::of(nearest(&members, weight as f64, width as f64, is_italic)?, drawn)?
             };
             let metrics = Metrics::of(&font, drawn, if used > 0.0 { 1.0 } else { 0.0 });
-            Some(Rc::new(Face { font, metrics }))
+            Some(Rc::new(Face { name: font.name(), font, size: drawn, metrics, known: RefCell::default() }))
         };
         let faces: Faces = Rc::new(font.font_family.iter().map(installed).chain(["Times"]).filter_map(face).collect());
         self.chosen.borrow_mut().insert(key, faces.clone());

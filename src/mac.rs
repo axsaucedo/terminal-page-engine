@@ -252,6 +252,12 @@ impl Font {
         own(unsafe { CTFontCopyFamilyName(self.0.0) }).map_or(String::new(), |name| plain(&name))
     }
 
+    /// The name that no other font has.
+    pub fn name(&self) -> String {
+        // SAFETY: the font is alive, and the name is owned.
+        own(unsafe { CTFontCopyPostScriptName(self.0.0) }).map_or(String::new(), |name| plain(&name))
+    }
+
     pub fn has(&self, c: char) -> bool {
         let (mut units, mut glyphs) = ([0; 2], [0; 2]);
         let count = c.encode_utf16(&mut units).len() as isize;
