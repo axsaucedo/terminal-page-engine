@@ -174,12 +174,12 @@ impl Builder<'_> {
                 // The 16 are for a bar to scroll with.
                 let width = (metrics.letter.0 * count(n::COLS).unwrap_or(20) as f64).ceil() as f32 + if is_hidden { 0.0 } else { 16.0 };
                 let height = count(n::ROWS).unwrap_or(2) as f32 * super::lines::line_height(&around, &metrics);
-                part(self, "", Some(width), Some(height), &as_it_is);
+                part(self, "", Some(width), Some(height), &|style| Rc::make_mut(&mut style.flex).align_content = Align::NORMAL);
             }
             Control::Menu => {
                 let (block, inline) = if around.extra.appearance.has("none") { (0.0, 0.0) } else { (1.0, 8.0) };
-                let line = LineHeight::Px((metrics.ascent + metrics.descent) as f32);
-                // Every choice makes it as wide as itself and no higher.
+                let line = (metrics.ascent + metrics.descent) as f32;
+                // Every choice makes it as wide as itself and no higher, and its baseline is that of the one that shows.
                 for option in self.options(node).collect::<Vec<_>>() {
                     let is_in_group = self.tree[option].parent.is_some_and(|parent| self.tree.element(parent).is_some_and(|e| e.name == n::OPTGROUP));
                     let words = self.tree.attr(option, n::LABEL).filter(|label| !label.is_empty()).map_or_else(|| self.tree.text(option), str::to_string);
@@ -188,11 +188,12 @@ impl Builder<'_> {
                         pad(style, 0.0, inline);
                         let layout = Rc::make_mut(&mut style.layout);
                         (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
+                        Rc::make_mut(&mut style.font).line_height = LineHeight::Px(line + 2.0 * block);
                     });
                 }
                 part(self, "", None, None, &|style| {
                     pad(style, block, inline);
-                    Rc::make_mut(&mut style.font).line_height = line.clone();
+                    Rc::make_mut(&mut style.font).line_height = LineHeight::Px(line);
                 });
             }
             Control::Button | Control::List => {}
