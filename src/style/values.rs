@@ -80,7 +80,7 @@ impl Length {
     pub fn exact(&self, basis: f32) -> f64 {
         match self {
             Length::Px(px) => *px as f64,
-            Length::Percent(percent) => *percent as f64 / 100.0 * basis as f64,
+            Length::Percent(percent) => *percent as f64 * basis as f64 / 100.0,
             // A sum is worked out in single precision, which can cost it the last 1/64.
             Length::Calc(calc) => match **calc {
                 Calc::Sum { px, percent: Some(percent) } => (percent as f32 / 100.0 * basis + px as f32) as f64,

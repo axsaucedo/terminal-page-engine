@@ -23,8 +23,34 @@ impl Rect {
         self.bottom - self.top
     }
 
-    /// The smallest one around both.
+    fn is_empty(self) -> bool {
+        self.width() <= 0.0 || self.height() <= 0.0
+    }
+
+    /// The smallest one around both, but one more without an area counts nothing.
     pub fn with(self, other: Rect) -> Rect {
+        if other.is_empty() { self } else { self.around_both(other) }
+    }
+
+    /// Out to whole 1/64 pixels, but not for a hair that only the arithmetic left.
+    pub fn snapped(self) -> Rect {
+        const HAIR: f64 = 1e-3;
+        let down = |side: f64| (side * 64.0 + HAIR).floor() / 64.0;
+        let up = |side: f64| (side * 64.0 - HAIR).ceil() / 64.0;
+        Rect { left: down(self.left), top: down(self.top), right: up(self.right), bottom: up(self.bottom) }
+    }
+
+    /// What of it lies in the other one.
+    pub fn within(self, other: Rect) -> Rect {
+        Rect {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        }
+    }
+
+    pub fn around_both(self, other: Rect) -> Rect {
         Rect {
             left: self.left.min(other.left),
             top: self.top.min(other.top),
@@ -120,15 +146,15 @@ impl Matrix {
     /// The rectangle around what becomes of this one.
     pub fn rect(self, rect: Rect) -> Rect {
         let point = |x: f64, y: f64| {
+            // What stands behind the eye comes out upside down, as in Chromium.
             let [x, y, _, w] = self.0.map(|row| row[0] * x + row[1] * y + row[3]);
-            // What stands behind the eye is as far away as can be.
-            let w = if w <= 0.0 { 1e-5 } else { w };
+            let w = if w == 0.0 { 1e-5 } else { w };
             Rect::new(x / w, y / w, 0.0, 0.0)
         };
         point(rect.left, rect.top)
-            .with(point(rect.right, rect.top))
-            .with(point(rect.left, rect.bottom))
-            .with(point(rect.right, rect.bottom))
+            .around_both(point(rect.right, rect.top))
+            .around_both(point(rect.left, rect.bottom))
+            .around_both(point(rect.right, rect.bottom))
     }
 }
 

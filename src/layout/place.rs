@@ -66,23 +66,38 @@ impl Extent {
         let reach = flow.place(Axes::new(0.0, layout.reach), (0.0, 0.0), size);
         let start = Rect::new(0.0, 0.0, size.0 as f64, size.1 as f64)
             .grown(std::array::from_fn(|i| -(layout.border[i] + layout.padding[i]) as f64));
-        let mut inside = self.flow.unwrap_or(start);
+        let mut inside = self.flow.map_or(start, |flow| flow.around_both(start));
         let (x, y) = (reach.0 as f64, reach.1 as f64);
         if flow.is_vertical() {
             (inside.left, inside.right) = if flow.far().block { (x, start.right) } else { (start.left, x) };
         } else {
             (inside.top, inside.bottom) = (start.top, y);
         }
-        self.all = self.all.with(inside.grown(layout.padding.map(|side| side as f64)));
+        // In a box without any area nothing can be scrolled.
+        let region = self.all.around_both(inside.grown(layout.padding.map(|side| side as f64)));
+        if region.width() > 0.0 && region.height() > 0.0 {
+            self.all = region;
+        }
     }
 
-    /// Only what lies behind the start of the box can be scrolled to.
-    fn scroll(&self, flow: Flow) -> (f64, f64) {
+    /// All that lies behind the start of a box that scrolls.
+    fn reachable(&self, flow: Flow) -> Rect {
         let far = flow.far().turned(flow.is_vertical());
+        let Rect { left, top, right, bottom } = self.padding;
+        const ALL: f64 = f64::INFINITY;
+        let (left, right) = if far.inline { (-ALL, right) } else { (left, ALL) };
+        let (top, bottom) = if far.block { (-ALL, bottom) } else { (top, ALL) };
+        Rect { left, top, right, bottom }
+    }
+
+    /// Only what lies behind the start of the box can be scrolled to. A box that does not scroll starts at its top, whatever its lines do.
+    fn scroll(&self, flow: Flow, is_scroller: bool) -> (f64, f64) {
+        let mut far = flow.far().turned(flow.is_vertical());
+        far.block &= is_scroller;
         let (seen, all) = (self.padding, self.all);
         (
-            if far.inline { seen.right - all.left } else { all.right - seen.left },
-            if far.block { seen.bottom - all.top } else { all.bottom - seen.top },
+            if far.inline { seen.right - all.left.min(seen.left) } else { all.right.max(seen.right) - seen.left },
+            if far.block { seen.bottom - all.top.min(seen.top) } else { all.bottom.max(seen.bottom) - seen.top },
         )
     }
 }
@@ -90,21 +105,25 @@ impl Extent {
 /// What the parent of a box sees of it.
 fn seen(spot: &Spot) -> Rect {
     let whole = Rect::new(0.0, 0.0, spot.size.0 as f64, spot.size.1 as f64);
-    if spot.kind == Kind::Inline {
+    let contain = &spot.style.paint.contain;
+    // Layout containment makes ink of what sticks out: it is seen, and nobody can scroll to it.
+    let is_kept = *contain.0 != *"none" && ["layout", "content", "strict"].into_iter().any(|word| contain.has(word));
+    if spot.kind == Kind::Inline || is_kept {
         return whole;
     }
     let l = &spot.style.layout;
     let Extent { padding, all, .. } = spot.extent;
-    let contain = &spot.style.paint.contain;
-    let is_painted = *contain.0 != *"none" && ["paint", "content", "strict"].into_iter().any(|word| contain.has(word));
+    let is_painted = contain.has("paint");
     let ClipMargin(from, more) = l.overflow_clip_margin;
     let edge = match from {
         BackgroundBox::BorderBox => whole,
         BackgroundBox::PaddingBox => padding,
         BackgroundBox::ContentBox => padding.grown(spot.placed.layout.padding.map(|side| -side as f64)),
     };
-    let edge = edge.grown([more as f64; 4]);
-    let mut out = all.with(whole);
+    // The distance counts only where both axes are cut.
+    let is_cut = is_painted || (l.overflow_x, l.overflow_y) == (Overflow::Clip, Overflow::Clip);
+    let edge = if is_cut { edge.grown([more as f64; 4]) } else { padding };
+    let mut out = whole.around_both(all);
     match l.overflow_x {
         Overflow::Visible if !is_painted => {}
         Overflow::Visible | Overflow::Clip => {
@@ -176,9 +195,8 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         let mut rect = seen(spot);
         let depth = spot.parent.and_then(|parent| transform::depth(spots[parent].style, spots[parent].size));
         if let Some(own) = spot.own {
-            let (x, y) = spot.at;
-            let own = Matrix::shift(x, y, 0.0).after(own);
-            rect = depth.map_or(own, |depth| depth.after(own)).rect(rect);
+            // Chromium takes the eye of the parent here as if the box stood at the start of the parent. The rectangles are right.
+            rect = depth.map_or(own, |depth| depth.after(own)).rect(rect).moved(spot.at.0, spot.at.1).snapped();
         } else {
             rect = rect.moved(spot.at.0, spot.at.1);
         }
@@ -186,23 +204,37 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         if !is_away(spot.style) && spot.kind != Kind::Inline {
             let (x, y) = (spot.at.0 - spot.moved.0, spot.at.1 - spot.moved.1);
             let whole = Rect::new(x, y, spot.size.0 as f64, spot.size.1 as f64);
-            in_flow = Some(whole.grown(spot.placed.margin.map(|side| side as f64)));
+            // An auto margin takes nothing away, and no margin more than the box itself.
+            let l = &spot.style.layout;
+            let is_auto = [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|m| *m == Auto::Auto);
+            let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
+            in_flow = Some(whole.grown(std::array::from_fn(|side| {
+                (spot.placed.margin[side] as f64).max(if is_auto[side] { 0.0 } else { least[side] })
+            })));
         }
         // The window itself does not scroll what is fixed to it.
         let is_fixed = spot.parent.is_none() && spot.style.layout.position == Position::Fixed;
+        // Of a box that scrolls only one side can be reached, and what lies on the other counts nothing.
+        let scroller = match spot.parent {
+            Some(parent) => Some(spots[parent].flow).filter(|_| scrolls(spots[parent].style)),
+            None => Some(flow),
+        };
         let extent = spot.parent.map_or(&mut page, |parent| &mut spots[parent].extent);
+        if let Some(flow) = scroller {
+            rect = rect.within(extent.reachable(flow));
+        }
         if !is_fixed {
             extent.all = extent.all.with(rect);
         }
         if let Some(in_flow) = in_flow {
-            extent.flow = Some(extent.flow.map_or(in_flow, |flow| flow.with(in_flow)));
+            extent.flow = Some(extent.flow.map_or(in_flow, |flow| flow.around_both(in_flow)));
         }
     }
     page.close(window, flow);
     // From the outside in: the place of each box on the page.
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
-        Some(old) => (old.rect, old.flat) = (old.rect.with(new.rect), old.flat.with(new.flat)),
+        Some(old) => (old.rect, old.flat) = (old.rect.around_both(new.rect), old.flat.around_both(new.flat)),
         empty => *empty = Some(new),
     };
     let mut places: Vec<Place> = Vec::with_capacity(spots.len());
@@ -215,7 +247,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
             place.scroller = if is_scroller { Some(parent) } else { around.scroller };
         }
         if spot.style.layout.position == Position::Sticky {
-            let (x, y) = stick(spot, &place, &spots, &places, &page);
+            let (x, y) = stick(spot, &place, &spots, &places, page.all.within(page.reachable(flow)), page.padding);
             (place.x, place.y) = (place.x + x, place.y + y);
         }
         if let Some(own) = spot.own {
@@ -236,7 +268,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
             rect: seen(flat),
             flat,
             start: (flat.left, flat.top),
-            scroll: spot.extent.scroll(spot.flow),
+            scroll: spot.extent.scroll(spot.flow, scrolls(spot.style)),
             border,
             padding,
             margin: spot.placed.margin,
@@ -268,7 +300,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<
         }
         places.push(place);
     }
-    (out, page.scroll(flow))
+    (out, page.scroll(flow, true))
 }
 
 /// A box with its place on the page, before transforms.
@@ -289,11 +321,15 @@ fn keeps_depth(style: &Computed) -> bool {
     p.transform_style == TransformStyle::Preserve3d && !is_flat
 }
 
-fn stick(spot: &Spot, place: &Place, spots: &[Spot], places: &[Place], page: &Extent) -> (f64, f64) {
-    let room = place.scroller.map_or(page.padding, |i| spots[i].extent.padding.moved(places[i].x, places[i].y));
-    let around = spot.parent.map_or(page.all, |i| {
-        let Spot { extent, style, placed, .. } = &spots[i];
-        let of = if scrolls(style) { extent.all } else { extent.padding };
+fn stick(spot: &Spot, place: &Place, spots: &[Spot], places: &[Place], page: Rect, window: Rect) -> (f64, f64) {
+    // The padding of the box that scrolls is no room for it.
+    let room = place.scroller.map_or(window, |i| {
+        let padding = spots[i].placed.layout.padding.map(|side| -side as f64);
+        spots[i].extent.padding.grown(padding).moved(places[i].x, places[i].y)
+    });
+    let around = spot.parent.map_or(page, |i| {
+        let Spot { extent, style, placed, flow, .. } = &spots[i];
+        let of = if scrolls(style) { extent.all.within(extent.reachable(*flow)) } else { extent.padding };
         of.grown(placed.layout.padding.map(|side| -side as f64)).moved(places[i].x, places[i].y)
     });
     let l = &spot.style.layout;

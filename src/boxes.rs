@@ -93,14 +93,15 @@ fn offset(tree: &Tree, styles: &Styles, found: &[Option<Found>], node: NodeId, b
     }
     let (x, y) = b.start;
     let mut parent = tree[node].parent;
+    let is_fixed = own.layout.position == Position::Fixed;
     let mut is_away_from_root = is_away(own);
     while let Some(at) = parent {
         parent = tree[at].parent;
         let (Some(style), Some(place)) = (styles.get(at), &found[at.index()]) else { continue };
         let is_body = is(at, &[n::BODY]);
-        let is_placed = style.layout.position != Position::Static;
+        let is_placed = style.layout.position != Position::Static && !is_fixed;
         let is_holder = is_placed
-            || !is_body && holds(style, place.is_inline)[0]
+            || !is_body && holds(style, place.is_inline)[is_fixed as usize]
             || own.layout.position == Position::Static && is(at, &[n::TD, n::TH, n::TABLE]);
         if is_body && !is_holder {
             // An old habit of browsers: from the element html, unless the box is placed in the window itself.

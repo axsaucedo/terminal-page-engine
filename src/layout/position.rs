@@ -74,6 +74,7 @@ pub fn edge(word: AlignWord, flow: Flow, own: Flow, is_inline: bool) -> Option<E
 }
 
 /// One axis of the room for an absolute box, in the direction of that box.
+#[derive(Default)]
 struct Line {
     /// The length of the box that holds it.
     around: f32,
@@ -89,44 +90,37 @@ struct Line {
     is_scrolled: bool,
     /// Whether lines run along it in the box that holds it.
     is_inline: bool,
+    /// Whether a box that has only its point keeps to the start once it is too large. Chromium takes the word for it along the axes of the box
+    /// that holds it, also where the point was found along others.
+    is_safe: bool,
 }
 
 impl Line {
-    fn new(
-        insets: [Option<f32>; 2],
-        around: f32,
-        point: f32,
-        edge: Edge,
-        is_against: bool,
-        is_scrolled: bool,
-        is_inline: bool,
-    ) -> Line {
-        let (point, edge) = (if is_against { around - point } else { point }, edge.flipped(is_against));
-        let (mut start, mut end, edge) = match (insets, edge) {
-            ([Some(start), Some(end)], _) => (start, end, Edge::Start.flipped(is_against)),
+    /// Leaves out the insets. Without any, what counts is a point, seen from the start of the box that holds it, and the edge that is kept there.
+    fn cut(mut self, insets: [Option<f32>; 2], point: f32, edge: Edge) -> Line {
+        let (point, edge) = (if self.is_against { self.around - point } else { point }, edge.flipped(self.is_against));
+        (self.start, self.end, self.edge) = match (insets, edge) {
+            ([Some(start), Some(end)], _) => (start, end, Edge::Start.flipped(self.is_against)),
             ([Some(start), None], _) => (start, 0.0, Edge::Start),
             ([None, Some(end)], _) => (0.0, end, Edge::End),
             (_, Edge::Start) => (point, 0.0, edge),
-            (_, Edge::End) => (0.0, around - point, edge),
+            (_, Edge::End) => (0.0, self.around - point, edge),
             (_, Edge::Center) => {
-                let half = point.min(around - point);
-                (point - half, around - point - half, edge)
+                let half = point.min(self.around - point).max(0.0);
+                (point - half, self.around - point - half, edge)
             }
         };
+        self.has_insets = insets.iter().all(Option::is_some);
+        self.is_safe &= insets.iter().all(Option::is_none);
         // Insets that leave less than nothing: the one that counts less gives way.
-        if start + end > around {
-            if edge == Edge::End { start = around - end } else { end = around - start }
+        if self.start + self.end > self.around {
+            if self.edge == Edge::End {
+                self.start = self.around - self.end
+            } else {
+                self.end = self.around - self.start
+            }
         }
-        Line {
-            around,
-            start,
-            end,
-            has_insets: insets.iter().all(Option::is_some),
-            edge,
-            is_against,
-            is_scrolled,
-            is_inline,
-        }
+        self
     }
 
     fn room(&self) -> f32 {
@@ -158,8 +152,10 @@ impl Line {
             return (self.start + before, [before, after]);
         }
         let at = |edge: Edge| self.start + before + edge.along(free);
-        let Some((edge, is_safe)) = word.filter(|_| self.has_insets) else { return (at(self.edge), margins) };
         let first = Edge::Start.flipped(self.is_against);
+        let Some((edge, is_safe)) = word.filter(|_| self.has_insets) else {
+            return (at(if self.is_safe && free < 0.0 { first } else { self.edge }), margins);
+        };
         let place = if free < 0.0 && is_safe != Some(false) {
             // The box is kept inside of what holds it and of its room, as far as it fits.
             let wanted = at(if is_safe.is_some() { first } else { edge });
@@ -267,30 +263,27 @@ impl Work<'_> {
         let (around, against) = (around.turned(is_across), own.against(flow));
         let (point, edges) = (waiting.offset.turned(is_across), waiting.edge.turned(is_across));
         let insets = own.sides([&l.top, &l.right, &l.bottom, &l.left]);
+        let words = Axes::new(style.flex.justify_self, style.flex.align_self).turned(is_across);
         let is_scrolled = boxes.boxes[id].holder.is_some_and(|holder| scrolls(self.style(holder.block)));
-        let line = |start, end, around, point, edge, is_against, is_inline| {
-            let insets = [inset(start, Some(around)), inset(end, Some(around))];
-            Line::new(insets, around, point, edge, is_against, is_scrolled, is_inline)
+        let line = |around, is_against, is_inline, align: Align| Line {
+            around,
+            is_against,
+            is_scrolled,
+            is_inline,
+            is_safe: align.is_safe == Some(true),
+            ..Line::default()
         };
-        let inline = line(
-            insets.inline_start,
-            insets.inline_end,
-            around.inline,
+        let insets_of = |start, end, around| [inset(start, Some(around)), inset(end, Some(around))];
+        let inline = line(around.inline, against.inline, !is_across, words.inline).cut(
+            insets_of(insets.inline_start, insets.inline_end, around.inline),
             point.inline,
             edges.inline,
-            against.inline,
-            !is_across,
         );
-        let block = line(
-            insets.block_start,
-            insets.block_end,
-            around.block,
+        let block = line(around.block, against.block, is_across, words.block).cut(
+            insets_of(insets.block_start, insets.block_end, around.block),
             point.block,
             edges.block,
-            against.block,
-            is_across,
         );
-        let words = Axes::new(style.flex.justify_self, style.flex.align_self).turned(is_across);
         let sizes = Axes::new(&l.width, &l.height).turned(own.is_vertical());
         let is_firm = self.shrinks(id);
         let stretches = |line: &Line, align: Align| {

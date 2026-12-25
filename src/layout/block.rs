@@ -122,7 +122,7 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
         };
-        let shift = self.content_shift(id, block - edge.block() - reach);
+        let shift = self.content_shift(id, block - edge.block() - reach.max(0.0));
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -169,22 +169,27 @@ impl Work<'_> {
     }
 
     /// Where an absolute box would stand among the blocks, from the start of the lines.
-    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Edge) {
+    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
         let style = self.style(id);
-        if let Some(edge) = edge(self.justified(id, around).word, inner.flow, Flow::of(style), true) {
-            return (edge.along(inner.inline), edge);
+        let own = Flow::of(style);
+        // STAND-IN for the phases 6a and 7a, which know where their items stand.
+        if around.is_some_and(|around| around.layout.blockifies) {
+            return (0.0, Axes::default());
+        }
+        if !is_inline_level(style.layout.own_display) {
+            let across = edge(style.flex.align_self.word, inner.flow, own, false).unwrap_or_default();
+            let along = edge(self.justified(id, around).word, inner.flow, own, true).unwrap_or_default();
+            return (along.along(inner.inline), Axes::new(along, across));
         }
         // What was inline before it became absolute stands where a line would start.
-        let is_inline = is_inline_level(style.layout.own_display);
-        let align = around.filter(|_| is_inline).map_or(TextAlign::Start, |around| around.text.text_align);
-        let edge = match align {
+        let edge = match around.map_or(TextAlign::Start, |around| around.text.text_align) {
             TextAlign::Center | TextAlign::WebkitCenter => Edge::Center,
             TextAlign::End => Edge::End,
             TextAlign::Left | TextAlign::WebkitLeft => Edge::Start.flipped(inner.flow.is_rtl),
             TextAlign::Right | TextAlign::WebkitRight => Edge::End.flipped(inner.flow.is_rtl),
             _ => Edge::Start,
         };
-        (edge.along(inner.inline), Edge::Start)
+        (edge.along(inner.inline), Axes::default())
     }
 
     /// Blocks one below the other. The box around them is None for the window.
@@ -215,7 +220,7 @@ impl Work<'_> {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
-                out.waiting.push(Waiting { id, offset, edge: Axes::new(edge, Edge::Start) });
+                out.waiting.push(Waiting { id, offset, edge });
                 continue;
             }
             let own = Flow::of(self.style(id));
@@ -331,7 +336,7 @@ impl Work<'_> {
             (true, false) => margin.inline_start = free.max(0.0),
             (false, true) => margin.inline_end = free,
             (false, false) if let Some(edge) = edge(justified.word, inner.flow, Flow::of(self.style(id)), true) => {
-                shift = if free < 0.0 && justified.is_safe != Some(false) { 0.0 } else { edge.along(free) };
+                shift = if free < 0.0 && justified.is_safe == Some(true) { 0.0 } else { edge.along(free) };
             }
             // The old attributes place the boxes too.
             (false, false) => {

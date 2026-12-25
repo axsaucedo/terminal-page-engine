@@ -3,7 +3,7 @@
 
 use super::block::{Content, Margins};
 use super::geometry::{Axes, Flow};
-use super::position::{Edge, Waiting, moved};
+use super::position::{Waiting, moved};
 use super::tree::{BoxId, Kind, is_away, is_white};
 use super::{Inner, Layout, Placed, Work};
 use crate::style::properties::LineHeight;
@@ -80,9 +80,7 @@ impl Work<'_> {
                     }
                     out.waiting[waiting..].iter_mut().for_each(|w| w.offset = w.offset.plus(moved));
                 }
-                _ if is_away(&boxed.style) => {
-                    out.waiting.push(Waiting { id, offset: here, edge: Axes::new(Edge::Start, Edge::Start) })
-                }
+                _ if is_away(&boxed.style) => out.waiting.push(Waiting { id, offset: here, edge: Default::default() }),
                 _ => {
                     let frame = self.frame(id, &space);
                     let layout = self.lay(id, &space);
