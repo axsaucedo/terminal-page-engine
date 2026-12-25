@@ -87,21 +87,22 @@ impl Extent {
     }
 
     /// The content of a box that scrolls ends with its padding. Items reach as far as they stand, on either side.
-    fn close(&mut self, layout: &Layout, flow: Flow, has_items: bool) {
+    fn close(&mut self, layout: &Layout, flow: Flow, kind: Kind) {
         let size = flow.size(layout.size);
         let reach = flow.place(Axes::new(0.0, layout.reach), (0.0, 0.0), size);
         let start = Rect::new(0.0, 0.0, size.0 as f64, size.1 as f64)
             .grown(std::array::from_fn(|i| -(layout.border[i] + layout.padding[i]) as f64));
-        let mut inside = self.flow.map_or(start, |flow| flow.around_both(start));
+        // In a grid the tracks count, and not the margins of the items.
+        let in_flow = self.flow.filter(|_| kind != Kind::Grid);
+        let mut inside = in_flow.map_or(start, |flow| flow.around_both(start));
         let (x, y) = (reach.0 as f64, reach.1 as f64);
-        if layout.tracks != Axes::default() {
-            // The tracks of a grid count too, whatever stands in them.
+        if kind == Kind::Grid {
             let edge = flow.sides(std::array::from_fn(|i| layout.border[i] + layout.padding[i]));
             let tracks = flow.size(Axes::new(layout.tracks.inline.max(0.0), layout.tracks.block.max(0.0)));
             let (left, top) = flow.place(Axes::new(edge.inline_start, edge.block_start), tracks, size);
             inside = inside.around_both(Rect::new(left as f64, top as f64, tracks.0 as f64, tracks.1 as f64));
         }
-        if has_items {
+        if matches!(kind, Kind::Flex | Kind::Grid) {
         } else if flow.is_vertical() {
             (inside.left, inside.right) =
                 if flow.far().block { (x.min(inside.left), start.right) } else { (start.left, x.max(inside.right)) };
@@ -243,8 +244,8 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
     let mut page = Extent::new(window, flow, Axes::default());
     for i in (0..spots.len()).rev() {
         if scrolls(spots[i].style) {
-            let (layout, flow, has_items) = (&spots[i].placed.layout, spots[i].flow, matches!(spots[i].kind, Kind::Flex | Kind::Grid));
-            spots[i].extent.close(layout, flow, has_items);
+            let (layout, flow, kind) = (&spots[i].placed.layout, spots[i].flow, spots[i].kind);
+            spots[i].extent.close(layout, flow, kind);
         }
         let spot = &spots[i];
         let mut rect = seen(spot);
@@ -285,7 +286,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             extent.flow = Some(extent.flow.map_or(in_flow, |flow| flow.around_both(in_flow)));
         }
     }
-    page.close(window, flow, false);
+    page.close(window, flow, Kind::Block);
     // From the outside in: the place of each box on the page.
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {

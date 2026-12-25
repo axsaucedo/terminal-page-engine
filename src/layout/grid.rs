@@ -81,9 +81,11 @@ struct Item {
     align: Axes<Align>,
     /// Margins that are auto, in the directions of the grid.
     auto: Sides<bool>,
+    /// Whether it fills its area, and whether it would if it had no ratio.
     stretch: Axes<bool>,
+    fills: Axes<bool>,
     /// The room it leaves so that its baseline stands on that of its neighbours, and whether that is at its end.
-    shim: Axes<f32>,
+    shim: Axes<Option<f32>>,
     is_at_end: Axes<bool>,
 }
 
@@ -367,7 +369,9 @@ fn place_items(
             *out = Some((major.clone(), at..at + span));
         }
     }
-    let end = known(|item| &item.block).map(|range| range.end).max().unwrap_or(0).max(counts.block);
+    let end = known(|item| &item.block).map(|range| range.end).max().unwrap_or(0);
+    // Without a template there are only the tracks that items ask for.
+    let end = if counts.block > 0 { end.max(counts.block) } else { end };
     let end = out.iter().flatten().map(|(_, minor)| minor.end).fold(end, i32::max);
     let spans = asked.iter().filter_map(|item| item.block.as_ref().err().copied());
     let last_minor = spans.fold(end, |end, span| end.max(first_minor + span));
@@ -436,11 +440,6 @@ impl Track {
     fn share(&self) -> Option<f32> {
         if let Most::Share(share) = self.most { Some(share) } else { None }
     }
-
-    /// The most that it can be, if that is a length.
-    fn firm(&self) -> Option<f32> {
-        if let Most::Length(length) | Most::Fit(length) = self.most { Some(length) } else { None }
-    }
 }
 
 fn floor(length: f64) -> f32 {
@@ -477,6 +476,13 @@ fn length_of(tracks: &[Track], gap: f32) -> f32 {
     tracks.iter().map(|track| track.size).sum::<f32>() + gaps(shown, gap)
 }
 
+/// The same before they are sized, if all of them are lengths.
+fn firm_length(tracks: &[Track], gap: f32) -> Option<f32> {
+    let size = |track: &Track| if let Most::Length(size) = track.most { Some(size) } else { None };
+    let sizes: Option<f32> = tracks.iter().map(size).sum();
+    sizes.map(|sizes| sizes + gaps(tracks.iter().filter(|track| !track.is_gone).count(), gap))
+}
+
 fn gaps(count: usize, gap: f32) -> f32 {
     gap * count.saturating_sub(1) as f32
 }
@@ -506,9 +512,9 @@ fn share_in(tracks: &[Track], gap: f32, length: f32) -> f64 {
     }
 }
 
-/// Whether a size is a part of the area, or as good as auto as long as that is not known.
+/// Whether a size hangs on the area, and so is as good as auto as long as that is not known.
 fn is_of_area(size: &Size) -> bool {
-    matches!(size, Size::Auto | Size::Stretch | Size::Length(Length::Percent(_) | Length::Calc(_)))
+    matches!(size, Size::Auto | Size::Stretch | Size::FitContent | Size::Length(Length::Percent(_) | Length::Calc(_)))
 }
 
 impl Line {
@@ -600,6 +606,10 @@ impl<'a> Work<'a> {
         let down = Line::of(rows.0, rows.1, Some(height), style.flex.align_content, |word| place(word, false));
         let mut out = Content { block: asked.unwrap_or(down.length), rise: Some(0.0), ..Content::default() };
         let lines = Axes::new(across, down);
+        let widths: Vec<_> = grid.items.iter().map(|item| Some(lines.inline.span(&item.area.inline).1)).collect();
+        let heights: Vec<_> = grid.items.iter().map(|item| Some(lines.block.span(&item.area.block).1)).collect();
+        self.share_baselines(&mut grid, true, &widths, &heights);
+        self.share_baselines(&mut grid, false, &heights, &widths);
         self.place_grid(id, &grid, &lines, inner, height, &mut out);
         out
     }
@@ -697,6 +707,7 @@ impl<'a> Work<'a> {
             fills(align.inline) && !auto.inline_start && !auto.inline_end,
             fills(align.block) && !auto.block_start && !auto.block_end,
         );
+        let fills = stretch;
         // With a ratio one side settles the other, unless both are told to stretch.
         if self.has_ratio(id) && stretch.inline && stretch.block && !(is_told(align.inline) && is_told(align.block)) {
             if is_told(align.block) { stretch.inline = false } else { stretch.block = false }
@@ -710,6 +721,7 @@ impl<'a> Work<'a> {
             align,
             auto,
             stretch,
+            fills,
             shim: Axes::default(),
             is_at_end: Axes::default(),
         }
@@ -717,17 +729,8 @@ impl<'a> Work<'a> {
 
     /// Columns first, then rows. Where the width of an item hangs on its height the columns come again.
     fn size_grid(&mut self, grid: &mut Grid, columns: &Room, rows: &Room) -> (Vec<Track>, Vec<Track>) {
-        let firm = |tracks: &[Track], gap: f32| -> Option<f32> {
-            let sizes: Option<Vec<f32>> = tracks
-                .iter()
-                .map(|track| if let Most::Length(size) = track.most { Some(size) } else { None })
-                .collect();
-            sizes.map(|sizes| {
-                sizes.iter().sum::<f32>() + gaps(tracks.iter().filter(|track| !track.is_gone).count(), gap)
-            })
-        };
         let heights: Vec<Option<f32>> =
-            grid.items.iter().map(|item| firm(&grid.tracks.block[item.area.block.clone()], rows.gap)).collect();
+            grid.items.iter().map(|item| firm_length(&grid.tracks.block[item.area.block.clone()], rows.gap)).collect();
         let mut across = self.size_tracks(grid, true, columns, &heights);
         let sizes = |tracks: &[Track], items: &[Item], gap: f32, of: fn(&Item) -> &Range<usize>| -> Vec<Option<f32>> {
             items.iter().map(|item| Some(length_of(&tracks[of(item).clone()], gap))).collect()
@@ -768,9 +771,13 @@ impl<'a> Work<'a> {
         let is_own_inline = is_inline != item.is_across;
         // Down its own lines a box has only one size for its content.
         let own = if is_own_inline { own } else { Available::Max };
-        let space = self.space_in_area(grid, item, Axes::new(own, other).turned(!is_inline));
+        let mut space = self.space_in_area(grid, item, Axes::new(own, other).turned(!is_inline));
+        if is_own_inline {
+            // The width is what is asked for, so with a ratio the height settles it.
+            space.stretch = Axes::new(false, if is_inline { item.fills.block } else { item.fills.inline });
+        }
         let frame = self.frame(item.id, &space);
-        let shim = if is_inline { item.shim.inline } else { item.shim.block };
+        let shim = if is_inline { item.shim.inline } else { item.shim.block }.unwrap_or(0.0);
         shim + if is_own_inline {
             self.inline_size(item.id, &space, &frame) + frame.margin.inline()
         } else {
@@ -798,7 +805,7 @@ impl<'a> Work<'a> {
         let other_room = other.map_or(Available::Max, Available::Length);
         let space = self.space_in_area(grid, item, Axes::new(Available::Max, other_room).turned(!is_inline));
         let frame = self.frame(item.id, &space);
-        let shim = if is_inline { item.shim.inline } else { item.shim.block };
+        let shim = if is_inline { item.shim.inline } else { item.shim.block }.unwrap_or(0.0);
         let (edge, margin) = if is_own_inline {
             (frame.edge.inline(), frame.margin.inline())
         } else {
@@ -826,8 +833,10 @@ impl<'a> Work<'a> {
 
     /// The sizes of the tracks along one axis. The others are the sizes of the areas of the items across it.
     fn size_tracks(&mut self, grid: &mut Grid, is_inline: bool, room: &Room, others: &[Option<f32>]) -> Vec<Track> {
-        self.share_baselines(grid, is_inline, others);
         let mut tracks = if is_inline { grid.tracks.inline.clone() } else { grid.tracks.block.clone() };
+        let areas = grid.items.iter().map(|item| if is_inline { &item.area.inline } else { &item.area.block });
+        let owns: Vec<Option<f32>> = areas.map(|area| firm_length(&tracks[area.clone()], room.gap)).collect();
+        self.share_baselines(grid, is_inline, &owns, others);
         for track in &mut tracks {
             track.size = if let Least::Length(size) = track.least { size } else { 0.0 };
             track.limit = if let Most::Length(size) = track.most { size.max(track.size) } else { f32::INFINITY };
@@ -848,7 +857,7 @@ impl<'a> Work<'a> {
         order.sort();
         for group in order.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
             let group: Vec<usize> = group.iter().map(|(_, _, at)| *at).collect();
-            self.size_group(grid, is_inline, room, others, &group, &mut tracks);
+            self.size_group(grid, is_inline, room.gap, others, &group, &mut tracks);
         }
         for track in &mut tracks {
             if track.limit == f32::INFINITY {
@@ -940,134 +949,96 @@ impl<'a> Work<'a> {
         }
     }
 
-    /// Makes the tracks large enough for items that all span as many.
+    /// Makes the tracks large enough for items that all span as many. As in Chromium the least size counts also where the grid is as wide as its content.
     fn size_group(
         &mut self,
         grid: &Grid,
         is_inline: bool,
-        room: &Room,
+        gap: f32,
         others: &[Option<f32>],
         group: &[usize],
         tracks: &mut [Track],
     ) {
-        let is_free = !matches!(room.available, Available::Length(_));
-        let is_widest = room.available == Available::Max;
         let range =
             |at: usize| if is_inline { grid.items[at].area.inline.clone() } else { grid.items[at].area.block.clone() };
         let has_share = tracks[range(group[0])].iter().any(|track| track.share().is_some());
-        // Which tracks grow, for which size of the items, whether tracks hold it back, and whether it is the limit that grows.
-        type Step<'s> = (&'s dyn Fn(&Track) -> bool, Need, bool, bool);
-        let steps: [Step; 6] = [
-            (
-                &|t| !matches!(t.least, Least::Length(_)),
-                if is_free { Need::MinContent } else { Need::Least },
-                is_free,
-                false,
-            ),
-            (&|t| matches!(t.least, Least::MinContent | Least::MaxContent), Need::MinContent, false, false),
-            (&|t| is_widest && matches!(t.least, Least::Auto | Least::MaxContent), Need::MaxContent, true, false),
-            (&|t| t.least == Least::MaxContent, Need::MaxContent, false, false),
-            (&|t| !matches!(t.most, Most::Length(_) | Most::Share(_)), Need::MinContent, false, true),
-            (&|t| matches!(t.most, Most::Auto | Most::MaxContent | Most::Fit(_)), Need::MaxContent, false, true),
+        // Which tracks grow, for which size of the items, and whether it is the limit that grows.
+        type Step = (fn(&Track) -> bool, Need, bool);
+        let steps: [Step; 5] = [
+            (|t| !matches!(t.least, Least::Length(_)), Need::Least, false),
+            (|t| matches!(t.least, Least::MinContent | Least::MaxContent), Need::MinContent, false),
+            (|t| t.least == Least::MaxContent, Need::MaxContent, false),
+            (|t| !matches!(t.most, Most::Length(_) | Most::Share(_)), Need::MinContent, true),
+            (|t| matches!(t.most, Most::Auto | Most::MaxContent | Most::Fit(_)), Need::MaxContent, true),
         ];
-        for (number, (grows, need, is_held, is_limit)) in steps.into_iter().enumerate() {
+        for (number, (grows, need, is_limit)) in steps.into_iter().enumerate() {
             let grows = |track: &Track| grows(track) && !track.is_gone && (!has_share || track.share().is_some());
-            let mut planned: HashMap<usize, f32> = HashMap::new();
+            // By how much each track grows. None if no item asks it.
+            let mut planned: Vec<Option<f32>> = vec![None; tracks.len()];
             for &at in group {
-                let range = range(at);
-                let own = &tracks[range.clone()];
+                let own = &tracks[range(at)];
                 if !own.iter().any(grows) {
                     continue;
                 }
                 let (item, other) = (&grid.items[at], others[at]);
-                let mut size = match need {
-                    Need::Least => self.least_in(grid, item, is_inline, other, own, room.gap),
+                let size = match need {
+                    Need::Least => self.least_in(grid, item, is_inline, other, own, gap),
                     need => self.asked_in(grid, item, is_inline, other, need == Need::MaxContent),
                 };
-                // A limit holds back what the content asks for, but not the least size.
-                let firm: Option<f32> = own.iter().map(Track::firm).sum();
-                if let Some(firm) = firm.filter(|_| is_held) {
-                    let least = self.least_in(grid, item, is_inline, other, own, room.gap);
-                    size = size.min(firm + gaps(own.len(), room.gap)).max(least);
-                }
                 let now =
-                    |track: &Track| if is_limit && track.limit != f32::INFINITY { track.limit } else { track.size };
+                    |track: &Track| if is_limit && track.limit < f32::INFINITY { track.limit } else { track.size };
                 let shown = own.iter().filter(|track| !track.is_gone).count();
-                let space = size - own.iter().map(now).sum::<f32>() - gaps(shown, room.gap);
-                if space <= 0.0 {
-                    continue;
-                }
-                let mut more: HashMap<usize, f32> = HashMap::new();
-                let chosen: Vec<usize> = range.filter(|at| grows(&tracks[*at])).collect();
+                let space = (size - own.iter().map(now).sum::<f32>() - gaps(shown, gap)).max(0.0);
+                let chosen: Vec<usize> = range(at).filter(|at| grows(&tracks[*at])).collect();
+                let mut more = vec![0.0; tracks.len()];
                 let weights: f64 = chosen.iter().filter_map(|at| tracks[*at].share()).map(f64::from).sum();
-                if has_share && weights > 0.0 {
-                    let parts = by_weight(
-                        space as f64 / weights,
-                        chosen.iter().map(|at| tracks[*at].share().unwrap_or(0.0) as f64),
-                    );
-                    more.extend(chosen.into_iter().zip(parts));
+                if weights > 0.0 {
+                    let shares = chosen.iter().map(|at| tracks[*at].share().unwrap_or(0.0) as f64);
+                    let parts = by_weight(space as f64 / weights, shares);
+                    chosen.iter().zip(parts).for_each(|(at, part)| more[*at] = part);
                 } else {
-                    let rooms: Vec<_> = chosen
-                        .iter()
-                        .map(|at| {
-                            let track = &tracks[*at];
-                            let most = match track.most {
-                                Most::Fit(most) => most.max(track.size),
-                                _ => f32::INFINITY,
-                            };
-                            let limit = if is_limit && track.is_open { f32::INFINITY } else { track.limit };
-                            (*at, (limit.min(most) - now(track)).max(0.0))
-                        })
-                        .collect();
-                    let left = fill(space, &rooms, |at, part| *more.entry(at).or_default() += part);
+                    let room = |at: &usize| {
+                        let track = &tracks[*at];
+                        (*at, if is_limit && track.is_open { f32::INFINITY } else { track.limit - now(track) })
+                    };
+                    let rooms: Vec<_> = chosen.iter().map(room).collect();
+                    let left = fill(space, &rooms, |at, part| more[at] += part);
                     if left > 0.0 {
                         // Past their limits, those first that have none of their own.
                         let is_soft = |at: &&usize| match tracks[**at].most {
-                            Most::Fit(most) => tracks[**at].size < most,
-                            Most::Auto | Most::MaxContent => true,
+                            Most::Fit(_) | Most::Auto | Most::MaxContent => true,
                             Most::MinContent => need != Need::MaxContent,
                             _ => false,
                         };
-                        let soft: Vec<usize> = chosen.iter().filter(|at| is_limit || is_soft(at)).copied().collect();
-                        let soft = if soft.is_empty() { chosen } else { soft };
-                        let rooms: Vec<_> = soft.into_iter().map(|at| (at, f32::INFINITY)).collect();
-                        fill(left, &rooms, |at, part| *more.entry(at).or_default() += part);
+                        let soft: Vec<_> = chosen.iter().filter(|at| is_limit || is_soft(at)).copied().collect();
+                        let soft = if soft.is_empty() { &chosen } else { &soft };
+                        let rooms: Vec<_> = soft.iter().map(|at| (*at, f32::INFINITY)).collect();
+                        fill(left, &rooms, |at, part| more[at] += part);
                     }
                 }
-                for (at, part) in more {
-                    let planned = planned.entry(at).or_default();
-                    *planned = planned.max(part);
+                for at in chosen {
+                    planned[at] = Some(planned[at].unwrap_or(0.0).max(more[at]));
                 }
             }
-            for (at, track) in tracks.iter_mut().enumerate() {
-                let more = planned.get(&at).copied();
-                if !is_limit {
-                    track.size += more.unwrap_or(0.0);
+            for (track, more) in tracks.iter_mut().zip(planned) {
+                if let (Some(more), false) = (more, is_limit) {
+                    track.size += more;
                 } else if let Some(more) = more {
-                    let was_open = track.limit == f32::INFINITY;
-                    track.limit = if was_open { track.size } else { track.limit } + more;
-                    track.is_open = was_open && number == 4;
-                } else if number == 4
-                    && track.limit == f32::INFINITY
-                    && group.iter().any(|item| range(*item).contains(&at))
-                    && grows(track)
-                {
-                    // Its items ask for no more than it has.
-                    (track.limit, track.is_open) = (track.size, true);
+                    // A limit that comes from the narrowest content still gives way to the widest.
+                    track.is_open = number == 3 && track.limit == f32::INFINITY;
+                    track.limit = if track.limit == f32::INFINITY { track.size } else { track.limit } + more;
+                    if let Most::Fit(most) = track.most {
+                        track.limit = track.limit.min(most);
+                    }
                 }
                 track.limit = track.limit.max(track.size);
-                if let (Most::Fit(most), 5) = (track.most, number) {
-                    track.limit = track.limit.min(most.max(track.size));
-                }
-                if number == 5 {
-                    track.is_open = false;
-                }
+                track.is_open &= number == 3;
             }
         }
     }
 
-    /// Finds the room that items leave so that their baselines meet.
-    fn share_baselines(&mut self, grid: &mut Grid, is_inline: bool, others: &[Option<f32>]) {
+    /// Finds the room that items leave so that their baselines meet. The first sizes are those of their areas along this axis, if they are known.
+    fn share_baselines(&mut self, grid: &mut Grid, is_inline: bool, owns: &[Option<f32>], others: &[Option<f32>]) {
         let is_baseline = |align: Align| matches!(align.word, AlignWord::Baseline | AlignWord::LastBaseline);
         let mut found = Vec::new();
         let mut shared: HashMap<(usize, bool), Baselines> = HashMap::new();
@@ -1077,19 +1048,28 @@ impl<'a> Work<'a> {
             } else {
                 (item.align.block, item.auto.block_start || item.auto.block_end, &item.area.block)
             };
-            if !is_baseline(align) || auto {
+            let sizes = asked(self.style(item.id)).turned(item.is_across);
+            let sizes = if is_inline { sizes.inline } else { sizes.block };
+            // An item that is a part of tracks that go by their content cannot tell them their size, so it stands at the side.
+            let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent);
+            let tracks = if is_inline { &grid.tracks.inline } else { &grid.tracks.block };
+            let is_firm = firm_length(&tracks[area.clone()], 0.0).is_some();
+            if !is_baseline(align) || auto || !is_firm && sizes.into_iter().any(is_part) {
                 continue;
             }
-            let other = others[at].map_or(Available::Max, Available::Length);
-            let space = self.space_in_area(grid, item, Axes::new(Available::Max, other).turned(!is_inline));
+            let room = |known: Option<f32>| known.map_or(Available::Max, Available::Length);
+            let space = self.space_in_area(grid, item, Axes::new(room(owns[at]), room(others[at])).turned(!is_inline));
             let layout = self.lay(item.id, &space);
             let (is_at_end, before, size) = self.baseline_in(grid, item, is_inline, &layout, &space);
             let key = (if is_at_end { area.end - 1 } else { area.start }, is_at_end);
             shared.entry(key).or_default().add(is_at_end, before, size - before);
             found.push((at, key, before));
         }
+        for item in &mut grid.items {
+            *(if is_inline { &mut item.shim.inline } else { &mut item.shim.block }) = None;
+        }
         for (at, key, before) in found {
-            let shim = shared[&key].before(key.1) - before;
+            let shim = Some(shared[&key].before(key.1) - before);
             let item = &mut grid.items[at];
             if is_inline {
                 (item.shim.inline, item.is_at_end.inline) = (shim, key.1);
@@ -1141,12 +1121,21 @@ impl<'a> Work<'a> {
             let (left, width) = lines.inline.span(&item.area.inline);
             let (top, height) = lines.block.span(&item.area.block);
             let space = self.space_in_area(grid, item, Axes::new(Available::Length(width), Available::Length(height)));
-            let layout = self.lay(item.id, &space);
+            let mut layout = self.lay(item.id, &space);
+            if !item.is_across {
+                // Chromium does not lay an item out again if its rows are as it asked and nothing in it is a part of its height.
+                let known = Axes::new(Available::Length(width), Available::Max);
+                let measured = self.lay(item.id, &self.space_in_area(grid, item, known));
+                if !measured.hangs && measured.size == layout.size {
+                    layout = measured;
+                }
+            }
             let size = layout.size.turned(item.is_across);
-            let mut margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
+            // Auto margins move the item, and Chromium reports them as 0.
+            let margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
             let free = Axes::new(width - size.inline - margin.inline(), height - size.block - margin.block());
-            let across = self.settle(grid, item, true, free.inline, [&mut margin.inline_start, &mut margin.inline_end]);
-            let down = self.settle(grid, item, false, free.block, [&mut margin.block_start, &mut margin.block_end]);
+            let across = margin.inline_start + self.settle(grid, item, true, free.inline);
+            let down = margin.block_start + self.settle(grid, item, false, free.block);
             let place = inner.origin.plus(Axes::new(left + across, top + down));
             let moved = moved(self.style(item.id), grid.flow, Axes::new(Some(width), Some(height)));
             let offset = place.plus(moved);
@@ -1193,29 +1182,30 @@ impl<'a> Work<'a> {
         }
     }
 
-    /// Where an item starts in its area along one axis, if this much is free there. Auto margins take it first.
-    fn settle(&self, grid: &Grid, item: &Item, is_inline: bool, free: f32, [start, end]: [&mut f32; 2]) -> f32 {
+    /// How far an item is moved from the start of its area along one axis, if this much is free there. Auto margins take it first.
+    fn settle(&self, grid: &Grid, item: &Item, is_inline: bool, free: f32) -> f32 {
         let (auto, align, shim, is_at_end) = if is_inline {
             ([item.auto.inline_start, item.auto.inline_end], item.align.inline, item.shim.inline, item.is_at_end.inline)
         } else {
             ([item.auto.block_start, item.auto.block_end], item.align.block, item.shim.block, item.is_at_end.block)
         };
-        if auto != [false; 2] {
-            let free = free.max(0.0);
-            match auto {
-                [true, true] => (*start, *end) = (Edge::Center.along(free), free - Edge::Center.along(free)),
-                [true, false] => *start = free,
-                _ => *end = free,
-            }
-            return *start;
+        match auto {
+            [true, true] => return Edge::Center.along(free.max(0.0)),
+            [true, false] => return free.max(0.0),
+            [false, true] => return 0.0,
+            _ => {}
         }
-        let shift = match align.word {
-            AlignWord::Baseline | AlignWord::LastBaseline if is_at_end => free - shim,
-            AlignWord::Baseline | AlignWord::LastBaseline => shim,
+        match (align.word, shim) {
+            (AlignWord::Baseline | AlignWord::LastBaseline, Some(shim)) => {
+                if is_at_end {
+                    free - shim
+                } else {
+                    shim
+                }
+            }
             _ if free < 0.0 && align.is_safe == Some(true) => 0.0,
-            word => edge(word, grid.flow, item.own, is_inline).unwrap_or_default().along(free),
-        };
-        *start + shift
+            (word, _) => edge(word, grid.flow, item.own, is_inline).unwrap_or_default().along(free),
+        }
     }
 }
 
@@ -1224,7 +1214,11 @@ impl Grid<'_> {
         let (lines, before) =
             if is_inline { (&self.lines.inline, self.before.inline) } else { (&self.lines.block, self.before.block) };
         let areas = || self.items.iter().map(|item| if is_inline { &item.area.inline } else { &item.area.block });
-        let end = areas().map(|area| area.end as i32).max().unwrap_or(0).max(before + lines.count);
+        let end = areas().map(|area| area.end as i32).max().unwrap_or(0).max(if lines.count > 0 {
+            before + lines.count
+        } else {
+            0
+        });
         let mut is_used = vec![false; end as usize];
         if !lines.fitted.is_empty() {
             areas().for_each(|area| is_used[area.clone()].fill(true));
