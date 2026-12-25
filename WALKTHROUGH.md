@@ -32,7 +32,7 @@ make build
 
 The clone was tried from the checkout on this Mac and took under a second; from GitHub it was not tried and takes longer. `make build` takes about a minute (38 to 66 seconds, while the Mac was busy with other runs). **This is enough for steps 1 to 16.**
 
-Steps 17 to 20 compare with real browsers. They need Python with Playwright, and the test data. `make setup` is meant to make both, but it fails here after 3 seconds: the package index set on this Mac has no `playwright`, and the last lines say `the Python packages could not be installed, so there is no tmp/venv`. Borrow both from the first checkout instead, which takes no time:
+Steps 17 to 20 compare with real browsers. They need Python with Playwright, and the test data. `make setup` is meant to make both, but it fails here after 3 to 10 seconds: the package index set on this Mac has no `playwright`, and the last lines say `the Python packages could not be installed, so there is no tmp/venv`. Borrow both from the first checkout instead, which takes no time:
 
 ```sh
 mkdir -p tmp
@@ -294,7 +294,7 @@ make look
 
 ### 17. Compare a page with Chromium
 
-From here on you need the links from "Set up". This opens the same bytes in Chromium and in our engine and names every box that differs by more than 2 pixels. The first run starts a browser that nobody sees.
+From here on you need the links from "Set up". Compare opens the same bytes in Chromium and in our engine and names every box that differs by more than 2 pixels. The first run starts a browser that nobody sees.
 
 ```sh
 make compare PAGE=https://sqlite.org/lang_select.html
@@ -305,12 +305,12 @@ make compare PAGE=.github/adrs/001-page-engine/research/spikes/real-pages/report
 
 *A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
-- **Right:** `every box right`. The page is live, so the number of boxes may change. It takes about 10 seconds, less the second time, because the page is saved in `tmp/saved`.
+- **Right:** `every box right`. The page is live, so the number of boxes may change. Both together take about 10 seconds. The page is saved in `tmp/saved`, so a second run judges the same bytes.
 - **Broken:** a list of boxes with what is wrong, such as `height +18`. Boxes that are only a part of a line of text are not counted.
 
 ### 18. The same question to Firefox
 
-How hard is it to equal Chromium? Firefox does not on this page.
+How hard is it to equal Chromium? Firefox does not on this page. Run it twice: the first run after Firefox starts gave other numbers both times that it was tried, 41 of 298 and not 176. The runs after it all gave 176. Nobody has looked into the cause yet.
 
 ```sh
 make compare PAGE=https://sqlite.org/lang_select.html ENGINE=firefox
@@ -320,7 +320,7 @@ make compare PAGE=https://sqlite.org/lang_select.html ENGINE=firefox
 
 *A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
 
-- **Right:** a list of boxes, worst first, and a last line with the count: 176 of 298 here. Mostly the lines have another height. `ALL=1` prints the whole list.
+- **Right:** a list of boxes, worst first, and a last line with the count: 176 of 298 from the second run on. Mostly the lines have another height. `ALL=1` prints the whole list.
 - **Broken:** no list at all. That means that the command compares Chromium with itself.
 
 ### 19. Run the checks of the parser
