@@ -25,8 +25,8 @@ struct Container<'a> {
     room: Axes<Option<f32>>,
     /// The least and the most that its size can be.
     limits: Axes<(f32, f32)>,
-    /// Whether its content is the least and the most that it can be high.
-    by_content: (bool, bool),
+    /// Whether its content is the least and the most that it can be high. As the least it holds up to the height that is given here.
+    by_content: (Option<f32>, bool),
     /// Whether percentages of the size are of something known.
     is_definite: Axes<bool>,
     gap: Axes<f32>,
@@ -106,7 +106,7 @@ impl<'a> Container<'a> {
         let [_, least, most] = asked(style).block;
         Container {
             style,
-            by_content: (is_content(least), is_content(most)),
+            by_content: (is_content(least).then_some(f32::INFINITY), is_content(most)),
             flow: inner.flow,
             is_row,
             is_multi: flex.flex_wrap != FlexWrap::Nowrap,
@@ -127,7 +127,7 @@ impl<'a> Container<'a> {
         }
         let (least, most) = self.by_content;
         let most = if most { natural.max(limits.0) } else { f32::INFINITY };
-        clamp(size, (if least { natural } else { 0.0 }, most))
+        clamp(size, (least.map_or(0.0, |held| natural.min(held)), most))
     }
 
     /// Between the axes of the box and main and cross with their own starts. It is the same way there and back.
@@ -169,7 +169,7 @@ impl Work<'_> {
         let mut c = Container::of(&boxes.boxes[id].style, inner);
         if self.has_ratio(id) {
             // The height goes by the ratio, but gives way to the content where that is its least.
-            c.by_content = (inner.grows, false);
+            c.by_content = (inner.grows.then_some(inner.most.unwrap_or(f32::INFINITY)), false);
         }
         let (mut items, mut lines) = self.flex_lines(id, &c, inner);
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
@@ -436,6 +436,9 @@ impl Work<'_> {
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
             let has_part = || measured.children.iter().any(|child| self.is_part(item.id, child));
+            if !measured.hangs && main == Some(measured.size.block) && !self.has_ratio(item.id) {
+                return measured;
+            }
             is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
@@ -571,7 +574,7 @@ impl Work<'_> {
             let room = if is_widest { Available::Max } else { Available::Min };
             let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
             self.inline_size(id, &space, &item.frame)
-        } else if self.has_ratio(id) {
+        } else if self.has_ratio(id) && item.is_stretched && !c.is_multi {
             // Its lines are as long as the room, and the ratio makes a width from them.
             self.lay(id, &Space { stretch: Axes::new(true, false), ..item.space }).size.block
         } else {
