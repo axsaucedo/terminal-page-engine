@@ -1,6 +1,6 @@
 # Walkthrough
 
-This describes the state of main at commit `21b17a1` of 2026-12-25, when grid had just landed. **The pane is not built yet.** You can read a page as text and ask where each box is, but you cannot see a page drawn. The tour gets the pane at the close of the run, and all pictures are then made again. Numbers that move are in `STATUS.md`.
+This describes the state of main at commit `21b17a1` of 2026-12-25, when grid had just landed. **The pane is not built, and this run ends without it.** You can read a page as text and ask where each box is, but you cannot see a page drawn. Numbers that move are in `STATUS.md`.
 
 ## What it is
 
@@ -8,7 +8,7 @@ page-engine is a small browser engine for static pages, written from nothing in 
 
 ## How it is built
 
-![The parts of page-engine. A page goes through load.rs, parse, style and layout, and the commands text, boxes and serve read the results. Paint and pane are not built yet. The suite asks serve.](docs/walkthrough/00-architecture.svg)
+![The parts of page-engine. A page goes through load.rs, parse, style and layout, and the commands text, boxes and serve read the results. Paint and pane are not built. The suite asks serve.](docs/walkthrough/00-architecture.svg)
 
 *Drawn by `docs/walkthrough/render.py diagram`.*
 
@@ -99,7 +99,7 @@ target/release/page-engine boxes .github/adrs/001-page-engine/research/spikes/re
 
 ![Outlines of the 38 boxes of a review report beside the same page in Chromium](docs/walkthrough/04-review.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.* The command prints the three cards in the middle.
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.* The command prints the three cards in the middle.
 
 - **Right:** three boxes, 217.328125 wide, all at `y` 382.265625. In the picture every outline has its text or frame on the right.
 - **Broken:** cards below each other, or an outline with nothing in its place on the right.
@@ -114,7 +114,7 @@ target/release/page-engine boxes docs/walkthrough/pages/areas.html '.page > *' -
 
 ![Outlines of a page with header, side bar, gallery and footer beside the same page in Chromium](docs/walkthrough/05-grid.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** `header` and `footer` are 652 wide, `nav` is 160 wide, and `nav` and `main` have the same `y` and height. In the picture card two takes two columns.
 - **Broken:** the side bar above the content, or two boxes that overlap.
@@ -129,7 +129,7 @@ target/release/page-engine boxes docs/walkthrough/pages/areas.html '.page > *' -
 
 ![The same page at 400 pixels: header, gallery, side bar and footer below each other](docs/walkthrough/06-narrow.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 400 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 400 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** all four boxes are 352 wide, and `nav` now stands below `main`: 442 against 82.
 - **Broken:** `nav` is still 160 wide. Then the media rule is not followed.
@@ -142,7 +142,7 @@ target/release/page-engine boxes docs/walkthrough/pages/cards.html .card
 
 ![Outlines of three cards in a row beside the same page in Chromium](docs/walkthrough/07-flexbox.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** three cards in one row, 236.5, 447 and 236.5 wide and all 184 high, although their texts differ in length.
 - **Broken:** cards of different heights, or a middle card as narrow as the others.
@@ -157,7 +157,7 @@ target/release/page-engine boxes docs/walkthrough/pages/table.html th --width 70
 
 ![Outlines of a table with merged cells beside the same table in Chromium](docs/walkthrough/08-table.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.* Rows are boxes too, so a line also runs through the cells that cover two rows.
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.* Rows are boxes too, so a line also runs through the cells that cover two rows.
 
 - **Right:** `Project` is 74 high, two rows of 37. `Checks` is 133.25 wide, which is `Right` and `Wrong` together.
 - **Broken:** columns of equal width, or a sum that does not fit.
@@ -170,7 +170,7 @@ target/release/page-engine boxes docs/walkthrough/pages/article.html 'aside, .dr
 
 ![Outlines of an article with a floating box, a large first letter and a nested list beside the same page in Chromium](docs/walkthrough/09-floats.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** `aside` ends at 676, the right edge of the text: 434 and 242. The paragraph in the picture is seven lines high, because the lines beside the floats are shorter.
 - **Broken:** a paragraph that starts below the floating box, or a footer that overlaps it.
@@ -185,7 +185,7 @@ target/release/page-engine boxes docs/walkthrough/pages/form.html 'input, select
 
 ![Outlines of text fields, a list, check boxes, buttons and a progress bar beside the same form in Chromium](docs/walkthrough/10-form.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** the first field is 153 by 21, and check boxes and radio buttons are 13 by 13.
 - **Broken:** controls of width 0, or a button as wide as the page.
@@ -200,7 +200,7 @@ target/release/page-engine boxes docs/walkthrough/pages/font.html span
 
 ![Outlines of the same word in the web font and in Helvetica beside the page in Chromium](docs/walkthrough/11-font.png)
 
-*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint. Right: Chromium's screenshot of the same page at the same width.*
 
 - **Right:** the first box is exactly 200 by 40. The second has the same word in Helvetica and is 115.59375 wide.
 - **Broken:** both boxes equally wide. Then the font file is not used.
@@ -259,9 +259,9 @@ target/release/page-engine text docs/walkthrough/pages/cards.html --width 0; ech
 - **Right:** exit 2 for what cannot be done and exit 1 for a selector that finds nothing. A page with status 404 is shown, with a note.
 - **Broken:** an empty answer with exit 0, or several lines of internals.
 
-### 15. A page in the pane: not yet
+### 15. A page in the pane: not built
 
-This is the main thing still to come.
+This is the main thing that is missing. The program still says that it comes later, but nobody builds it in this run.
 
 ```sh
 target/release/page-engine docs/walkthrough/pages/cards.html; echo "exit $?"
@@ -378,7 +378,7 @@ These write only into `tmp/` of the clone. For an address, `make compare` keeps 
 
 ## What is not there
 
-- **The pane.** No page is drawn, in ph or anywhere else. With it are missing: painting, colours and pictures, scrolling, search with `/`, following links with `f` and going back with `H`.
+- **The pane.** It is not built. No page is drawn, in ph or anywhere else. With it are missing: painting, colours and pictures, scrolling, search with `/`, following links with `f` and going back with `H`.
 - **Two kinds of grid:** subgrid, and masonry, which the standard calls grid lanes.
 - **Text:** automatic hyphens, columns, `::first-letter` and `::first-line`, line breaks inside Thai words, and the order of words in right-to-left lines.
 - **Styles:** `@container`, `@scope`, animations and `zoom`.

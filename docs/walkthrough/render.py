@@ -150,7 +150,7 @@ def diagram(out):
     for i in 2, 3, 4:
         arrow(f"{at[i] + 85} 244V277")
     arrow(f"{at[2] + 85} 244H{at[0] + 196}Q{at[0] + 188} 244 {at[0] + 188} 252V277", later)
-    box(at[0], 280, 376, 80, "not built yet", "paint: boxes to pixels", "pane: the page in ph, keys, search, links", dashed=later)
+    box(at[0], 280, 376, 80, "not built", "paint: boxes to pixels", "pane: the page in ph, keys, search, links", dashed=later)
     box(at[2], 280, 170, 80, "serve", "one line of JSON in,", "one line out")
     box(at[3], 280, 170, 80, "text", "words in reading", "order")
     box(at[4], 280, 170, 80, "boxes", "JSON: place and size", "of each match")

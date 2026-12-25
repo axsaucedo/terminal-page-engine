@@ -36,7 +36,7 @@
 <path d="M929 244V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
 <path d="M517 244H216Q208 244 208 252V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" stroke-dasharray="5 5"/>
 <rect x="20" y="280" width="376" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" stroke-dasharray="5 5"/>
-<text x="32" y="304" font-size="15" fill="#ff5e87">not built yet</text>
+<text x="32" y="304" font-size="15" fill="#ff5e87">not built</text>
 <text x="32" y="326" fill="#e6e6e6">paint: boxes to pixels</text>
 <text x="32" y="345" fill="#e6e6e6">pane: the page in ph, keys, search, links</text>
 <rect x="432" y="280" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
