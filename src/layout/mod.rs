@@ -40,6 +40,8 @@ pub struct Space {
     pub stretch: Axes<bool>,
     /// What percentages are of. None if that is not known, or hangs on the box itself.
     pub basis: Axes<Option<f32>>,
+    /// The settled height came from the content after all, so percentages in the box are of nothing known.
+    pub is_loose: bool,
     pub parent: WritingMode,
 }
 
@@ -51,6 +53,8 @@ pub struct Layout {
     pub baselines: [Option<f32>; 2],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
+    /// The height that the content asks for, with border and padding, whatever the style and the parent say.
+    pub natural: f32,
     pub children: Vec<Placed>,
     /// The absolute boxes in it that have not met the box that holds them.
     pub waiting: Vec<Waiting>,
@@ -92,8 +96,9 @@ pub struct Inner {
     pub block: Option<f32>,
     /// What the heights of the children are a percentage of. It is the height, but without a doctype it can come from further out.
     pub basis: Option<f32>,
-    /// The most height that the content can have, if that is known.
+    /// The most height that the content can have, if that is known, and the least.
     pub most: Option<f32>,
+    pub least: f32,
     /// Whether the margins of the first and the last child touch those of the box itself.
     pub joins: (bool, bool),
 }
@@ -152,6 +157,7 @@ impl Work<'_> {
             block: Some(self.view.block),
             basis: Some(self.view.block),
             most: None,
+            least: 0.0,
             joins: (false, false),
         };
         let content = self.blocks(&[root], None, &inner, None);
@@ -228,7 +234,7 @@ impl Space {
             forced: self.forced.turned(is_across),
             stretch: self.stretch.turned(is_across),
             basis: self.basis.turned(is_across),
-            parent: self.parent,
+            ..self
         }
     }
 
@@ -247,7 +253,7 @@ impl Space {
             bits(self.basis.inline),
             bits(self.basis.block),
             self.parent as u32,
-            self.stretch.inline as u32 * 2 + self.stretch.block as u32,
+            self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]
     }
 }

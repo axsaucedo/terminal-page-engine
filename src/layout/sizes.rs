@@ -35,7 +35,7 @@ impl Ratio {
 }
 
 /// The size a box asks for, its least and its most.
-fn asked(style: &Computed) -> Axes<[&Size; 3]> {
+pub fn asked(style: &Computed) -> Axes<[&Size; 3]> {
     let l = &style.layout;
     Axes::new([&l.width, &l.min_width, &l.max_width], [&l.height, &l.min_height, &l.max_height])
         .turned(Flow::of(style).is_vertical())
@@ -208,6 +208,55 @@ impl Work<'_> {
         Some(wanted.min(most).max(least_size).max(edge))
     }
 
+    /// The height that the content asks for, with border and padding. What comes from outside has its own, or goes by its ratio.
+    pub fn asked_block(&self, id: BoxId, inline: f32, content: f32, frame: &Frame) -> f32 {
+        let edge = frame.edge.block();
+        if let Some(natural) = self.natural(id).filter(|_| self.contained(id).block.is_none()) {
+            return self.ratio(id).map_or(natural.block + edge, |ratio| ratio.to_block(inline, frame));
+        }
+        self.contained(id).block.unwrap_or(content) + edge
+    }
+
+    /// The border box size along one axis that a length or a word of the style comes to, for a parent that sets the size itself. None for auto,
+    /// and for a percentage of nothing known.
+    pub fn resolved(&mut self, id: BoxId, space: &Space, frame: &Frame, size: &Size, is_inline: bool) -> Option<f32> {
+        let (edge, margin, basis, room) = if is_inline {
+            (frame.edge.inline(), frame.margin.inline(), space.basis.inline, space.available.inline)
+        } else {
+            (frame.edge.block(), frame.margin.block(), space.basis.block, space.available.block)
+        };
+        let room = if let Available::Length(room) = room { Some((room - margin).max(edge)) } else { None };
+        match size {
+            Size::Auto | Size::None | Size::Content => None,
+            Size::Length(_) => {
+                let is_border = self.style(id).layout.box_sizing == BoxSizing::BorderBox;
+                length(size, basis).map(|length| if is_border { length.max(edge) } else { length + edge })
+            }
+            Size::Stretch => room,
+            _ if !is_inline => Some(self.natural_block(id, space, frame)),
+            Size::MinContent => Some(self.content_size(id, space, frame, false)),
+            Size::MaxContent => Some(self.content_size(id, space, frame, true)),
+            Size::FitContent => {
+                let most = self.content_size(id, space, frame, true);
+                Some(room.map_or(most, |room| most.min(room.max(self.content_size(id, space, frame, false)))))
+            }
+        }
+    }
+
+    /// The height of the content in this space, or the one that goes with the width if the box has a ratio.
+    pub fn natural_block(&mut self, id: BoxId, space: &Space, frame: &Frame) -> f32 {
+        if let Some(ratio) = self.ratio(id) {
+            let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, frame));
+            return ratio.to_block(inline, frame);
+        }
+        self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).natural
+    }
+
+    /// The size along one axis that goes with that along the other, if the box has a ratio.
+    pub fn by_ratio(&self, id: BoxId, frame: &Frame, from: f32, is_to_inline: bool) -> Option<f32> {
+        self.ratio(id).map(|ratio| if is_to_inline { ratio.to_inline(from, frame) } else { ratio.to_block(from, frame) })
+    }
+
     /// The most that the border box can be high, if that is said in lengths.
     pub fn most_block(&self, id: BoxId, space: &Space, frame: &Frame) -> Option<f32> {
         let style = self.style(id);
@@ -246,7 +295,7 @@ impl Work<'_> {
     }
 
     /// The width of the border box that the content asks for: without any break if it is the widest, else with every break.
-    fn content_size(&mut self, id: BoxId, space: &Space, frame: &Frame, is_widest: bool) -> f32 {
+    pub fn content_size(&mut self, id: BoxId, space: &Space, frame: &Frame, is_widest: bool) -> f32 {
         let edge = frame.edge.inline();
         if let Some(size) = self.contained(id).inline {
             return size + edge;
@@ -301,6 +350,7 @@ impl Work<'_> {
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
+            is_loose: false,
             basis: Axes::new(None, basis.or(around)),
             parent: flow.mode,
         }

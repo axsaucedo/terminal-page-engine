@@ -310,6 +310,7 @@ impl Work<'_> {
         let space = Space {
             available: Axes::new(Available::Length(inline.room()), Available::Length(block.room())),
             forced: Axes::default(),
+            is_loose: false,
             basis: Axes::new(Some(around.inline), Some(around.block)),
             stretch,
             parent: flow.mode,

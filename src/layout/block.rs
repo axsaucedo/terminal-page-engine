@@ -76,8 +76,10 @@ impl Work<'_> {
             origin: Axes::new(edge.inline_start, edge.block_start),
             inline: (inline - edge.inline()).max(0.0),
             block,
-            basis: block.or_else(|| self.passed_basis(id, space)),
+            basis: block.filter(|_| !space.is_loose).or_else(|| self.passed_basis(id, space)),
             most: self.most_block(id, space, frame).map(within),
+            // What the box would be without any content.
+            least: within(self.block_size(id, space, frame, Some(inline), Some(edge.block())).unwrap_or(0.0)),
             joins: (false, false),
         };
         let (starts_open, ends_open) =
@@ -97,7 +99,8 @@ impl Work<'_> {
         }
         let end = frame.margin.block_end;
         let given = open.unwrap_or_default();
-        let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block();
+        let asked = self.asked_block(id, inline, reach.max(0.0), frame);
+        let mut natural = asked;
         if let Some(room) = filling {
             let rise = if starts_open { content.rise.unwrap_or(content.open.sum()) } else { given.sum() };
             let margins = if open.is_none() {
@@ -138,6 +141,7 @@ impl Work<'_> {
             size,
             baselines: content.baselines,
             reach: edge.block_start + shift + reach,
+            natural: asked,
             children: content.children,
             waiting,
             border: frame.border,
@@ -305,6 +309,7 @@ impl Work<'_> {
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
+            is_loose: false,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }
