@@ -86,7 +86,8 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
     let known = boxes.inline.borrow();
     let Some(content) = known.get(&piece.text.lines) else { return Vec::new() };
     let layout::Text { from, to, gap, .. } = piece.text;
-    let is_vertical = boxes.boxes[piece.text.lines].style.text.writing_mode != WritingMode::HorizontalTb;
+    let mode = boxes.boxes[piece.text.lines].style.text.writing_mode;
+    let is_vertical = mode != WritingMode::HorizontalTb;
     let (mut out, mut start, mut gaps) = (Vec::new(), None, 0.0);
     for i in from..=to {
         let is_word = i < to && !content.text[i].is_whitespace();
@@ -98,7 +99,11 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
             let is_hyphen = i == to && content.text[i - 1] == '\u{AD}' && !is_vertical;
             let width = if is_hyphen { piece.width - at } else { content.width(first, i) };
             let word: String = content.text[first..i].iter().collect();
-            let place = if is_vertical { [piece.x, piece.y + at, piece.width, width] } else { [piece.x + at, piece.y, width, piece.height] };
+            let place = match mode {
+                WritingMode::HorizontalTb => [piece.x + at, piece.y, width, piece.height],
+                WritingMode::SidewaysLr => [piece.x, piece.y + piece.height - at - width, piece.width, width],
+                _ => [piece.x, piece.y + at, piece.width, width],
+            };
             out.push(Json::List(place.into_iter().map(|v| Json::Number(v as f64)).chain([Json::Text(word)]).collect()));
             start = None;
         }

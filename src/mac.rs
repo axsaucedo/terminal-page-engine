@@ -320,6 +320,28 @@ impl Font {
         self.table(b"kern").is_some() && self.table(b"GPOS").is_none()
     }
 
+    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system.
+    pub fn tracking(&self, size: f64) -> f64 {
+        let read = || {
+            let (table, head) = (self.table(b"trak")?, self.table(b"head")?);
+            let word = |at: usize| Some(i16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]) as f64);
+            let long = |at: usize| Some(i32::from_be_bytes(table.get(at..at + 4)?.try_into().ok()?));
+            let em = u16::from_be_bytes([*head.get(18)?, *head.get(19)?]) as f64;
+            let start = word(6)? as usize;
+            let (tracks, sizes) = (word(start)? as usize, word(start + 2)? as usize);
+            let size_at = |i: usize| Some(long(long(start + 4)? as usize + 4 * i)? as f64 / 65536.0);
+            // The usual track is 0, and a table with only one has that.
+            let usual = (0..tracks).find(|i| long(start + 8 + 8 * i) == Some(0)).unwrap_or(0);
+            let values = word(start + 8 + 8 * usual + 6)? as usize;
+            let next = (0..sizes).find(|i| size_at(*i).is_some_and(|found| found >= size)).unwrap_or(sizes.checked_sub(1)?);
+            let before = next.saturating_sub(1);
+            let ((low, high), (from, to)) = ((size_at(before)?, size_at(next)?), (word(values + 2 * before)?, word(values + 2 * next)?));
+            let share = if high > low { ((size - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
+            Some((from + (to - from) * share) / em * size)
+        };
+        if self.name().starts_with('.') { 0.0 } else { read().unwrap_or(0.0) }
+    }
+
     /// The name that no other font has.
     pub fn name(&self) -> String {
         // SAFETY: the font is alive, and the name is owned.

@@ -105,6 +105,12 @@ impl Fonts {
         faces
     }
 
+    /// The measures of the font for emoji at a size.
+    pub fn emoji(&self, size: f64) -> Option<Metrics> {
+        let members = self.members("Apple Color Emoji");
+        Some(Metrics::of(&mac::Font::of(members.first()?, size)?, size, 1.0))
+    }
+
     fn members(&self, name: &str) -> Rc<Vec<Member>> {
         let mut families = self.families.borrow_mut();
         families.entry(name.to_ascii_lowercase()).or_insert_with(|| Rc::new(mac::members(name))).clone()

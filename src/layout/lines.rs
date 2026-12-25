@@ -4,7 +4,7 @@ use super::block::{Content as Flow_, Margins};
 use super::geometry::{Axes, Flow, Sides};
 use super::inline::{Content, Item, Part, hangs, is_tab, may_split, vanishes};
 use super::tree::{BoxId, Kind, is_inline_display};
-use super::{Frame, Inner, Layout, Placed, Text, Waiting, Work, is_vertical, lifted, scrolls};
+use super::{Frame, Inner, Layout, Placed, Text, Waiting, Work, lifted, scrolls};
 use crate::parse::tree::Quirks;
 use crate::style::properties::*;
 use crate::style::values::snap;
@@ -492,7 +492,9 @@ impl Work<'_> {
         let mut nodes = vec![self.node(id, 0, 0.0, Frame::default())];
         for id in around.iter() {
             let frame = self.inline_frame(*id, &self.space_in(inner, false));
-            nodes.push(self.node(*id, nodes.len() - 1, 0.0, frame));
+            let mut node = self.node(*id, nodes.len() - 1, 0.0, frame);
+            node.shift = self.shift(self.style(*id), &nodes[node.parent], node.strut);
+            nodes.push(node);
         }
         let style = &*self.boxes.boxes[id].style;
         let (gap, shift) = self.aligned(style, content, line, room - indent - line.width);
@@ -538,7 +540,7 @@ impl Work<'_> {
                     if let Some((layout, frame)) = &measured.boxes[piece.item] {
                         let own = Flow::of(&boxed.style);
                         let margin = inner.flow.sides(own.edges(frame.margin));
-                        height = self.height_of(item.id, layout, own, inner.flow, margin);
+                        height = self.height_of(item.id, layout, own, inner.flow, margin, is_middled(self.style(nodes[current].id)));
                         drop = self.shift(&boxed.style, &nodes[current], height);
                         is_there = true;
                     } else {
@@ -558,7 +560,7 @@ impl Work<'_> {
                         if boxed.style.font.line_height == LineHeight::Normal {
                             let first = content.others.partition_point(|other| other.1 <= piece.from);
                             for other in content.others[first..].iter().take_while(|other| other.0 < piece.to) {
-                                let more = self.strut(&boxed.style, &other.2);
+                                let more = self.strut(&boxed.style, &middled(&boxed.style, other.2));
                                 nodes[current].strut = nodes[current].strut.and(more);
                             }
                         }
@@ -580,6 +582,9 @@ impl Work<'_> {
             node.to = at;
         }
         let height = if is_there { self.stack(&mut nodes, &leaves) } else { 0.0 };
+        // The next line of vertical-lr stands to the right, which is where the letters have their top.
+        let is_turned = self.style(id).text.writing_mode == WritingMode::VerticalLr;
+        let place = |top: f32, size: f32| start.block + if is_turned { height - top - size } else { top };
         for i in below {
             out.waiting[i].offset.block += height;
         }
@@ -588,8 +593,9 @@ impl Work<'_> {
             let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
             let block = if is_there { above + below + node.frame.edge.block() } else { 0.0 };
             let size = Axes::new((node.to - node.from).max(0.0), block);
-            let top = if is_there { node.base - above - node.frame.edge.block_start } else { 0.0 };
-            let offset = Axes::new(start.inline + node.from, start.block + top);
+            let over = if is_turned { node.frame.edge.block_end } else { node.frame.edge.block_start };
+            let top = if is_there { node.base - above - over } else { 0.0 };
+            let offset = Axes::new(start.inline + node.from, place(top, block));
             let layout = Layout { size, border: node.frame.border, padding: node.frame.padding, ..Layout::default() };
             let margin = own.edges(node.frame.margin);
             out.children.push(Placed { id: node.id, offset, margin, layout: Rc::new(layout) });
@@ -605,12 +611,12 @@ impl Work<'_> {
                     Some(false) => height - leaf.height.sum(),
                     None => node.base + leaf.shift - leaf.height.above,
                 };
-                let offset = Axes::new(start.inline + leaf.from + margin.inline_start, start.block + top + margin.block_start);
+                let offset = Axes::new(start.inline + leaf.from + margin.inline_start, place(top, leaf.height.sum()) + margin.block_start);
                 out.waiting.extend(lifted(layout, own, offset, inner.flow));
                 out.children.push(Placed { id: item.id, offset, margin: own.edges(frame.margin), layout: layout.clone() });
             } else {
                 let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
-                let offset = Axes::new(start.inline + leaf.from, start.block + node.base - above);
+                let offset = Axes::new(start.inline + leaf.from, place(node.base - above, above + below));
                 let text = Text { lines: id, from: leaf.piece.from, to: leaf.piece.to, gap: leaf.gap };
                 let size = Axes::new(leaf.width, above + below);
                 let layout = Layout { size, baselines: [Some(above); 2], text: Some(text), ..Layout::default() };
@@ -620,23 +626,14 @@ impl Work<'_> {
         if !is_there {
             return None;
         }
-        let base = start.block + nodes[0].base;
+        let base = place(nodes[0].base, 0.0);
         out.baselines = [out.baselines[0].or(Some(base)), Some(base)];
         Some(height)
     }
 
     fn node(&self, id: BoxId, parent: usize, from: f32, frame: Frame) -> Node {
         let style = self.style(id);
-        let mut metrics = self.fonts.metrics(&style.font);
-        let text = &style.text;
-        if is_vertical(text.writing_mode)
-            && !matches!(text.writing_mode, WritingMode::SidewaysRl | WritingMode::SidewaysLr)
-            && text.text_orientation != TextOrientation::Sideways
-        {
-            // Letters that stand upright share the middle of the line and not its bottom.
-            let sum = metrics.ascent + metrics.descent;
-            (metrics.ascent, metrics.descent) = (sum - (sum / 2.0).floor(), (sum / 2.0).floor());
-        }
+        let metrics = middled(style, self.fonts.metrics(&style.font));
         let strut = self.strut(style, &metrics);
         Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, base: 0.0, frame, has_text: false }
     }
@@ -670,7 +667,7 @@ impl Work<'_> {
     }
 
     /// The margin box of a box in the line, around the baseline it has.
-    fn height_of(&self, id: BoxId, layout: &Layout, own: Flow, flow: Flow, margin: Sides<f32>) -> Height {
+    fn height_of(&self, id: BoxId, layout: &Layout, own: Flow, flow: Flow, margin: Sides<f32>, in_middle: bool) -> Height {
         let style = self.style(id);
         let block = layout.size.turned(own.is_across(flow)).block;
         let baseline = match style.layout.display {
@@ -681,11 +678,14 @@ impl Work<'_> {
             _ if scrolls(style) => None,
             _ => layout.baselines[1],
         };
-        if is_vertical(flow.mode) && baseline.is_none() {
+        if in_middle && baseline.is_none() {
             let sum = block + margin.block();
             return Height { above: sum - snap(sum as f64 / 2.0), below: snap(sum as f64 / 2.0) };
         }
-        let above = baseline.unwrap_or(block + margin.block_end) + margin.block_start;
+        let is_turned = flow.mode == WritingMode::VerticalLr;
+        let (over, under) = if is_turned { (margin.block_end, margin.block_start) } else { (margin.block_start, margin.block_end) };
+        let baseline = baseline.map(|baseline| if is_turned { block - baseline } else { baseline });
+        let above = baseline.unwrap_or(block + under) + over;
         Height { above, below: block + margin.block() - above }
     }
 
@@ -812,6 +812,21 @@ pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
         LineHeight::Number(factor) => snap(factor as f64 * style.font.font_size as f64),
         LineHeight::Px(px) => (px * 64.0).round() / 64.0,
     }
+}
+
+/// Whether letters may stand upright in a vertical line. Then all share the middle of the line and not its bottom.
+fn is_middled(style: &Computed) -> bool {
+    let text = &style.text;
+    matches!(text.writing_mode, WritingMode::VerticalRl | WritingMode::VerticalLr) && text.text_orientation != TextOrientation::Sideways
+}
+
+/// The measures of a font around the line that the letters share.
+fn middled(style: &Computed, mut metrics: Metrics) -> Metrics {
+    if is_middled(style) {
+        let sum = metrics.ascent + metrics.descent;
+        (metrics.ascent, metrics.descent) = (sum - (sum / 2.0).floor(), (sum / 2.0).floor());
+    }
+    metrics
 }
 
 fn is_clamped(style: &Computed) -> bool {

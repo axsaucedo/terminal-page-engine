@@ -74,6 +74,8 @@ def joined(words):
     """Pieces that touch are one, because a word can end in the source of the page where nothing is seen of it."""
     out = []
     for word in words:
+        if any(abs(old[0] - word[0]) < 0.02 and abs(old[1] - word[1]) < 0.02 for old in out[-2:]):
+            continue  # Chromium names the words of a line with dots at its end twice
         if word[2] and out and abs(out[-1][0] + out[-1][2] - word[0]) < 0.02 and abs(out[-1][1] - word[1]) < 0.02:
             out[-1] = [*out[-1][:2], out[-1][2] + word[2], *out[-1][3:]]
         elif word[2]:

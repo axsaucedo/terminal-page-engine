@@ -2,7 +2,7 @@
 
 use super::breaks::class;
 use super::font::{Faces, Fonts, Metrics};
-use crate::style::properties::{Computed, Font, FontCaps, FontKerning};
+use crate::style::properties::{Computed, Font, FontCaps, FontKerning, TextOrientation, WritingMode};
 
 /// The widths of the characters, and the fonts that stand in for those that lack some.
 #[derive(Default)]
@@ -29,9 +29,9 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
     if font.font_size == 0.0 {
         return out;
     }
-    let small = is_small(font).then(|| fonts.faces(&Font { font_size: font.font_size * SMALL, ..font.clone() }));
+    let small = is_small(font).then(|| fonts.faces(&Font { font_size: (font.font_size * SMALL).round(), ..font.clone() }));
     let usual = fonts.faces(font);
-    // One face at a time. What no face of the list has goes to the first one, and Core Text finds another font.
+    // One face at a time, and a space between small capitals alone, which Chromium does not kern with them. What no face of the list has goes to the first one, and Core Text finds another font.
     let face_of = |c: char| {
         let is_small = small.is_some() && is_made_small(font, c);
         let faces = if is_small { small.as_ref().unwrap_or(&usual) } else { &usual };
@@ -44,10 +44,10 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
             continue;
         }
         let face = face_of(text[from]);
-        let is_same = |c: char| !is_cut(c) && (matches!(class(c), b'M' | b'z' | b'm') || c == ' ' && !face.0 || face_of(c) == face);
+        let is_same = |c: char| !is_cut(c) && (matches!(class(c), b'M' | b'z' | b'm') || if face.0 { c != ' ' && text[from] != ' ' && face_of(c) == face } else { c == ' ' || face_of(c) == face });
         let to = from + 1 + text[from + 1..].iter().position(|c| !is_same(*c)).unwrap_or(text.len() - from - 1);
         let faces = if face.0 { small.as_ref().unwrap_or(&usual) } else { &usual };
-        piece(faces, face.1, &text[from..to], from, style, language, face.0, &mut out);
+        piece(fonts, faces, face.1, &text[from..to], from, style, language, face.0, &mut out);
         from = to;
     }
     let spaces = style.text.word_spacing.0.resolve(0.0) as f64;
@@ -66,6 +66,11 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
     out
 }
 
+fn is_upright(style: &Computed) -> bool {
+    let text = &style.text;
+    matches!(text.writing_mode, WritingMode::VerticalRl | WritingMode::VerticalLr) && text.text_orientation == TextOrientation::Upright
+}
+
 fn is_small(font: &Font) -> bool {
     !matches!(font.font_variant_caps, FontCaps::Normal | FontCaps::Unicase | FontCaps::TitlingCaps)
 }
@@ -73,13 +78,14 @@ fn is_small(font: &Font) -> bool {
 fn is_made_small(font: &Font, c: char) -> bool {
     match font.font_variant_caps {
         FontCaps::SmallCaps | FontCaps::PetiteCaps => c.is_lowercase(),
-        _ => c.is_alphanumeric(),
+        _ => true,
     }
 }
 
 /// A piece of the text in one face.
 #[allow(clippy::too_many_arguments)]
 fn piece(
+    fonts: &Fonts,
     faces: &Faces,
     face: usize,
     text: &[char],
@@ -112,11 +118,20 @@ fn piece(
         }
         let is_other = name != used.name;
         let metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
-        // Chromium sets an emoji as wide as its font is high, and Core Text a bit wider.
-        let emoji = name.contains("AppleColorEmoji").then(|| metrics.ascent.round());
+        // Chromium takes the emoji that are no part of the system font, and sets them as wide as that font is high.
+        let emoji = name.contains("AppleColorEmoji").then(|| fonts.emoji(used.size)).flatten();
+        let metrics = emoji.unwrap_or(metrics);
+        let emoji = emoji.map(|metrics| metrics.ascent);
+        let tracking = run.font.tracking(used.size);
+        let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
         for (i, (at, advance, alone)) in run.glyphs.iter().enumerate() {
             let place = places[*at];
-            out.widths[place] += if *advance > 0.0 { emoji.unwrap_or(*advance) } else { *advance };
+            out.widths[place] += if *advance > 0.0 { emoji.unwrap_or(*advance + tracking) } else { *advance };
+            // An upright letter is as long as its font is high. Those of East Asia are squares and stand upright anyway.
+            if let Some(height) = upright.filter(|_| *advance > 0.0 && !matches!(class(text[place - from]), b'i' | b'N' | b'J' | b'c' | b'o' | b'D' | b'q')) {
+                out.widths[place] = height;
+                continue;
+            }
             let pair = advance - alone;
             if emoji.is_some() || *advance == 0.0 || pair.abs() < 0.001 {
                 continue;

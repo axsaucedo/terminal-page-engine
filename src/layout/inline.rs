@@ -180,12 +180,9 @@ impl Content {
                 state.after_space = true;
                 continue;
             }
-            // A line break in the source between two characters of East Asia is no space.
-            let is_wide = |c: char| matches!(class(c), b'i' | b'N' | b'J' | b'c' | b'o' | b'D') && !c.is_ascii() && !matches!(c, '\u{AC00}'..='\u{D7A3}');
-            let is_between = has_newline
-                && (self.text.last() == Some(&'\u{200B}')
-                    || self.text.last().is_some_and(|c| is_wide(*c)) && chars.peek().is_some_and(|c| is_wide(*c)));
-            if !state.after_space && !is_between {
+            // A line break in the source after a place without width is no space. Chromium keeps the one between Chinese letters.
+            let is_dropped = has_newline && self.text.last() == Some(&'\u{200B}');
+            if !state.after_space && !is_dropped {
                 self.text.push(' ');
                 state.after_space = true;
             }
