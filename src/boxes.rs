@@ -45,7 +45,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
         let is_table = matches!(style.layout.display, Display::Table | Display::InlineTable);
         let client = match () {
             _ if is_window => view,
-            _ if b.is_inline => (0.0, 0.0),
+            _ if b.is_inline || element.name == n::BR => (0.0, 0.0),
             _ if is_table => (b.flat.width(), b.flat.height()),
             _ => {
                 let size = (b.flat.width() - side(b, 1) - side(b, 3), b.flat.height() - side(b, 0) - side(b, 2));
@@ -54,7 +54,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
         };
         let scroll = match () {
             _ if is_window && !(b.is_scroller && element.name == n::BODY) => page,
-            _ if b.is_inline => (0.0, 0.0),
+            _ if b.is_inline || element.name == n::BR => (0.0, 0.0),
             // Where borders collapse only those at the start are left out.
             _ if is_table && style.list.border_collapse == BorderCollapse::Collapse => {
                 let start = if style.text.direction == Direction::Rtl { 1 } else { 3 };
