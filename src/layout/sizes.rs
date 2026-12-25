@@ -296,7 +296,9 @@ impl Work<'_> {
                 row.clear([true, true]);
             }
         }
-        widest.max(if is_widest { row.most() } else { 0.0 })
+        // Chromium counts the marker of a list item that has no lines itself.
+        let marker = boxes.boxes[id].marker.map_or(0.0, |marker| self.width_of_lines(marker, block, true));
+        widest.max(marker).max(if is_widest { row.most() } else { 0.0 })
     }
 
     /// What a child adds to the width of its parent: its margin box. The two heights are that of the parent and what percentages are of.

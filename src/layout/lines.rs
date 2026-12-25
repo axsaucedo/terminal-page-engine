@@ -241,7 +241,9 @@ impl Work<'_> {
                 let (left, right) = beside.ends;
                 let room = right - left;
                 // Where not even one word fits, the line goes down to where the floats leave more room.
-                if line.width + indent > room.max(0.0) + 1.0 / 64.0
+                let is_line = line.pieces.iter().any(|piece| content.items[piece.item].part != Part::Chance);
+                if line.width + indent > room + 1.0 / 64.0
+                    && is_line
                     && beside.ends != ends
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -250,6 +252,9 @@ impl Work<'_> {
                     continue;
                 }
                 let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
+                if count == 0 {
+                    out.start = start;
+                }
                 let start = Axes::new(inner.origin.inline + start, inner.origin.block + top);
                 let before = (out.children.len(), out.waiting.len(), out.baselines, around.clone());
                 let height = self.put_line(id, &content, &measured, &line, (indent, room), start, inner, &mut around, &mut out);
@@ -454,10 +459,10 @@ impl Work<'_> {
                         let next = Place { item: index + 1, at: item.to };
                         point = Some(Stop { is_hyphen: point.is_some_and(|p| p.is_hyphen), ..stop(&line, item.to, next) });
                     }
-                    // Chromium looks at the end of an inline box only right after a text.
+                    // Chromium looks at the end of an inline box only right after a text or a box in the line.
                     let before = items[start.item..index].iter().rfind(|item| item.part != Part::Close);
                     let is_after_text = before.is_some_and(|item| {
-                        item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
+                        item.part == Part::Atomic || item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
                     });
                     if width - tail > room && widths[index] > 0.0 && is_after_text {
                         if tail > 0.0 && breaks.get(item.to) == Some(&true) {
@@ -480,7 +485,7 @@ impl Work<'_> {
                     (opened, tail, is_boxed, last_wraps) = (0, 0.0, true, true);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
-                Part::Break if width - tail > room && (is_boxed || best.is_some()) => end = if is_boxed { point } else { best },
+                Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
                     line.next = after_closes(items, &mut line.pieces, index + 1, widths);

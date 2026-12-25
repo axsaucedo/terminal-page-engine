@@ -362,11 +362,18 @@ impl Builder<'_> {
         let ascent = self.styles.fonts.metrics(&style.font).ascent as i32;
         let size = style.font.drawn_size();
         // A box of this width with this much before and after it.
-        let bullet = |work: &mut Self, natural: Natural, before: f32, after: f32| {
-            let mut own = Computed::child_of(&style, &work.first);
+        let spaced = |mut own: Computed, before: f32, after: f32| {
             let layout = Rc::make_mut(&mut own.layout);
             let sides = flow.edges(Sides { inline_start: before, inline_end: after, ..Sides::default() });
             [layout.margin_top, layout.margin_right, layout.margin_bottom, layout.margin_left] = sides.map(|side| Auto::Is(Length::Px(side)));
+            own
+        };
+        // Beside the item the space after it is that of the whole marker.
+        let mut gap = 0.0;
+        let mut bullet = |work: &mut Self, natural: Natural, before: f32, after: f32| {
+            let own = Computed::child_of(&style, &work.first);
+            let own = if is_inside { spaced(own, before, after) } else { own };
+            gap = after;
             let (width, height) = natural.size((0.0, 0.0));
             let natural = if flow.is_vertical() { Natural::new(height, width) } else { natural };
             vec![work.add(Rc::new(own), None, Kind::Replaced(natural))]
@@ -384,8 +391,8 @@ impl Builder<'_> {
             _ => match &style.list.list_style_type {
                 CounterStyle::None => return None,
                 CounterStyle::Name(name) if matches!(&**name, "disc" | "circle" | "square") => {
-                    let (width, away) = (((ascent * 2 / 3 + 1) / 2) as f32, (ascent * 2 / 3 + 8) as f32);
-                    let (before, after) = if is_inside { (-1.0, floor(size + 2.0)) } else { (0.0, away - width) };
+                    let (width, away) = (((ascent * 2 / 3 + 1) / 2 + 2) as f32, (ascent * 2 / 3 + 8) as f32);
+                    let (before, after) = if is_inside { (-1.0, floor(size)) } else { (0.0, away - width) };
                     // It lies on the line and is no reason to make that higher.
                     bullet(self, Natural::new(width, 1.0), before, after)
                 }
@@ -404,6 +411,7 @@ impl Builder<'_> {
         if parts.is_empty() {
             return None;
         }
+        let style = if gap > 0.0 && !is_inside { Rc::new(spaced((*style).clone(), 0.0, gap)) } else { style };
         let id = self.add(style, None, if is_inside { Kind::Inline } else { Kind::Lines });
         self.boxes[id].children = parts;
         if is_inside {

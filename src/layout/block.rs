@@ -48,6 +48,8 @@ pub struct Content {
     pub baselines: [Option<f32>; 2],
     /// How far its boxes in lines reach along them.
     pub wide: f32,
+    /// How far floats move its first line.
+    pub start: f32,
     /// The least height of the box around, whatever it asks for.
     pub least: f32,
 }
@@ -114,8 +116,9 @@ impl Work<'_> {
         if !ends_open && content.rise.is_some() {
             reach += content.open.sum();
         }
+        let flowing = reach;
         if chain.is_none() {
-            // A box that starts a formatting context holds its floats.
+            // A box that starts a formatting context holds its floats. Their margins below them cannot be scrolled to.
             reach = reach.max(self.floats.end());
         }
         let end = frame.margin.block_end;
@@ -160,7 +163,7 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            reach: edge.block_start + shift + reach,
+            reach: edge.block_start + shift + flowing,
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, edge.block_start + shift + content.block)),
             children: content.children,
             waiting,
@@ -181,6 +184,7 @@ impl Work<'_> {
             parent: inner.flow.mode,
         };
         let layout = self.lay(marker, &space);
+        let gap = self.frame(marker, &space).margin.inline_end;
         let own = layout.baselines[0].unwrap_or(0.0);
         let baselines = content.children.iter().enumerate().map(|(i, child)| {
             let is_flowing = !is_out_of_flow(self.style(child.id)) ;
@@ -207,9 +211,12 @@ impl Work<'_> {
             // Chromium lets no height go below that of the marker here.
             content.least = layout.size.block;
             content.block = content.block.max(layout.size.block);
-            content.rise.get_or_insert(content.open.sum());
+            if content.rise.is_none() {
+                content.rise = Some(std::mem::take(&mut content.open).sum());
+            }
         }
-        let offset = Axes::new(inner.origin.inline - layout.size.inline, inner.origin.block + top);
+        // It keeps away from the border of the item and not from its padding, and from floats before its line.
+        let offset = Axes::new(content.start - gap - layout.size.inline, inner.origin.block + top);
         content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
         content
     }
