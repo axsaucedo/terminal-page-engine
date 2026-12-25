@@ -11,17 +11,19 @@ random   random rules on random trees with a fixed seed, every value of every el
 The root of small pages is not displayed, so Chromium gives computed values and not the used ones that need layout. Our program answers the
 request of pages.py, and with "properties": [names as in CSS] each element has these instead of the 20.
 """
-import argparse, asyncio, collections, json, pathlib, random, sys, tempfile
+import argparse, asyncio, collections, json, pathlib, random, re, sys, tempfile
 
 import pages
 from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
 
 WRONG, COUNT = [], collections.Counter()
 READ = """names => {
-  const root = document.documentElement, read = e => { const c = getComputedStyle(e); return names.map(n => c.getPropertyValue(n)); };
-  const first = read(root);
+  const root = document.documentElement, read = e => { const c = getComputedStyle(e); return names.map(n => n == 'transform' ? e.computedStyleMap().get(n).toString() : c.getPropertyValue(n)); };
+  // Hiding the root keeps the values from being those of a layout. It changes a few, which are read before.
+  const early = names.map((n, i) => i).filter(i => /^(display|min-(width|height))$/.test(names[i])), all = [...document.querySelectorAll('*')];
+  const shown = all.map(e => { const v = read(e); return early.map(i => v[i]); });
   root.style.setProperty('display', 'none', 'important');
-  return [...document.querySelectorAll('*')].map(e => [e.localName, ...(e == root ? first : read(e))]);
+  return all.map((e, k) => { const v = read(e); early.forEach((i, j) => v[i] = shown[k][j]); return [e.localName, ...v]; });
 }"""
 REAL = """([props, old]) => {
   const all = [...document.querySelectorAll('*')], read = () => all.map(e => { const c = getComputedStyle(e); return props.map(p => c[p]); });
@@ -212,12 +214,15 @@ async def real(o):
     program.stop()
 
 
+SHOWN = 6
+
+
 def show_difference(name, names, theirs, ours, sources):
     """Every element and value is right, or the first ones that are not are named."""
     if not isinstance(ours, list) or [e.get("tag") for e in ours] != [t[0] for t in theirs]:
         return check(name, False, "other elements than Chromium, or no answer")
     off = [(i, t[0], n, v, e.get(n)) for i, (t, e) in enumerate(zip(theirs, ours)) for n, v in zip(names, t[1:]) if e.get(n) != v]
-    check(name, not off, f"{len(off)} values, " + "\n    ".join(f"element {i} <{t}> {n}: Chromium {v!r}, ours {w!r}" for i, t, n, v, w in off[:6]) + sources)
+    check(name, not off, f"{len(off)} values, " + "\n    ".join(f"element {i} <{t}> {n}: Chromium {v!r}, ours {w!r}" for i, t, n, v, w in off[:SHOWN]) + sources)
 
 
 async def small(o, folder):
@@ -255,7 +260,9 @@ async def small(o, folder):
             continue
         values = VALUES[name.split()[1]][1]
         for value, want, got in zip(values, right[-len(values):], (ours or [])[-len(values):] or [{}] * len(values)):
-            off = {n: (v, got.get(n)) for n, v in zip(names, want[1:]) if got.get(n) != v}
+            # The last digit of a mixed colour hangs on how Chromium rounds on the way there.
+            about = (lambda text: re.sub(r"\d*\.\d+", lambda m: f"{float(m[0]):.5g}", text or "")) if "color-mix" in value else str
+            off = {n: (v, got.get(n)) for n, v in zip(names, want[1:]) if about(v) != about(got.get(n))}
             check(f"{name}: {value}", not off, f"Chromium and ours: {off}")
     program.stop()
 
@@ -267,10 +274,14 @@ def main():
     ap.add_argument("--only", default="", help="real, part, values or random")
     ap.add_argument("--cases", type=int, default=150, help="how many random pages")
     ap.add_argument("--keep", type=pathlib.Path, help="write the pages here and keep them")
-    ap.add_argument("--all", action="store_true", help="also name what differs on pages that pass")
+    ap.add_argument("--all", action="store_true", help="name everything that differs, also on real pages that pass")
     o = ap.parse_args()
+    globals()["SHOWN"] = 1000 if o.all else 6
     o.wants = lambda kind: o.only in ("", kind)
-    o.longhands = lambda prop: [n for n in LISTED if n == prop or n.startswith(prop + "-")] or [prop]
+    parts = {"inset": ["top", "right", "bottom", "left"], "flex-flow": ["flex-direction", "flex-wrap"], "gap": ["row-gap", "column-gap"], "columns": ["column-width", "column-count"], "place-content": ["align-content", "justify-content"], "place-items": ["align-items", "justify-items"],
+        "grid-area": ["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"], "border-color": [f"border-{side}-color" for side in ("top", "right", "bottom", "left")], "border-style": [f"border-{side}-style" for side in ("top", "right", "bottom", "left")],
+        "border-radius": [f"border-{corner}-radius" for corner in ("top-left", "top-right", "bottom-right", "bottom-left")]}
+    o.longhands = lambda prop: parts.get(prop) or [n for n in LISTED if n == prop or n.startswith(prop + "-")] or [prop]
     if o.wants("real"):
         asyncio.run(real(o))
     (HERE / "tmp").mkdir(exist_ok=True)
