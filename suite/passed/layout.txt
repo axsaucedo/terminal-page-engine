@@ -4369,13 +4369,17 @@ css/css-grid/alignment/grid-row-axis-alignment-positioned-items-017.html#3
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-017.html#4
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-002.html#1
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-002.html#2
+css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-002.html#3
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-002.html#4
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-003.html#1
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-003.html#2
+css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-003.html#3
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-003.html#4
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-004.html#1
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-004.html#2
+css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-004.html#3
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-004.html#4
+css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-005.html#1
 css/css-grid/alignment/grid-row-axis-self-baseline-synthesized-005.html#2
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-001.html#1
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-001.html#2
@@ -4612,6 +4616,8 @@ css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#12
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#2
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#3
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#4
+css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#5
+css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#6
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#7
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#8
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html#9
