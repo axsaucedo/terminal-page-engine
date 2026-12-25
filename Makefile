@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup build test score accept compare lint count look
+.PHONY: help setup build test score accept compare lint count look stop-browsers
 
 # Every worktree shares the Python and the test data in the main checkout.
 MAIN := $(shell dirname "$$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -18,7 +18,7 @@ $(PY):
 	$(PY) -m playwright install chromium firefox
 
 build: ## build the program
-	@cargo build --release -j 2
+	@cargo build --release -j 1
 
 test: ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
 	@$(PY) suite/score.py test $(OPTIONS)
@@ -34,6 +34,9 @@ compare: ## name the boxes that differ from Chromium: PAGE=file or address, ENGI
 
 lint: ## fail if a forbidden dependency is used
 	@python3 -I suite/forbidden.py
+
+stop-browsers: ## stop the reference browsers now; they also stop after 20 minutes without use
+	@$(PY) suite/reference.py stop
 
 count: ## commits that touch the product, its checks, or records
 	@sh suite/count.sh | python3 -I suite/look.py table commits

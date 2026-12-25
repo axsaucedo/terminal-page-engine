@@ -5,6 +5,7 @@ The program is one long-running process, "PROGRAM serve ROOT". It reads one JSON
 A request it cannot answer gets {"error": "..."}. The other commands are run as a person types them: "PROGRAM text PAGE".
 """
 import asyncio, functools, http.server, json, os, pathlib, re, shlex, subprocess, sys, threading
+from reference import browser_async
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 # Every worktree shares the Python and the data in the main checkout.
@@ -124,11 +125,8 @@ def serve(folder):
 
 async def in_browser(engine, jobs, visit, css="", size=(800, 600), scripts=True):
     """Call visit(tab, job) for every job, two tabs at a time. The css is there before the page is. Nothing leaves this machine."""
-    from playwright.async_api import async_playwright
     results, queue = {}, list(jobs)[::-1]
-    async with async_playwright() as p:
-        browser = await getattr(p, engine).launch()
-
+    async with browser_async(engine) as browser:
         async def worker():
             context = await browser.new_context(viewport={"width": size[0], "height": size[1]}, java_script_enabled=scripts, service_workers="block")
             await context.route(re.compile(r"^(?!http://127\.0\.0\.1:|data:|blob:)"), lambda r: r.abort())
@@ -147,5 +145,4 @@ async def in_browser(engine, jobs, visit, css="", size=(800, 600), scripts=True)
                         print("no result:", job, str(error).splitlines()[0][:100], file=sys.stderr)
         await asyncio.gather(worker(), worker())
         version = browser.version
-        await browser.close()
     return results, version
