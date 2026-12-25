@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="875" height="338" viewBox="0 0 875 338"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="873" height="336" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="29" textLength="75.9" fill="#e6e6e6">make lint</text>
+<text x="32.9" y="29" textLength="505.8" fill="#e6e6e6">make -C page-engine lint</text>
 <text x="16.0" y="46" textLength="143.3" fill="#e6e6e6">nothing forbidden</text>
 <text x="16.0" y="63" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="63" textLength="84.3" fill="#e6e6e6">make count</text>
+<text x="32.9" y="63" textLength="514.2" fill="#e6e6e6">make -C page-engine count</text>
 <text x="16.0" y="80" textLength="8.4" fill="#a870ff">╭</text>
 <text x="32.9" y="80" textLength="8.4" fill="#9677ff">c</text>
 <text x="41.3" y="80" textLength="8.4" fill="#8d7aff">o</text>
@@ -24,11 +24,11 @@
 <text x="150.9" y="97" textLength="8.4" fill="#0faaff">│</text>
 <text x="16.0" y="114" textLength="8.4" fill="#9677ff">│</text>
 <text x="41.3" y="114" textLength="50.6" fill="#969696">checks</text>
-<text x="117.2" y="114" textLength="16.9" fill="#e6e6e6">89</text>
+<text x="117.2" y="114" textLength="16.9" fill="#e6e6e6">91</text>
 <text x="150.9" y="114" textLength="8.4" fill="#06aeff">│</text>
 <text x="16.0" y="131" textLength="8.4" fill="#8d7aff">│</text>
 <text x="41.3" y="131" textLength="59.0" fill="#969696">records</text>
-<text x="108.7" y="131" textLength="25.3" fill="#e6e6e6">120</text>
+<text x="108.7" y="131" textLength="25.3" fill="#e6e6e6">150</text>
 <text x="150.9" y="131" textLength="8.4" fill="#05affd">│</text>
 <text x="16.0" y="148" textLength="8.4" fill="#847eff">╰</text>
 <text x="24.4" y="148" textLength="8.4" fill="#7b81ff">─</text>
@@ -48,7 +48,7 @@
 <text x="142.4" y="148" textLength="8.4" fill="#05affd">─</text>
 <text x="150.9" y="148" textLength="8.4" fill="#12aaf6">╯</text>
 <text x="16.0" y="165" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="165" textLength="75.9" fill="#e6e6e6">make look</text>
+<text x="32.9" y="165" textLength="505.8" fill="#e6e6e6">make -C page-engine look</text>
 <text x="16.0" y="182" textLength="8.4" fill="#a870ff">╭</text>
 <text x="32.9" y="182" textLength="8.4" fill="#9677ff">p</text>
 <text x="41.3" y="182" textLength="8.4" fill="#8d7aff">a</text>
