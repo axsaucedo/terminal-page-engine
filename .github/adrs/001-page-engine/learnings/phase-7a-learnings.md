@@ -15,5 +15,6 @@
 - 2026-12-25: A br stays the end of a line among grid and flex items, although its computed display is block.
 - 2026-12-25: Without scripts Chromium takes a canvas for an ordinary box with a ratio, 0 by 0 at the start. The case "pictures" in `suite/grid.py` compares that with our picture and stays red. The layout set runs with scripts and wants a picture. An svg with a size agrees in both.
 - 2026-12-25: The size words min-content, max-content and fit-content for min-height count as nothing for a row, but the same words for min-width count for a column.
+- 2026-12-25: The merge with floats and lists met two functions named `settle` on Work. Each file adds methods to one type, so names have to be told apart across files.
 - 2026-12-25: With an aspect ratio on the grid Chromium seems to share out align-content twice: two empty rows of a 200 px square start at 25 and not at 50. We do not follow.
 - 2026-12-25: The line limit is 10,000,000 in Chromium and 10,000 here. The specification lets a program choose. The case "large line numbers" stays red, because the tracks between share out the rest of the width.
