@@ -1,0 +1,19 @@
+<!doctype html>
+<title>Areas</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px }
+  .page { display: grid; gap: 12px; grid-template: "head head" auto "side main" 1fr "foot foot" auto / 160px 1fr }
+  .page > * { border: 1px solid #a870ff; border-radius: 8px; padding: 10px }
+  header { grid-area: head } nav { grid-area: side } main { grid-area: main } footer { grid-area: foot }
+  h2 { margin: 0 0 8px; font-size: 20px }
+  .gallery { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) }
+  .gallery div { background: #eee; padding: 8px }
+  .gallery .wide { grid-column: span 2 }
+  @media (max-width: 600px) { .page { grid-template: "head" "main" "side" "foot" / 1fr } }
+</style>
+<div class="page">
+  <header>Header, over both columns</header>
+  <nav>Side bar, 160 pixels wide</nav>
+  <main><h2>Gallery</h2><div class="gallery"><div>One</div><div class="wide">Two takes two columns</div><div>Three</div><div>Four has more words and makes its row taller</div><div>Five</div><div>Six</div><div>Seven</div></div></main>
+  <footer>Footer, over both columns</footer>
+</div>

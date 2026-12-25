@@ -88,3 +88,61 @@ target/release/page-engine text .github/adrs/001-page-engine/research/spikes/rea
 
 - **Right:** the cells of a row stand on one line with a tab between them, so the table can be pasted into a sheet.
 - **Broken:** cells of one row on several lines, or a row that runs into the next one. Long rows wrap in a narrow pane, and that is only the terminal.
+
+### 4. See the layout of a whole report
+
+The page has a header, a side bar and three cards, on grid.
+
+```sh
+target/release/page-engine boxes .github/adrs/001-page-engine/research/spikes/real-pages/reports/report-review.html .box
+```
+
+![Outlines of the 38 boxes of a review report beside the same page in Chromium](docs/walkthrough/04-review.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.* The command prints the three cards in the middle.
+
+- **Right:** three boxes, 217.328125 wide, all at `y` 382.265625. In the picture every outline has its text or frame on the right.
+- **Broken:** cards below each other, or an outline with nothing in its place on the right.
+
+### 5. Grid: areas and a gallery
+
+A header and a footer over both columns, a side bar of a fixed width, and cards that fill the rest.
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/areas.html '.page > *' --width 700
+```
+
+![Outlines of a page with header, side bar, gallery and footer beside the same page in Chromium](docs/walkthrough/05-grid.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** `header` and `footer` are 652 wide, `nav` is 160 wide, and `nav` and `main` have the same `y` and height. In the picture card two takes two columns.
+- **Broken:** the side bar above the content, or two boxes that overlap.
+
+### 6. The same page on a narrow screen
+
+The style sheet has a rule for windows up to 600 pixels.
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/areas.html '.page > *' --width 400
+```
+
+![The same page at 400 pixels: header, gallery, side bar and footer below each other](docs/walkthrough/06-narrow.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 400 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** all four boxes are 352 wide, and `nav` now stands below `main`: 442 against 82.
+- **Broken:** `nav` is still 160 wide. Then the media rule is not followed.
+
+### 7. Flexbox
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/cards.html .card
+```
+
+![Outlines of three cards in a row beside the same page in Chromium](docs/walkthrough/07-flexbox.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 1000 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** three cards in one row, 236.5, 447 and 236.5 wide and all 184 high, although their texts differ in length.
+- **Broken:** cards of different heights, or a middle card as narrow as the others.
