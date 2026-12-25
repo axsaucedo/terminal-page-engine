@@ -382,7 +382,7 @@ Write `$HOME` after `PAGE=` and not `~`, which the shell leaves as it is there. 
 - **Two kinds of grid:** subgrid, and masonry, which the standard calls grid lanes.
 - **Text:** automatic hyphens, columns, `::first-letter` and `::first-line`, line breaks inside Thai words, and the order of words in right-to-left lines.
 - **Styles:** `@container`, `@scope`, animations and `zoom`.
-- **Left out on purpose:** scripts, cookies, logins, sending forms, video. A page that builds itself with scripts stays empty or half empty.
+- **Left out on purpose:** scripts, cookies, logins, sending forms, video. A page that builds itself with scripts stays empty or half empty, and the program does not say why. `text` shows only the words in the HTML, often just a line that asks you to turn on scripts.
 - `text` prints the words of a link and not its address.
 - `compare` always uses a window of 1000 by 800. The pictures at 700 and 400 pixels were judged by eye.
 - It runs on macOS only, because it uses its fonts.
