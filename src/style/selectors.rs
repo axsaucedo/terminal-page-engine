@@ -254,6 +254,14 @@ impl<'a> Facts<'a> {
         false
     }
 
+    /// A select that shows one option and opens a list for the others.
+    pub fn is_drop_down(&self, node: NodeId) -> bool {
+        let word = |name: &str| self.tree.names.find(name).and_then(|name| self.tree.attr(node, name));
+        self.is_html(node, n::SELECT)
+            && word("multiple").is_none()
+            && word("size").and_then(|size| size.trim().parse::<u32>().ok()).unwrap_or(0) <= 1
+    }
+
     /// The options of a list, and which of them are chosen from the start.
     fn is_selected(&self, option: NodeId) -> bool {
         let Some(select) = self.above(option).find(|node| self.is_html(*node, n::SELECT)) else {
@@ -267,8 +275,7 @@ impl<'a> Facts<'a> {
         if let Some(last) = options().filter(|node| self.has_attr(*node, n::SELECTED)).last() {
             return last == option;
         }
-        let shows_one = word("size").and_then(|size| size.trim().parse::<u32>().ok()).unwrap_or(0) <= 1;
-        shows_one && options().find(|node| !self.is_disabled(*node)) == Some(option)
+        self.is_drop_down(select) && options().find(|node| !self.is_disabled(*node)) == Some(option)
     }
 
     fn is_checked(&self, node: NodeId) -> bool {

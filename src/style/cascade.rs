@@ -5,8 +5,8 @@ use super::declarations::{self, Declaration, Names, Target, Value, Wide};
 use super::font::Fonts;
 use super::hints;
 use super::properties::{
-    Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, Overflow, Position, Prop, Px,
-    TextAlign, WritingMode, font_size, word_size,
+    Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, LineHeight, Overflow,
+    Position, Prop, Px, TextAlign, TextWrapMode, WhiteSpaceCollapse, WritingMode, font_size, word_size,
 };
 use super::selectors::{Facts, Key, Namespaces, Parser, Pseudo, Selector};
 use super::syntax::{Cursor, Item, Range, Sheet, Token};
@@ -524,6 +524,7 @@ impl Rules<'_> {
         let mut texts: HashMap<(bool, String), usize> = HashMap::new();
         // Elements with the same parent style and the same rules have the same style.
         let mut shared: HashMap<(usize, n::Name, Vec<u32>), Rc<Computed>> = HashMap::new();
+        let mut lists: HashMap<NodeId, Rc<Computed>> = HashMap::new();
         let mut root_font: Option<Rc<Font>> = None;
         let first = self.first.clone();
         for node in tree.descendants(DOCUMENT) {
@@ -573,6 +574,13 @@ impl Rules<'_> {
 
             let parent = self.facts.parent(node).and_then(|parent| styles.get(parent)).cloned();
             let above = parent.as_ref().unwrap_or(&first);
+            // What stands in a select is drawn in a list of its own, and takes its style from there.
+            let is_in_select =
+                self.facts.parent(node).filter(|up| tree.element(*up).is_some_and(|e| e.name == n::SELECT));
+            let above = match is_in_select {
+                Some(select) => &*lists.entry(select).or_insert_with(|| Rc::new(self.list_of(above))),
+                None => above,
+            };
             let (own, others): (Vec<u32>, Vec<u32>) = matched.into_iter().partition(|i| self.pseudo(*i).is_none());
             let mut key = own.clone();
             key.extend([u32::MAX, hint.map_or(u32::MAX, |i| i as u32), inline.map_or(u32::MAX, |i| i as u32)]);
@@ -617,6 +625,18 @@ impl Rules<'_> {
             styles.elements[node.index()] = Some(style);
         }
         (styles, self.warnings)
+    }
+
+    /// The style of the box between a select and its options.
+    fn list_of(&self, select: &Computed) -> Computed {
+        let mut style = Computed::child_of(select, &self.first);
+        let layout = Rc::make_mut(&mut style.layout);
+        layout.outer_mode = select.text.writing_mode;
+        layout.is_hidden = select.layout.is_hidden;
+        layout.display = Display::Contents;
+        let text = Rc::make_mut(&mut style.text);
+        (text.white_space_collapse, text.text_wrap_mode) = (WhiteSpaceCollapse::Collapse, TextWrapMode::Wrap);
+        style
     }
 
     fn pseudo(&self, rule: u32) -> Option<Pseudo> {
@@ -937,8 +957,24 @@ impl Rules<'_> {
             if own == Display::Contents && pseudo.is_none() && (is_root || is_without_box(self.facts, node)) {
                 layout.display = if is_root { Display::Block } else { Display::None };
             }
-            if is_away || layout.float != Float::None || is_root || parent.layout.blockifies {
+            let is_legend = pseudo.is_none() && self.facts.tree.element(node).is_some_and(|e| e.name == n::LEGEND);
+            if is_away || layout.float != Float::None || is_root || parent.layout.blockifies || is_legend {
                 layout.display = as_block(layout.display);
+            }
+            if pseudo.is_none() && !style.extra.appearance.has("none") && is_control(self.facts, node) {
+                layout.display = as_control(layout.display);
+                if self.facts.is_drop_down(node) {
+                    Rc::make_mut(&mut style.font).line_height = LineHeight::Normal;
+                }
+            }
+            // The parts of a table run as the table does, whatever they say.
+            use Display::*;
+            if matches!(
+                layout.display,
+                TableRow | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableColumn | TableColumnGroup
+            ) && style.text.writing_mode != outer_mode(parent)
+            {
+                Rc::make_mut(&mut style.text).writing_mode = outer_mode(parent);
             }
             // The old way to cut a text after some lines makes a box of its own kind.
             if layout.display == Display::WebkitBox
@@ -957,7 +993,6 @@ impl Rules<'_> {
             layout.is_item =
                 (parent.layout.blockifies || is_in_math) && !is_away && !layout.is_hidden && own != Display::Contents;
             let is_math = self.facts.tree.element(node).is_some_and(|e| e.ns == Ns::Math);
-            use Display::*;
             match layout.display {
                 Math if !is_math => layout.display = Inline,
                 BlockMath if !is_math => layout.display = Block,
@@ -968,6 +1003,11 @@ impl Rules<'_> {
                 Flex | InlineFlex | Grid | InlineGrid => true,
                 _ => false,
             };
+            if layout.overflow_x == Overflow::Visible
+                && self.facts.tree.element(node).is_some_and(|e| e.name == n::TEXTAREA && pseudo.is_none())
+            {
+                layout.overflow_x = Overflow::Auto;
+            }
             // A box that scrolls in one direction cannot let the other one spill.
             let scrolls = |overflow: Overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
             let (x, y) = (layout.overflow_x, layout.overflow_y);
@@ -1065,6 +1105,28 @@ fn is_without_box(facts: &Facts, node: NodeId) -> bool {
                         | n::PROGRESS
                 ))
     })
+}
+
+/// Form controls, which are drawn as a whole.
+fn is_control(facts: &Facts, node: NodeId) -> bool {
+    facts.tree.element(node).is_some_and(|e| {
+        e.ns == Ns::Html
+            && (matches!(e.name, n::BUTTON | n::SELECT | n::TEXTAREA | n::PROGRESS)
+                || (e.name == n::INPUT
+                    && !facts.tree.attr(node, n::TYPE).is_some_and(|kind| kind.eq_ignore_ascii_case("image")))
+                || facts.tree.names.text(e.name) == "meter")
+    })
+}
+
+/// A control is never a line of text, a table or a list item.
+fn as_control(display: Display) -> Display {
+    use Display::*;
+    match display {
+        Table | ListItem => Block,
+        Inline | InlineTable | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableRow | TableCell
+        | TableColumn | TableColumnGroup | TableCaption => InlineBlock,
+        display => display,
+    }
 }
 
 fn as_block(display: Display) -> Display {
