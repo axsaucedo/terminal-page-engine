@@ -94,6 +94,9 @@ impl Floats {
         let beside = self.all.iter().filter(|area| area.bottom > top && area.top <= top);
         let mut room = beside.fold((NOWHERE, f32::INFINITY), narrow);
         let first = room;
+        if room.0 > room.1 {
+            return true;
+        }
         let mut is_kept = false;
         for area in self.all.iter().filter(|area| area.top > top && area.edge.is_finite()) {
             let (left, right) = if area.is_left { (area.back, area.edge) } else { (area.edge, area.back) };
