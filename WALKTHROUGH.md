@@ -274,3 +274,81 @@ target/release/page-engine --help
 
 - **Right:** it says that the view in the pane comes later, and exits with 2.
 - **Broken:** it hangs or leaves the terminal in a strange state.
+
+### 16. The look, the borrowing rule and the count
+
+These need only `python3`.
+
+```sh
+make lint
+make count
+make look
+```
+
+![No forbidden dependency, the commits by kind, and the colours of the project](docs/walkthrough/16-look.svg)
+
+*A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** `nothing forbidden`, and at the end `the look is right`. The numbers of commits grow with the run.
+- **Broken:** a name from `FORBIDDEN.md`, or a line about a colour that is not ours. Only you can judge whether it looks good in your pane.
+
+### 17. Compare a page with Chromium
+
+From here on you need the links from "Set up". This opens the same bytes in Chromium and in our engine and names every box that differs by more than 2 pixels. The first run starts a browser that nobody sees.
+
+```sh
+make compare PAGE=https://sqlite.org/lang_select.html
+make compare PAGE=.github/adrs/001-page-engine/research/spikes/real-pages/reports/report-review.html ALL=1
+```
+
+![Every box of the live SQLite page and of the review report equals Chromium](docs/walkthrough/17-compare.svg)
+
+*A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** `every box right`. The page is live, so the number of boxes may change. It takes about 10 seconds, less the second time, because the page is saved in `tmp/saved`.
+- **Broken:** a list of boxes with what is wrong, such as `height +18`. Boxes that are only a part of a line of text are not counted.
+
+### 18. The same question to Firefox
+
+How hard is it to equal Chromium? Firefox does not on this page.
+
+```sh
+make compare PAGE=https://sqlite.org/lang_select.html ENGINE=firefox
+```
+
+![Firefox differs from Chromium in 122 of 298 boxes of the same page](docs/walkthrough/18-firefox.svg)
+
+*A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** a list of boxes, worst first, and a last line with the count: 176 of 298 here. Mostly the lines have another height. `ALL=1` prints the whole list.
+- **Broken:** no list at all. That means that the command compares Chromium with itself.
+
+### 19. Run the checks of the parser
+
+8,797 published cases and the trees of real pages, in about 20 seconds.
+
+```sh
+make test SETS=tokens,tree
+```
+
+![The tokenizer passes 6,817 of 6,824 cases and the tree builder 1,963 of 1,973](docs/walkthrough/19-test.svg)
+
+*A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** three lines that start with `right`, and `nothing is lost`.
+- **Broken:** a line that starts with `wrong`, or a list of names under `lost`.
+
+### 20. The score of the layout
+
+8,435 published layout checks. `make score` counts and does not fail.
+
+```sh
+make score SETS=tokens,tree,url,layout
+```
+
+![The counts of all sets, layout at 7,810 of 8,435, and 23 checks that are lost](docs/walkthrough/20-score.svg)
+
+*A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** the total of the layout is far above the floors printed below it. Version 1 needs 7,182 together with the held files, which only the run itself counts. The 23 lost checks are known: they passed by chance before, or belong to masonry. `make score SETS=layout ALL=1` names all of them.
+- **Broken:** a total below the one in the picture, or more lost checks than in `STATUS.md` and `DECISIONS.md`.
