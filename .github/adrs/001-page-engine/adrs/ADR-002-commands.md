@@ -48,6 +48,8 @@ Status: accepted on 2026-12-24.
 
 ## The pane
 
+**This part is designed and not built.** `page-engine PAGE` in a terminal says so and ends with exit 2.
+
 The page is drawn into strips 8 rows high. Each goes out once as a file, and placeholder characters say where it is. The program asks the terminal first. Without pictures it shows the text view with the same keys.
 
 Keys: `j` `k` and arrows by line, space and `b` by page, `g` `G` to the ends, `/` `n` `N` to search, `f` to put a letter on each link and follow it, `H` back to the page before and its scroll position, `q` quit. A link that cannot be opened, such as `mailto:`, or a load that fails, says so in the status line and the page stays. A change of size lays the page out again and keeps the first visible element in place.
