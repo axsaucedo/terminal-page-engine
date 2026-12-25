@@ -4,7 +4,7 @@ use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Overflow, Size};
+use crate::style::properties::{BoxSizing, Computed, Overflow, Px, Size};
 use crate::style::values::{Length, snap};
 
 /// What a width of auto means.
@@ -75,7 +75,8 @@ impl Work<'_> {
     fn ratio(&self, id: BoxId) -> Option<Ratio> {
         let boxed = &self.boxes.boxes[id];
         let layout = &boxed.style.layout;
-        let natural = if let Kind::Replaced(size) = boxed.kind { size } else { None };
+        let is_free = self.contained(id) == Axes::default();
+        let natural = if let Kind::Replaced(size) = boxed.kind { size.filter(|_| is_free) } else { None };
         let (asked, has_auto) = (&layout.aspect_ratio.ratio, layout.aspect_ratio.has_auto);
         let (width, height) = natural.filter(|_| has_auto).or(*asked)?;
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -93,11 +94,16 @@ impl Work<'_> {
         Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
     }
 
-    /// Whether the content counts nothing for the size, in each axis.
-    pub fn is_contained(&self, id: BoxId) -> Axes<bool> {
-        let contain = &self.style(id).paint.contain;
-        let is_all = contain.has("size") || contain.has("strict");
-        Axes::new(is_all || contain.has("inline-size"), is_all)
+    /// The size that stands for the content where the content itself counts nothing, in each axis.
+    pub fn contained(&self, id: BoxId) -> Axes<Option<f32>> {
+        let style = self.style(id);
+        let (contain, layout) = (&style.paint.contain, &style.layout);
+        let is_all = contain.has("size") || contain.has("strict") || layout.container_type.has("size");
+        let is_inline = is_all || contain.has("inline-size") || layout.container_type.has("inline-size");
+        let size = Axes::new(layout.contain_intrinsic_width, layout.contain_intrinsic_height)
+            .turned(Flow::of(style).is_vertical());
+        let known = |size: Option<Px>| snap(size.map_or(0.0, |Px(px)| px) as f64);
+        Axes::new(is_inline.then(|| known(size.inline)), is_all.then(|| known(size.block)))
     }
 
     /// The width of the border box.
@@ -184,8 +190,9 @@ impl Work<'_> {
         let outer = |length: f32| {
             if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
         };
-        let content = if self.is_contained(id).block { content.map(|_| edge) } else { content };
-        let natural = self.natural(id).map(|natural| natural.block + edge);
+        let contained = self.contained(id).block.map(|size| size + edge);
+        let content = content.map(|content| contained.unwrap_or(content));
+        let natural = self.natural(id).filter(|_| contained.is_none()).map(|natural| natural.block + edge);
         let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
         let word = |size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
@@ -247,8 +254,8 @@ impl Work<'_> {
     /// The width of the border box that the content asks for: without any break if it is the widest, else with every break.
     fn content_size(&mut self, id: BoxId, space: &Space, frame: &Frame, is_widest: bool) -> f32 {
         let edge = frame.edge.inline();
-        if self.is_contained(id).inline {
-            return edge;
+        if let Some(size) = self.contained(id).inline {
+            return size + edge;
         }
         if let Some(natural) = self.natural(id) {
             return natural.inline + edge;

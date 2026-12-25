@@ -97,7 +97,7 @@ impl Work<'_> {
         }
         let end = frame.margin.block_end;
         let given = open.unwrap_or_default();
-        let mut natural = if self.is_contained(id).block { 0.0 } else { reach.max(0.0) } + edge.block();
+        let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block();
         if let Some(room) = filling {
             let rise = if starts_open { content.rise.unwrap_or(content.open.sum()) } else { given.sum() };
             let margins = if open.is_none() {
@@ -302,6 +302,7 @@ impl Work<'_> {
             || scrolls(style)
             || around.is_some_and(|around| around.text.writing_mode != style.text.writing_mode)
             || ["layout", "paint", "content", "strict"].into_iter().any(contains)
+            || *style.layout.container_type.0 != *"normal"
             || style.flex.align_content.word != AlignWord::Normal
             || style.flex.column_count != properties::Auto::Auto
             || style.flex.column_width != properties::Auto::Auto
