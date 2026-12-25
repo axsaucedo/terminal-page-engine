@@ -34,6 +34,7 @@ DOCUMENT = """<!doctype html><title>Blocks</title><style>
 <section class=side id=three><div></div><div></div><div class=square></div></section>
 <section class=rtl><div></div><div style="margin: 0 10px"></div><div style="margin: 0 auto"></div></section>
 <section style="height: 200px; box-sizing: border-box"><div class=part></div><div class=part style="max-height: 20px"></div><div class=none><p></p></div></section>
+<section><a><b><div style="height: 10px; width: 50px"></div><div style="height: 12px"></div></b></a><div style="display: contents"><p></p></div></section>
 <blockquote><ul style="list-style: none"><li><div style="height: 9px"></div></li><li style="height: 11px"></li></ul></blockquote></main><footer style="height: 7px"></footer></body>"""
 
 
@@ -131,9 +132,9 @@ def command(o, folder, right):
     box = lambda b: {"x": b["rectX"], "y": b["rectY"], "width": b["rectWidth"], "height": b["rectHeight"]} if b["drawn"] else None
     near = lambda a, b: a == b or a and b and all(abs(a[k] - b[k]) < 0.02 for k in b)
     check(CHROMIUM, "command: the boxes of the document", len(got) == len(right) and all(g["tag"] == b["tag"] and near(g["box"], box(b)) for g, b in zip(got, right)), err)
-    code, out, _ = run("boxes", page, "section, #one, .side div")
+    code, out, _ = run("boxes", page, ".side div, #two, #three, #one, section#two")
     lines, got = out.splitlines(), json.loads(out)
-    check(RULE, "command: a list of selectors gives each match once, in document order", code == 0 and [g["id"] for g in got] == ["one", "two", "three", "", "", "", "", ""] and got[0]["class"] == "first one", out)
+    check(RULE, "command: a list of selectors gives each match once, in document order", code == 0 and [g["id"] for g in got] == ["one", "two", "three", "", "", ""] and got[0]["class"] == "first one", out)
     check(RULE, "command: one object on each line", len(lines) == len(got) + 2 and lines[0] == "[" and lines[-1] == "]" and json.loads(lines[1].rstrip(",")) == got[0], out)
     check(RULE, "command: the keys", all(list(g) == ["tag", "id", "class", "text", "box"] for g in got), got[0])
     check(RULE, "command: no box is null", run("boxes", page, ".none")[:2] == (0, '[\n{"tag": "div", "id": "", "class": "none", "text": "", "box": null}\n]\n'), run("boxes", page, ".none"))

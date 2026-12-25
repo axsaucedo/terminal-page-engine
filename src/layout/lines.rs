@@ -22,6 +22,9 @@ impl Work<'_> {
         self.put(id, inner, &mut line, &mut out);
         let open = open.unwrap_or_default();
         if !line.is_there {
+            // Nothing is on the line, and what is empty in it has no height either.
+            let layouts = out.children.iter_mut().filter_map(|child| Rc::get_mut(&mut child.layout));
+            layouts.for_each(|layout| layout.size.block = 0.0);
             return Content { open, ..out };
         }
         let style = self.style(id);

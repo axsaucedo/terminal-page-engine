@@ -296,6 +296,8 @@ pub struct Found {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    /// Left and top of its first piece.
+    pub start: (f32, f32),
     /// Top, right, bottom and left, as for the next two.
     pub border: [f32; 4],
     pub padding: [f32; 4],
@@ -308,33 +310,50 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Vec<O
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
         Some(old) => {
-            let (right, bottom) =
-                ((old.x + old.width).max(new.x + new.width), (old.y + old.height).max(new.y + new.height));
+            let right = (old.x + old.width).max(new.x + new.width);
+            let bottom = (old.y + old.height).max(new.y + new.height);
             (old.x, old.y) = (old.x.min(new.x), old.y.min(new.y));
             (old.width, old.height) = (right - old.x, bottom - old.y);
         }
         empty => *empty = Some(new),
     };
-    let mut open = vec![(window, flow, (0.0, 0.0))];
-    while let Some((parent, flow, (left, top))) = open.pop() {
-        let around = flow.size(parent.size);
-        for child in &parent.children {
-            let boxed = &boxes.boxes[child.id];
-            let own = Flow::of(&boxed.style);
-            let (width, height) = own.size(child.layout.size);
-            let (x, y) = flow.place(child.offset, (width, height), around);
-            let (x, y) = (left + x, top + y);
-            let is_inline = boxed.kind == Kind::Inline;
-            let Layout { border, padding, .. } = *child.layout;
-            let found = Found { x, y, width, height, border, padding, margin: child.margin, is_inline };
-            for node in &boxed.inside {
-                join(*node, Found { is_inline: true, ..found.clone() });
+    // In the order of the page, because the first piece of an inline element is the one that has its place.
+    let mut open: Vec<_> = window.children.iter().rev().map(|child| (child, window, flow, (0.0, 0.0))).collect();
+    while let Some((child, parent, flow, (left, top))) = open.pop() {
+        let boxed = &boxes.boxes[child.id];
+        let own = Flow::of(&boxed.style);
+        let (size, around) = (own.size(child.layout.size), flow.size(parent.size));
+        let (x, y) = flow.place(child.offset, size, around);
+        let start = (left + x, top + y);
+        let Layout { border, padding, .. } = *child.layout;
+        let is_inline = boxed.kind == Kind::Inline;
+        let found = Found {
+            x: start.0,
+            y: start.1,
+            width: size.0,
+            height: size.1,
+            start,
+            border,
+            padding,
+            margin: child.margin,
+            is_inline,
+        };
+        for node in &boxed.inside {
+            // An inline element reaches from side to side where a block breaks it.
+            let edge = |side: usize| parent.border[side] + parent.padding[side];
+            let mut piece = Found { is_inline: true, ..found.clone() };
+            if flow.is_vertical() {
+                (piece.y, piece.height) = (top + edge(0), around.1 - edge(0) - edge(2));
+            } else {
+                (piece.x, piece.width) = (left + edge(3), around.0 - edge(1) - edge(3));
             }
-            if let Some(node) = boxed.node {
-                join(node, found);
-            }
-            open.push((&child.layout, own, (x, y)));
+            piece.start = (piece.x, piece.y);
+            join(*node, piece);
         }
+        if let Some(node) = boxed.node {
+            join(node, found);
+        }
+        open.extend(child.layout.children.iter().rev().map(|inner| (inner, &*child.layout, own, start)));
     }
     out
 }

@@ -35,8 +35,8 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         for (name, value) in [
             ("offsetLeft", left),
             ("offsetTop", top),
-            ("offsetWidth", b.width),
-            ("offsetHeight", b.height),
+            ("offsetWidth", if element.name == n::BR { 0.0 } else { b.width }),
+            ("offsetHeight", if element.name == n::BR { 0.0 } else { b.height }),
             ("clientLeft", client_left),
             ("clientTop", client_top),
             ("clientWidth", client.0),
@@ -74,9 +74,10 @@ fn pixels(value: f32) -> String {
 fn offset(tree: &Tree, styles: &Styles, found: &[Option<Found>], node: NodeId, b: &Found) -> (f32, f32) {
     let is = |node: NodeId, names: &[n::Name]| tree.element(node).is_some_and(|e| names.contains(&e.name));
     let Some(own) = styles.get(node) else { return (0.0, 0.0) };
-    if is(node, &[n::BODY]) {
+    if is(node, &[n::BODY, n::BR]) {
         return (0.0, 0.0);
     }
+    let (x, y) = b.start;
     let mut parent = tree[node].parent;
     let mut is_away_from_root = is_away(own);
     while let Some(at) = parent {
@@ -90,14 +91,14 @@ fn offset(tree: &Tree, styles: &Styles, found: &[Option<Found>], node: NodeId, b
         if is_body && !is_holder {
             // An old habit of browsers: from the element html, unless the box is placed in the window itself.
             let root = parent.and_then(|root| found[root.index()].as_ref()).filter(|_| !is_away_from_root);
-            return root.map_or((b.x, b.y), |root| (b.x - root.x, b.y - root.y));
+            return root.map_or((x, y), |root| (x - root.x, y - root.y));
         }
         is_away_from_root |= is_away(style);
         if is_holder {
-            return (b.x - place.x - place.border[3], b.y - place.y - place.border[0]);
+            return (x - place.x - place.border[3], y - place.y - place.border[0]);
         }
     }
-    (b.x, b.y)
+    (x, y)
 }
 
 /// Whether absolute boxes in it are placed from this box.

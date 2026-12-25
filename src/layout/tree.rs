@@ -46,7 +46,18 @@ pub struct BoxTree {
 pub const MOST_BOXES: usize = 5_000_000;
 
 pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
-    let mut builder = Builder { tree, styles, first: Computed::first(), boxes: Vec::new(), scrolled_by_window: None };
+    let mut first = Computed::first();
+    // A border is 3 pixels wide before it has a style, and a box without an element has none.
+    let border = Rc::make_mut(&mut first.border);
+    for width in [
+        &mut border.border_top_width,
+        &mut border.border_right_width,
+        &mut border.border_bottom_width,
+        &mut border.border_left_width,
+    ] {
+        width.0 = 0.0;
+    }
+    let mut builder = Builder { tree, styles, first, boxes: Vec::new(), scrolled_by_window: None };
     let root = tree.children(DOCUMENT).find(|node| tree.element(*node).is_some());
     let style = root.and_then(|root| styles.get(root)).filter(|style| style.layout.display != Display::None);
     let root = style.map(|style| {
