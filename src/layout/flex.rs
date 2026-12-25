@@ -220,7 +220,7 @@ impl Work<'_> {
                 AlignWord::SpaceAround | AlignWord::SpaceEvenly => Edge::Center,
                 word => c.edge(word, c.flow, true).unwrap_or_default(),
             };
-            let align = c.edge(self.aligned(id, &c).word, own, false).unwrap_or_default();
+            let align = c.edge(self.item_align(id, &c).word, own, false).unwrap_or_default();
             let edge = Axes::new(justify.flipped(c.flipped.inline), align.flipped(c.flipped.block));
             let at = Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)).turned(!c.is_row);
             out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row) });
@@ -229,7 +229,7 @@ impl Work<'_> {
     }
 
     /// What align-self says of an item, or align-items of the container.
-    fn aligned(&self, id: BoxId, c: &Container) -> Align {
+    fn item_align(&self, id: BoxId, c: &Container) -> Align {
         let own = self.style(id).flex.align_self;
         if own.word == AlignWord::Auto { c.style.flex.align_items } else { own }
     }
@@ -303,7 +303,7 @@ impl Work<'_> {
         let is_auto = [&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left].map(|m| *m == Auto::Auto);
         let auto = c.sides(c.flow.sides(is_auto));
         let margin = c.sides(c.flow.sides(own.edges(frame.margin)));
-        let align = self.aligned(id, c);
+        let align = self.item_align(id, c);
         let sizes = asked(style).turned(!is_along);
         let [main_size, main_least, main_most] = sizes.inline;
         let [cross_size, cross_least, cross_most] = sizes.block;
