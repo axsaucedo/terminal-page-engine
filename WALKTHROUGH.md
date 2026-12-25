@@ -146,3 +146,61 @@ target/release/page-engine boxes docs/walkthrough/pages/cards.html .card
 
 - **Right:** three cards in one row, 236.5, 447 and 236.5 wide and all 184 high, although their texts differ in length.
 - **Broken:** cards of different heights, or a middle card as narrow as the others.
+
+### 8. Tables
+
+Cells over two rows and two columns, shared borders, and columns that take their width from the words.
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/table.html th --width 700
+```
+
+![Outlines of a table with merged cells beside the same table in Chromium](docs/walkthrough/08-table.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.* Rows are boxes too, so a line also runs through the cells that cover two rows.
+
+- **Right:** `Project` is 74 high, two rows of 37. `Checks` is 133.25 wide, which is `Right` and `Wrong` together.
+- **Broken:** columns of equal width, or a sum that does not fit.
+
+### 9. Floats, lists and text from the style sheet
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/article.html 'aside, .drop' --width 700
+```
+
+![Outlines of an article with a floating box, a large first letter and a nested list beside the same page in Chromium](docs/walkthrough/09-floats.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** `aside` ends at 676, the right edge of the text: 434 and 242. The paragraph in the picture is seven lines high, because the lines beside the floats are shorter.
+- **Broken:** a paragraph that starts below the floating box, or a footer that overlaps it.
+
+### 10. Form controls
+
+They have the size Chromium gives them. You cannot type into them.
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/form.html 'input, select, button' --width 700
+```
+
+![Outlines of text fields, a list, check boxes, buttons and a progress bar beside the same form in Chromium](docs/walkthrough/10-form.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** the first field is 153 by 21, and check boxes and radio buttons are 13 by 13.
+- **Broken:** controls of width 0, or a button as wide as the page.
+
+### 11. Web fonts
+
+The test font Ahem draws each letter as a square. So a word of five letters at 40 pixels must be 200 wide, and you can check that in your head.
+
+```sh
+target/release/page-engine boxes docs/walkthrough/pages/font.html span
+```
+
+![Outlines of the same word in the web font and in Helvetica beside the page in Chromium](docs/walkthrough/11-font.png)
+
+*Left: the real numbers of `page-engine boxes PAGE '*'` at 700 pixels, drawn as outlines by `docs/walkthrough/render.py`. The engine does not paint yet. Right: Chromium's screenshot of the same page at the same width.*
+
+- **Right:** the first box is exactly 200 by 40. The second has the same word in Helvetica and is 115.59375 wide.
+- **Broken:** both boxes equally wide. Then the font file is not used.
