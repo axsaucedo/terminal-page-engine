@@ -132,14 +132,25 @@ VALUES = {
 VALUES = {prop: entry for prop, entry in VALUES.items() if entry[1]}
 
 
-def random_page(rng):
-    """A random tree and random rules, most of which match something."""
+OLD_TAGS = "div p h1 h3 section center blockquote ul li pre button input select hr fieldset table table tbody thead tr td td th caption img span".split()
+
+
+def random_page(rng, is_old=False):
+    """A random tree and random rules, most of which match something. An old page has tables, controls and align, and may have no doctype."""
     pick = lambda *of: rng.choice(of)
-    tags, words = ["div", "p", "span", "b", "ul", "li", "h2", "pre", "code", "a", "small", "td"], "abcdef"
+    tags, words = OLD_TAGS if is_old else ["div", "p", "span", "b", "ul", "li", "h2", "pre", "code", "a", "small", "td"], "abcdef"
 
     def tree(depth):
         tag = rng.choice(tags)
-        attrs = "".join([f" class='{' '.join(rng.sample(words, rng.randint(1, 3)))}'" if rng.random() < .7 else "", f" id={pick('x', 'y', 'z')}" if rng.random() < .1 else "", " href=#" if rng.random() < .2 else "", f" title='{pick('one', 'two one', 'One')}'" if rng.random() < .2 else "", f" dir={pick('ltr', 'rtl')}" if rng.random() < .05 else "", f" style='{block(2)}'" if rng.random() < .1 else ""])
+        # Chromium does nothing with align on a button, unless dir stands beside it. Then the answer hangs on the pages it saw before.
+        align = f" align={pick('left', 'right', 'center', 'middle', 'justify', 'CENTER', 'top', 'x')}" if is_old and rng.random() < .4 else ""
+        if tag == "select" or tag == "img" and is_old:  # what else stands in a select, and a picture that is missing, take their style from parts that no page sees
+            return f"<{tag}{align} class={rng.choice(words)}>{'<option>x</option></select>' if tag == 'select' else ''}"
+        if tag == "table" and is_old and depth:
+            cells = lambda: "".join(f"<{(c := pick('td', 'td', 'th'))}{pick('', '', ' align=center', ' align=right', f' class={rng.choice(words)}')}>x{tree(depth - 2) if depth > 1 else ''}</{c}>" for _ in range(rng.randint(1, 2)))
+            rows = "".join(f"<tr{pick('', '', ' align=center', f' class={rng.choice(words)}')}>{cells()}</tr>" for _ in range(rng.randint(1, 2)))
+            return f"<table{align}{pick('', ' border=1', ' bordercolor=red', ' rules=all', ' cellpadding=3')} class={rng.choice(words)}>{rows}</table>"
+        attrs = align + "".join([f" class='{' '.join(rng.sample(words, rng.randint(1, 3)))}'" if rng.random() < .7 else "", f" id={pick('x', 'y', 'z')}" if rng.random() < .1 else "", " href=#" if rng.random() < .2 else "", f" title='{pick('one', 'two one', 'One')}'" if rng.random() < .2 else "", f" dir={pick('ltr', 'rtl')}" if rng.random() < .05 and tag not in ("button", "select") else "", f" style='{block(2)}'" if rng.random() < .1 else ""])
         return f"<{tag}{attrs}>{pick('x', '', ' ')}{''.join(tree(depth - 1) for _ in range(rng.randint(0, 4) if depth else 0))}</{tag}>"
 
     def compound(deep=True):
@@ -174,7 +185,8 @@ def random_page(rng):
         text = f"{selector() if depth == 2 else pick('&', '& ', '> ', '') + compound(False)} {{ {inner} }}"
         around = pick(*["%s"] * 12, "@layer a { %s }", "@layer b { %s }", "@layer { %s }", "@media (min-width: 500px) { %s }", "@media print { %s }", "@supports (display: grid) { %s }", "@layer b.c { %s }")
         return around.replace("%s", text)
-    return styled(pick("", "@layer b, a;\n") + "\n".join(rule() for _ in range(rng.randint(5, 40))), "<body>" + "".join(tree(4) for _ in range(3)))
+    page = styled(pick("", "@layer b, a;\n") + "\n".join(rule() for _ in range(rng.randint(5, 40))), "<body>" + "".join(tree(4) for _ in range(3)))
+    return page.replace("<!doctype html>", "") if is_old and rng.random() < .6 else page
 
 
 def check(name, is_right, seen="", show=True):
@@ -239,6 +251,8 @@ async def small(o, folder):
         for seed in range(o.cases):
             (folder / f"random{seed}.html").write_text(random_page(random.Random(seed)))
             jobs[f"random {seed}"] = f"random{seed}.html", LISTED
+            (folder / f"old{seed}.html").write_text(random_page(random.Random(1000 + seed), is_old=True))
+            jobs[f"random {seed} of the old kind"] = f"old{seed}.html", LISTED
     if o.wants("values"):
         for i, (prop, (around, values)) in enumerate(VALUES.items()):
             quoted = [v.replace("&", "&amp;").replace('"', "&quot;") for v in values]
