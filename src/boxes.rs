@@ -60,7 +60,7 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
                 let start = if style.text.direction == Direction::Rtl { 1 } else { 3 };
                 (b.scroll.0.max(b.flat.width() - side(b, start)), b.scroll.1.max(b.flat.height() - side(b, 0)))
             }
-            _ => b.scroll,
+            _ => (b.scroll.0.max(0.0), b.scroll.1.max(0.0)),
         };
         let (client_left, client_top) = if b.is_inline { (0.0, 0.0) } else { (side(b, 3), side(b, 0)) };
         for (name, value) in [

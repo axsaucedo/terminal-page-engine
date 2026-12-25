@@ -437,7 +437,12 @@ fn share(tracks: &[Track], width: f32, span: Option<bool>) -> Vec<f32> {
         }
         let next = guess(step);
         if next.iter().sum::<f32>() >= width {
-            let weights: Vec<f32> = next.iter().zip(&sizes).map(|(next, size)| next - size).collect();
+            let mut weights: Vec<f32> = next.iter().zip(&sizes).map(|(next, size)| next - size).collect();
+            // The rest that rounding leaves goes to the last of the kind that grows, also if it has all it wants.
+            let grows = |track: &Track| step == if track.percent.is_some() { 1 } else if track.is_fixed { 2 } else { 3 };
+            if let Some(last) = tracks.iter().rposition(grows) {
+                weights[last] = weights[last].max(f32::MIN_POSITIVE);
+            }
             spread(&mut sizes, &weights, room);
             return sizes;
         }
