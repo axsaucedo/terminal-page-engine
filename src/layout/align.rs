@@ -2,8 +2,8 @@
 
 use super::Layout;
 use super::geometry::Flow;
-use super::position::Edge;
 use super::lines::is_middled;
+use super::position::Edge;
 use crate::style::properties::{Align, AlignWord, Computed, WritingMode};
 use crate::style::values::snap;
 
@@ -86,7 +86,11 @@ pub fn baseline(layout: &Layout, own: Flow, style: &Computed, is_inline: bool, i
         // Such a box is seen as if its lines ran across the axis and stood on the side that the letters of the box around it have below them.
         match around.mode {
             WritingMode::HorizontalTb if is_inline => (size, if far { size } else { 0.0 }, false),
-            mode => (size, edge_line(style, mode, size), is_inline && (mode == WritingMode::SidewaysLr) != far),
+            mode => (
+                size,
+                edge_line(style, if is_inline { WritingMode::HorizontalTb } else { mode }, size),
+                is_inline && (mode == WritingMode::SidewaysLr) != far,
+            ),
         }
     };
     (is_against != is_last, if is_last { size - from_start } else { from_start })
