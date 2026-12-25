@@ -333,6 +333,9 @@ fn table_part(facts: &Facts, node: NodeId, set: &mut dyn FnMut(&str, &str)) {
         if let Some(padding) = tree.attr(table, n::CELLPADDING).and_then(|value| dimension(value, false)) {
             set("padding", &padding);
         }
+        if !rules.is_empty() {
+            set("border-color", "inherit");
+        }
         match rules.as_str() {
             "rows" => line(set, &["top", "bottom"], "solid"),
             "cols" => line(set, &["left", "right"], "solid"),

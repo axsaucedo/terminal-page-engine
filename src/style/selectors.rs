@@ -364,7 +364,7 @@ impl<'a> Facts<'a> {
                 name.is_some_and(|name| is_control(name) || matches!(name, n::FIELDSET | n::OPTION | n::OPTGROUP)) && !self.is_disabled(node)
             }
             State::Required => takes_required() && named("required"),
-            State::Optional => (self.is_html(node, n::INPUT) || self.is_html(node, n::TEXTAREA) || self.is_html(node, n::SELECT)) && !(takes_required() && named("required")),
+            State::Optional => (self.is_html(node, n::INPUT) || self.is_html(node, n::TEXTAREA) || self.is_html(node, n::SELECT) || self.is_html(node, n::BUTTON)) && !(takes_required() && named("required")),
             State::ReadWrite => {
                 if self.is_text_field(node) { !named("readonly") && !self.is_disabled(node) } else { self.is_editable(node) }
             }

@@ -772,9 +772,8 @@ fn font(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<Parts> {
     let mut values: Vec<Option<Vec<Token>>> = vec![None; targets.len()];
     if ["caption", "icon", "menu", "message-box", "small-caption", "status-bar"].iter().any(|word| c.keyword(word)) {
         c.is_done().then_some(())?;
-        let (size, unit) = (if is_word(tokens, "small-caption") { 11.0 } else { 13.0 }, "px".into());
-        values[4] = Some(vec![Token::Dimension(super::syntax::Number { value: size, is_integer: true, has_sign: false }, unit)]);
-        values[6] = Some(ident("system-ui"));
+        // What Chromium answers on a Mac without a window.
+        values[6] = Some(ident("Arial"));
         return Some(targets.into_iter().zip(values).collect());
     }
     // Style, small capitals, weight and width in any order, and each may say that it is normal.

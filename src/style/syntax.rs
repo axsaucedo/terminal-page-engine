@@ -37,11 +37,9 @@ pub struct Number {
     pub has_sign: bool,
 }
 
-/// All tokens of a text, where each starts, and where each block ends.
+/// All tokens of a text, and where each block ends.
 pub struct Sheet {
-    pub text: String,
     pub tokens: Vec<Token>,
-    starts: Vec<usize>,
     ends: Vec<usize>,
 }
 
@@ -319,12 +317,7 @@ impl Sheet {
             text.to_string()
         };
         let mut reader = Reader { text: &text, at: 0 };
-        let (mut tokens, mut starts, mut start) = (Vec::new(), Vec::new(), 0);
-        while let Some(token) = reader.token() {
-            tokens.push(token);
-            starts.push(start);
-            start = reader.at;
-        }
+        let tokens: Vec<Token> = std::iter::from_fn(|| reader.token()).collect();
         // A closing mark that fits no open block is a token like any other.
         let (mut ends, mut open): (Vec<usize>, Vec<(usize, char)>) = (vec![0; tokens.len()], Vec::new());
         for (i, token) in tokens.iter().enumerate() {
@@ -338,17 +331,11 @@ impl Sheet {
                 ends[from] = i;
             }
         }
-        Sheet { text, tokens, starts, ends }
+        Sheet { tokens, ends }
     }
 
     pub fn all(&self) -> Range {
         0..self.tokens.len()
-    }
-
-    /// The text of these tokens as it was written.
-    pub fn source(&self, range: Range) -> &str {
-        let end = self.starts.get(range.end).copied().unwrap_or(self.text.len());
-        self.starts.get(range.start).map_or("", |&start| self.text[start..end].trim())
     }
 
     /// The place behind this token, or behind its block if it opens one.
@@ -449,19 +436,6 @@ impl Sheet {
         start..end
     }
 
-    /// The parts between commas that stand in no block.
-    pub fn split(&self, range: Range) -> Vec<Range> {
-        let (mut out, mut start, mut i) = (Vec::new(), range.start, range.start);
-        while i < range.end {
-            if self.tokens[i] == Token::Comma {
-                out.push(self.trim(start..i));
-                start = i + 1;
-            }
-            i = self.after(i);
-        }
-        out.push(self.trim(start..range.end));
-        out
-    }
 }
 
 /// Reads the tokens of a value or a prelude from left to right.

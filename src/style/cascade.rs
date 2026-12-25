@@ -14,7 +14,7 @@ use crate::load::{self, Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, NodeId, Ns};
 use crate::parse::url::{self, Url};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -84,6 +84,8 @@ struct Rules<'a> {
     registered: HashMap<Rc<str>, Registered>,
     font_faces: Vec<FontFace>,
     warnings: Vec<String>,
+    /// The colour of the text of the body, once it is known.
+    body_color: Cell<Option<Color>>,
 }
 
 /// Where a rule stands.
@@ -117,6 +119,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             registered: HashMap::new(),
             font_faces: Vec::new(),
             warnings: Vec::new(),
+            body_color: Cell::new(None),
         };
         rules.sheet(DEFAULT, &page.url, Origin::Browser, 0, &mut Vec::new());
         for sheet in sheets {
@@ -570,6 +573,9 @@ impl Rules<'_> {
                     styles.pseudo.insert((node, pseudo), Rc::new(part));
                 }
             }
+            if element.name == n::BODY && self.body_color.get().is_none() {
+                self.body_color.set(Some(style.text.color));
+            }
             styles.elements[node.index()] = Some(style);
         }
         (styles, self.warnings)
@@ -610,14 +616,25 @@ impl Rules<'_> {
     fn apply(&self, runs: &[Run], parent: &Rc<Computed>, is_root: bool, node: NodeId, root: Option<&Rc<Font>>, pseudo: Option<Pseudo>) -> (Computed, bool) {
         let tree = self.facts.tree;
         let mut style = Computed::child_of(parent, &self.first);
+        let is_table = tree.element(node).is_some_and(|e| e.name == n::TABLE && e.ns == Ns::Html) && pseudo.is_none();
+        if is_table {
+            // Without a doctype a table takes the colour of the body and not of what is around it.
+            if let Some(color) = self.body_color.get().filter(|_| self.facts.quirks) {
+                Rc::make_mut(&mut style.text).color = color;
+            }
+            // The old attributes align a table and not what is in it.
+            if matches!(parent.text.text_align, TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight) {
+                Rc::make_mut(&mut style.text).text_align = TextAlign::Start;
+            }
+        }
         let attrs = |name: &str| {
             let name = tree.names.find(&name.to_ascii_lowercase())?;
             tree.attr(node, name).map(String::from)
         };
         let is_own = Cell::new(false);
         let root = root.cloned().unwrap_or(self.first.font.clone());
-        style.custom = self.custom(runs, parent, &root);
-        let custom = style.custom.clone();
+        style.custom = self.custom(runs, parent, &parent.font, &root);
+        let custom = RefCell::new(style.custom.clone());
         let mut last_shorthand: Option<(*const Token, Vec<(Target, Option<Vec<Token>>)>)> = None;
 
         // The tokens of a value, once its var() are filled in.
@@ -626,7 +643,7 @@ impl Rules<'_> {
                 Value::Wide(wide) => Err(*wide),
                 Value::Tokens(tokens) => Ok(tokens.clone()),
                 Value::Var(short, tokens) => {
-                    let fill = |tokens: &[Token]| substitute(tokens, &mut |name| custom.get(name).cloned()).ok_or(Wide::Unset);
+                    let fill = |tokens: &[Token]| substitute(tokens, &mut |name| custom.borrow().get(name).cloned()).ok_or(Wide::Unset);
                     let Some(short) = short else {
                         let tokens = fill(tokens)?;
                         return match declarations::wide(&tokens) {
@@ -676,13 +693,20 @@ impl Rules<'_> {
             let (_, prop, is_inherited) = LONGHANDS[i];
             if prop == Prop::FontSize && is_monospace(&style.font) != is_monospace(&parent.font) {
                 let font = Rc::make_mut(&mut around);
-                font.font_size = other_size(&parent.font, is_monospace(&style.font), self.facts.quirks);
-                Rc::make_mut(&mut style.font).font_size = font.font_size;
+                // What is inherited keeps its word, and what an em is measured in does not.
+                Rc::make_mut(&mut style.font).font_size = other_size(font, is_monospace(&style.font), self.facts.quirks);
+                font.size_word = None;
+                font.font_size = other_size(font, is_monospace(&style.font), self.facts.quirks);
             }
             if prop == Prop::LineHeight {
                 around = style.font.clone();
                 if is_root {
                     root = style.font.clone();
+                }
+                if !self.registered.is_empty() {
+                    // A typed one may be measured in the font of its own element.
+                    style.custom = self.custom(runs, parent, &around, &root);
+                    custom.replace(style.custom.clone());
                 }
             }
             let Some((target, value)) = winner else { continue };
@@ -736,7 +760,7 @@ impl Rules<'_> {
         enum Slot {
             Open,
             Done,
-            /// Goes back behind the page, or behind one layer.
+            /// Goes back behind the page, or behind one layer. Chromium then passes over the higher layers too, which matters for what is important.
             SkipOrigin,
             SkipLayer(Origin, i64),
         }
@@ -748,7 +772,7 @@ impl Rules<'_> {
                     match slots[i] {
                         Slot::Done => return,
                         Slot::SkipOrigin if run.origin == Origin::Author => return,
-                        Slot::SkipLayer(origin, layer) if (origin, layer) == (run.origin, run.layer) => return,
+                        Slot::SkipLayer(origin, layer) if origin == run.origin && run.layer >= layer => return,
                         _ => {}
                     }
                     slots[i] = match declaration.value {
@@ -778,7 +802,7 @@ impl Rules<'_> {
     }
 
     /// The custom properties of an element, with all var() filled in.
-    fn custom(&self, runs: &[Run], parent: &Computed, root: &Rc<Font>) -> Rc<Custom> {
+    fn custom(&self, runs: &[Run], parent: &Computed, font: &Rc<Font>, root: &Rc<Font>) -> Rc<Custom> {
         let mut wanted: HashMap<&Rc<str>, (&Value, bool)> = HashMap::new();
         let mut skipped: HashMap<&Rc<str>, (Origin, Option<i64>)> = HashMap::new();
         for run in runs {
@@ -789,7 +813,7 @@ impl Rules<'_> {
                 }
                 if let Some((origin, layer)) = skipped.get(name)
                     && *origin == run.origin
-                    && layer.is_none_or(|layer| layer == run.layer)
+                    && layer.is_none_or(|layer| run.layer >= layer)
                 {
                     continue;
                 }
@@ -813,7 +837,7 @@ impl Rules<'_> {
             }
         }
         let start = out.clone();
-        let mut finder = Finder { wanted: &wanted, start: &start, parent: &parent.custom, rules: self, root, font: &parent.font, done: HashMap::new(), open: Vec::new(), rings: Vec::new() };
+        let mut finder = Finder { wanted: &wanted, start: &start, parent: &parent.custom, rules: self, root, font, done: HashMap::new(), open: Vec::new(), rings: Vec::new() };
         for name in wanted.keys() {
             match finder.find(name) {
                 Some(tokens) => drop(out.insert((*name).clone(), tokens)),
@@ -826,7 +850,7 @@ impl Rules<'_> {
     /// What hangs on several properties at once, or on the parent.
     fn finish(&self, style: &mut Computed, parent: &Computed, is_root: bool, node: NodeId, pseudo: Option<Pseudo>) {
         let first = &self.first;
-        if !Rc::ptr_eq(&style.layout, &first.layout) || is_root || parent.layout.blockifies {
+        if !Rc::ptr_eq(&style.layout, &first.layout) || is_root || parent.layout.blockifies || parent.layout.is_hidden || style.text.writing_mode != outer_mode(parent) {
             let is_away = matches!(style.layout.position, Position::Absolute | Position::Fixed);
             let own = style.layout.display;
             let layout = Rc::make_mut(&mut style.layout);
@@ -844,7 +868,21 @@ impl Rules<'_> {
             if layout.display == Display::WebkitBox && style.flex.line_clamp.is_some() && style.flex.box_orient == BoxOrient::Vertical {
                 layout.display = Display::FlowRoot;
             }
+            // A line cannot hold text that runs another way, but a box can.
+            if layout.display == Display::Inline && style.text.writing_mode != outer_mode(parent) && !is_root {
+                layout.display = Display::InlineBlock;
+            }
+            layout.outer_mode = outer_mode(parent);
+            layout.is_hidden = parent.layout.is_hidden || layout.display == Display::None;
+            let is_in_math = matches!(parent.layout.display, Display::Math | Display::BlockMath);
+            layout.is_item = (parent.layout.blockifies || is_in_math) && !is_away && !layout.is_hidden && own != Display::Contents;
+            let is_math = self.facts.tree.element(node).is_some_and(|e| e.ns == Ns::Math);
             use Display::*;
+            match layout.display {
+                Math if !is_math => layout.display = Inline,
+                BlockMath if !is_math => layout.display = Block,
+                _ => {}
+            }
             layout.blockifies = match layout.display {
                 Contents => parent.layout.blockifies,
                 Flex | InlineFlex | Grid | InlineGrid => true,
@@ -855,7 +893,6 @@ impl Rules<'_> {
             let (x, y) = (layout.overflow_x, layout.overflow_y);
             let fix = |overflow: Overflow, other: Overflow| match overflow {
                 Overflow::Visible if scrolls(other) => Overflow::Auto,
-                Overflow::Clip if scrolls(other) => Overflow::Hidden,
                 overflow => overflow,
             };
             (layout.overflow_x, layout.overflow_y) = (fix(x, y), fix(y, x));
@@ -889,6 +926,11 @@ impl Rules<'_> {
         };
         Rc::make_mut(&mut style.text).text_align = align;
     }
+}
+
+/// The writing mode of the box around the children of an element.
+fn outer_mode(parent: &Computed) -> WritingMode {
+    if parent.layout.display == Display::Contents { parent.layout.outer_mode } else { parent.text.writing_mode }
 }
 
 fn no_border() -> Rc<Border> {

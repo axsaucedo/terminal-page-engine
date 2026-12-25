@@ -3,6 +3,7 @@
 
 use super::syntax::{Cursor, Token, write_ident, write_text};
 use super::values::{Color, Context, Ink, Length, print_number, print_percent, print_px};
+use std::fmt::Write;
 use std::rc::Rc;
 
 pub trait Print {
@@ -19,6 +20,7 @@ macro_rules! keywords {
             pub fn word(self) -> &'static str {
                 match self { $($name::$word => $text,)* }
             }
+            #[allow(dead_code)] // Some are read by a function that takes more than one word.
             pub fn read(c: &mut Cursor, _: &Context) -> Option<Self> {
                 c.attempt(|c| {
                     let name = c.ident()?;
@@ -64,7 +66,7 @@ keywords! {
     TextWrapStyle { Auto "auto", Balance "balance", Pretty "pretty", Stable "stable", }
     WordBreak { Normal "normal", BreakAll "break-all", KeepAll "keep-all", BreakWord "break-word", AutoPhrase "auto-phrase", }
     OverflowWrap { Normal "normal", BreakWord "break-word", Anywhere "anywhere", }
-    LineBreak { Auto "auto", Loose "loose", Normal "normal", Strict "strict", Anywhere "anywhere", }
+    LineBreak { Auto "auto", Loose "loose", Normal "normal", Strict "strict", Anywhere "anywhere", AfterWhiteSpace "after-white-space", }
     Hyphens { Manual "manual", None "none", Auto "auto", }
     Direction { Ltr "ltr", Rtl "rtl", }
     WritingMode {
@@ -115,8 +117,8 @@ keywords! {
     OpticalSizing { Auto "auto", None "none", }
     AlignWord {
         Normal "normal", Auto "auto", Stretch "stretch", Baseline "baseline", LastBaseline "last baseline", Start "start", End "end", Center "center",
-        FlexStart "flex-start", FlexEnd "flex-end", SelfStart "self-start", SelfEnd "self-end", Left "left", Right "right",
-        SpaceBetween "space-between", SpaceAround "space-around", SpaceEvenly "space-evenly", Legacy "legacy",
+        FlowStart "flow-start" = "flex-start", FlowEnd "flow-end" = "flex-end", SelfStart "self-start", SelfEnd "self-end", Left "left", Right "right",
+        SpaceBetween "space-between", SpaceAround "space-around", SpaceEvenly "space-evenly",
     }
     TransformKind {
         Matrix "matrix", Matrix3d "matrix3d", Translate "translate", TranslateX "translateX", TranslateY "translateY",
@@ -175,9 +177,15 @@ macro_rules! properties {
 
             pub fn print(&self, prop: Prop) -> String {
                 let mut out = String::new();
-                if prop == Prop::FontSize {
-                    print_px(&mut out, self.font.font_size);
-                    return out;
+                match prop {
+                    Prop::FontSize => {
+                        print_px(&mut out, self.font.drawn_size());
+                        return out;
+                    }
+                    // The word means something only in a flex container or a grid.
+                    Prop::MinWidth if self.layout.min_width == Size::Auto && !self.layout.is_item => return "0px".into(),
+                    Prop::MinHeight if self.layout.min_height == Size::Auto && !self.layout.is_item => return "0px".into(),
+                    _ => {}
                 }
                 match prop { $($(Prop::$Prop => Print::print(&self.$group.$field, &mut out, self),)*)* }
                 out
@@ -282,6 +290,10 @@ properties! {
         own_display: Display = Display::Inline;
         // Its children are boxes of a flex container or a grid, each a block of its own.
         blockifies: bool = false;
+        // It is such a child itself.
+        is_item: bool = false;
+        is_hidden: bool = false;
+        outer_mode: WritingMode = WritingMode::HorizontalTb;
     ]
     own Border border {
         BorderTopWidth border_top_width: Px = Px(3.0), "border-top-width", line_width;
@@ -323,11 +335,11 @@ properties! {
         Rotate rotate: Option<Rotation> = None, "rotate", rotate;
         Scale scale: Option<[f32; 3]> = None, "scale", scale;
         Perspective perspective: Option<Px> = None, "perspective", |c, x| if c.keyword("none") { Some(None) } else { x.positive_px(c).map(|px| Some(Px(px))) };
-        Filter filter: Option<Rc<str>> = None, "filter", |c, x| functions(c, x, "url blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia");
-        BackdropFilter backdrop_filter: Option<Rc<str>> = None, "backdrop-filter", |c, x| functions(c, x, "url blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia");
+        Filter filter: Option<Rc<str>> = None, "filter", filters;
+        BackdropFilter backdrop_filter: Option<Rc<str>> = None, "backdrop-filter", filters;
         ClipPath clip_path: Option<Rc<str>> = None, "clip-path", |c, x| functions(c, x, "url inset circle ellipse polygon path rect xywh shape border-box padding-box content-box margin-box fill-box stroke-box view-box");
         MaskImage mask_image: Vec<Image> = vec![Image::None], "mask-image", |c, x| c.list(|c| image_or_none(c, x));
-        Clip clip: Option<[Auto<Px>; 4]> = None, "clip", clip;
+        Clip clip: Auto<[Auto<Px>; 4]> = Auto::Auto, "clip", clip;
         MixBlendMode mix_blend_mode: BlendMode = BlendMode::Normal, "mix-blend-mode", BlendMode::read;
         Isolation isolation: Isolation = Isolation::Auto, "isolation", Isolation::read;
         WillChange will_change: Words = Words::of("auto"), "will-change", |c, _| will_change(c);
@@ -340,12 +352,12 @@ properties! {
         FlexShrink flex_shrink: f32 = 1.0, "flex-shrink", |c, x| x.positive(c, |c| x.number(c).map(|value| value as f32));
         FlexBasis flex_basis: Size = Size::Auto, "flex-basis", |c, x| if c.keyword("content") { Some(Size::Content) } else { size(c, x, "auto") };
         Order order: i32 = 0, "order", |c, x| x.integer(c);
-        JustifyContent justify_content: Align = Align::NORMAL, "justify-content", |c, x| align(c, x, "normal stretch space-between space-around space-evenly", "center start end flex-start flex-end left right", false);
+        JustifyContent justify_content: Align = Align::NORMAL, "justify-content", |c, x| align(c, x, "normal stretch space-between space-around space-evenly", "center start end flow-start flow-end left right", false);
         JustifyItems justify_items: Align = Align::NORMAL, "justify-items", justify_items;
-        JustifySelf justify_self: Align = Align { word: AlignWord::Auto, ..Align::NORMAL }, "justify-self", |c, x| align(c, x, "normal stretch auto", "center start end self-start self-end flex-start flex-end left right", true);
+        JustifySelf justify_self: Align = Align { word: AlignWord::Auto, ..Align::NORMAL }, "justify-self", |c, x| align(c, x, "normal stretch auto", "center start end self-start self-end flow-start flow-end left right", true);
         AlignContent align_content: Align = Align::NORMAL, "align-content", align_content;
-        AlignItems align_items: Align = Align::NORMAL, "align-items", |c, x| align(c, x, "normal stretch", "center start end self-start self-end flex-start flex-end", true);
-        AlignSelf align_self: Align = Align { word: AlignWord::Auto, ..Align::NORMAL }, "align-self", |c, x| align(c, x, "normal stretch auto", "center start end self-start self-end flex-start flex-end", true);
+        AlignItems align_items: Align = Align::NORMAL, "align-items", |c, x| align(c, x, "normal stretch", "center start end self-start self-end flow-start flow-end", true);
+        AlignSelf align_self: Align = Align { word: AlignWord::Auto, ..Align::NORMAL }, "align-self", |c, x| align(c, x, "normal stretch auto", "center start end self-start self-end flow-start flow-end", true);
         RowGap row_gap: Gap = Gap(None), "row-gap", gap;
         ColumnGap column_gap: Gap = Gap(None), "column-gap", gap;
         GridTemplateColumns grid_template_columns: Tracks = Tracks::default(), "grid-template-columns", tracks;
@@ -1194,7 +1206,7 @@ fn image(c: C, x: &Context) -> Option<Image> {
                 "image" | "-webkit-linear-gradient" | "-webkit-radial-gradient" | "-webkit-repeating-linear-gradient"
                 | "-webkit-repeating-radial-gradient" | "-webkit-gradient" | "-webkit-cross-fade" => {
                     let mut text = format!("{name}(");
-                    computed_text(&mut inside, x, &mut text);
+                    computed_text(&mut inside, x, false, &mut text);
                     Image::Other(format!("{text})").into())
                 }
                 _ => return None,
@@ -1369,11 +1381,10 @@ pub fn position(c: C, x: &Context) -> Option<(Length, Length)> {
     if let Some(four) = c.attempt(|c| {
         let offset = |c: C| {
             c.attempt(|c| {
-                let before = c.tokens.len();
-                matches!(c.peek()?, Token::Ident(_)).then_some(())?;
-                let part = read(c, true)?;
-                let used = &c.tokens.len();
-                (before - used >= 2 && !matches!(part, Part::Any(_))).then_some(part)
+                let mut word = *c;
+                word.ident()?;
+                x.length(&mut word)?;
+                read(c, true).filter(|part| !matches!(part, Part::Any(_)))
             })
         };
         let a = offset(c)?;
@@ -1502,9 +1513,9 @@ fn scale(c: C, x: &Context) -> Option<Option<[f32; 3]>> {
     Some(Some([first, second, if c.is_done() { 1.0 } else { x.number_or_percent(c)? as f32 }]))
 }
 
-fn clip(c: C, x: &Context) -> Option<Option<[Auto<Px>; 4]>> {
+fn clip(c: C, x: &Context) -> Option<Auto<[Auto<Px>; 4]>> {
     if c.keyword("auto") {
-        return Some(None);
+        return Some(Auto::Auto);
     }
     let mut inside = c.function("rect")?;
     let mut sides = Vec::new();
@@ -1512,11 +1523,11 @@ fn clip(c: C, x: &Context) -> Option<Option<[Auto<Px>; 4]>> {
         sides.push(auto(&mut inside, x, |c, x| x.px(c).map(Px))?);
         inside.eat(&Token::Comma);
     }
-    sides.try_into().ok().map(Some)
+    sides.try_into().ok().map(Auto::Is)
 }
 
 /// The text of a value that no phase needs in parts, with its lengths in pixels and its colours as Chromium prints them.
-fn computed_text(c: C, x: &Context, out: &mut String) {
+fn computed_text(c: C, x: &Context, with_lengths: bool, out: &mut String) {
     while !c.tokens.is_empty() {
         if c.tokens[0] == Token::Space {
             c.space();
@@ -1525,6 +1536,16 @@ fn computed_text(c: C, x: &Context, out: &mut String) {
             }
         } else if let Some(color) = x.color(c) {
             color.print(out);
+        } else if c.attempt(|c| c.keyword("at").then_some(())).is_some() {
+            if let Some((across, down)) = position(c, x) {
+                out.push_str("at ");
+                across.print(out);
+                out.push(' ');
+                down.print(out);
+            }
+        } else if matches!(c.tokens[0], Token::Number(number) if number.value == 0.0) && with_lengths {
+            c.next();
+            out.push_str("0px");
         } else if let Some(percent) = x.percent(c) {
             print_percent(out, percent as f32);
         } else if let Some(degrees) = x.angle(c, false) {
@@ -1544,6 +1565,50 @@ fn computed_text(c: C, x: &Context, out: &mut String) {
     }
 }
 
+/// One picture effect after another, each with the values Chromium prints for it.
+fn filters(c: C, x: &Context) -> Option<Option<Rc<str>>> {
+    if c.keyword("none") {
+        return Some(None);
+    }
+    let mut out = String::new();
+    while !c.is_done() {
+        out.push_str(if out.is_empty() { "" } else { " " });
+        if let Some(Token::Url(url)) = c.peek() {
+            c.next();
+            let _ = write!(out, "url(").and_then(|()| write_text(&mut out, url)).and_then(|()| write!(out, ")"));
+            continue;
+        }
+        let (name, mut inside) = c.block()?;
+        let name = name.to_ascii_lowercase();
+        let _ = write!(out, "{name}(");
+        let is_empty = inside.is_done();
+        match name.as_str() {
+            "blur" => print_px(&mut out, if is_empty { 0.0 } else { x.positive_px(&mut inside)? }),
+            "hue-rotate" => {
+                print_number(&mut out, if is_empty { 0.0 } else { x.angle(&mut inside, true)? });
+                out.push_str("deg");
+            }
+            "drop-shadow" => {
+                let shadow = shadows(&mut inside, x, false)?.into_iter().next().filter(|_| !is_empty)?;
+                shadow.ink.color(x.color).print(&mut out);
+                for length in [shadow.x, shadow.y, shadow.blur] {
+                    out.push(' ');
+                    print_px(&mut out, length);
+                }
+            }
+            "brightness" | "contrast" | "saturate" | "grayscale" | "invert" | "opacity" | "sepia" => {
+                let share = if is_empty { 1.0 } else { x.number_or_percent(&mut inside).filter(|share| *share >= 0.0)? };
+                let has_end = matches!(name.as_str(), "grayscale" | "invert" | "opacity" | "sepia");
+                print_number(&mut out, if has_end { share.min(1.0) } else { share });
+            }
+            _ => return None,
+        }
+        inside.is_done().then_some(())?;
+        out.push(')');
+    }
+    (!out.is_empty()).then(|| Some(out.into()))
+}
+
 fn functions(c: C, x: &Context, names: &str) -> Option<Option<Rc<str>>> {
     if c.keyword("none") {
         return Some(None);
@@ -1559,7 +1624,7 @@ fn functions(c: C, x: &Context, names: &str) -> Option<Option<Rc<str>>> {
     }
     (!c.is_done()).then_some(())?;
     let mut text = String::new();
-    computed_text(c, x, &mut text);
+    computed_text(c, x, true, &mut text);
     Some(Some(text.into()))
 }
 
@@ -1590,16 +1655,16 @@ fn align(c: C, x: &Context, plain: &str, places: &str, with_baseline: bool) -> O
 }
 
 fn align_content(c: C, x: &Context) -> Option<Align> {
-    let align = align(c, x, "normal stretch space-between space-around space-evenly", "center start end flex-start flex-end", true)?;
+    let align = align(c, x, "normal stretch space-between space-around space-evenly", "center start end flow-start flow-end", true)?;
     (align.word != AlignWord::LastBaseline).then_some(align)
 }
 
 fn justify_items(c: C, x: &Context) -> Option<Align> {
     let is_first = c.keyword("legacy");
     if is_first && c.is_done() {
-        return Some(Align { word: AlignWord::Legacy, ..Align::NORMAL });
+        return Some(Align::NORMAL);
     }
-    let align = align(c, x, "normal stretch", "center start end self-start self-end flex-start flex-end left right", true)?;
+    let align = align(c, x, "normal stretch", "center start end self-start self-end flow-start flow-end left right", true)?;
     if is_first || c.keyword("legacy") {
         let fits = align.is_safe.is_none() && matches!(align.word, AlignWord::Left | AlignWord::Right | AlignWord::Center);
         return fits.then_some(Align { is_legacy: true, ..align });
@@ -2284,17 +2349,35 @@ impl Print for (Repeat, Repeat) {
 impl Print for Transform {
     fn print(&self, out: &mut String, style: &Computed) {
         use TransformKind::*;
-        out.push_str(self.kind.word());
+        // Chromium writes the short names as the long ones that say the same.
+        let (zero, one) = (Length::ZERO, Length::Px(1.0));
+        let arg = |i: usize| self.args[i].clone();
+        let (kind, args) = match self.kind {
+            TranslateX => (Translate, vec![arg(0), zero]),
+            TranslateY => (Translate, vec![zero, arg(0)]),
+            Translate if self.args.len() == 1 => (Translate, vec![arg(0), zero]),
+            TranslateZ => (Translate3d, vec![zero.clone(), zero, arg(0)]),
+            Scale if self.args.len() == 1 => (Scale, vec![arg(0), arg(0)]),
+            ScaleX => (Scale, vec![arg(0), one]),
+            ScaleY => (Scale, vec![one, arg(0)]),
+            ScaleZ => (Scale3d, vec![one.clone(), one, arg(0)]),
+            RotateX => (Rotate3d, vec![one, zero.clone(), zero, arg(0)]),
+            RotateY => (Rotate3d, vec![zero.clone(), one, zero, arg(0)]),
+            RotateZ => (Rotate3d, vec![zero.clone(), zero, one, arg(0)]),
+            kind => (kind, self.args.clone()),
+        };
+        out.push_str(kind.word());
         out.push('(');
-        for (i, arg) in self.args.iter().enumerate() {
+        for (i, arg) in args.iter().enumerate() {
             out.push_str(if i > 0 { ", " } else { "" });
-            match (arg, self.kind) {
-                (Length::Px(number), Rotate | RotateX | RotateY | RotateZ | Skew | SkewX | SkewY) => {
+            match (arg, kind) {
+                (Length::Px(number), Rotate3d) if i < 3 => number.print(out, style),
+                (Length::Px(number), Rotate | RotateX | RotateY | RotateZ | Rotate3d | Skew | SkewX | SkewY) => {
                     print_number(out, *number as f64);
                     out.push_str("deg");
                 }
+                (Length::Px(number), Perspective) if number.is_infinite() => out.push_str("none"),
                 (Length::Px(number), Matrix | Matrix3d | Scale | ScaleX | ScaleY | ScaleZ | Scale3d) => number.print(out, style),
-                (Length::Px(number), Rotate3d) if i < 3 => number.print(out, style),
                 (arg, _) => arg.print(out),
             }
         }

@@ -11,7 +11,6 @@ mod syntax;
 mod values;
 
 pub use cascade::{Styles, compute};
-pub use selectors::Pseudo;
 
 use properties::{Computed, LONGHANDS, TextWrapMode, WhiteSpaceCollapse};
 
