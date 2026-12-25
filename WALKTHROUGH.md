@@ -1,6 +1,6 @@
 # Walkthrough
 
-This describes the state of main at commit `21b17a1` of 2026-12-25, when grid had just landed. **The pane is not built, and this run ends without it.** You can read a page as text and ask where each box is, but you cannot see a page drawn. Numbers that move are in `STATUS.md`.
+This describes the state of main at commit `21b17a1` of 2026-12-25, when grid had just landed. The program has not changed since. **The pane is not built, and this run ends without it.** You can read a page as text and ask where each box is, but you cannot see a page drawn. Numbers that move are in `STATUS.md`.
 
 ## What it is
 
@@ -397,6 +397,6 @@ The checks are in `suite/`. This one command runs them all, and it needs the lin
 make test
 ```
 
-It takes many minutes, was not run for this walkthrough, and **ended with an error at the last full run, for known reasons**. So read `STATUS.md` first: it says what is red now. `DECISIONS.md` says why. For one page, `make compare PAGE=...` is quicker and names the boxes that are wrong.
+It takes about six minutes, and **the final run of 25 December ended with an error, for known reasons**. So read `REPORT.md` first: its table under "The checks" says what is red and what is known about it. For one page, `make compare PAGE=...` is quicker and names the boxes that are wrong.
 
 For the short sets the same holds: `make test SETS=tokens,tree` is green, and `SETS=url` and `SETS=text` end with an error for reasons that are written down. In the code, start at `src/main.rs`, and then `src/layout/` for boxes or `src/load.rs` for pages that do not open.
