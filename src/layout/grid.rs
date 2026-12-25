@@ -728,7 +728,7 @@ impl<'a> Work<'a> {
         let widths = grid.areas(true, &across, columns);
         let mut down = self.size_tracks(grid, false, rows, &widths);
         let length = length_of(&down, rows.gap);
-        if grid.items.iter().any(|item| item.is_across || self.has_ratio(item.id)) {
+        if grid.items.iter().any(|item| item.is_across || self.has_ratio_within(item.id)) {
             let known = grid.areas(false, &down, rows);
             if known != heights {
                 across = self.size_tracks(grid, true, columns, &known);
@@ -739,6 +739,14 @@ impl<'a> Work<'a> {
             }
         }
         (across, down, length)
+    }
+
+    /// Whether the width that a box asks for can hang on its height, because of its ratio or that of an item in it.
+    fn has_ratio_within(&self, id: BoxId) -> bool {
+        let boxed = &self.boxes.boxes[id];
+        self.has_ratio(id)
+            || matches!(boxed.kind, Kind::Flex | Kind::Grid)
+                && boxed.children.iter().any(|id| self.has_ratio_within(*id))
     }
 
     /// The space of an item for its parts, in its own axes. Along each axis it is as much room as is known.
