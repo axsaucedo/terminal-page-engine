@@ -8,11 +8,14 @@ docusaurus boxes
 docusaurus lines
 effective-go boxes
 effective-go lines
+ghpages-nlohmann boxes
 ghpages-nlohmann lines
 git-rebase boxes
 git-rebase lines
 lua-manual boxes
 lua-manual lines
+man7-open boxes
+man7-open lines
 nginx-guide boxes
 nginx-guide lines
 openbsd-ls boxes
@@ -33,3 +36,4 @@ rustdoc-vec boxes
 rustdoc-vec lines
 sqlite-select boxes
 sqlite-select lines
+wikipedia-box lines

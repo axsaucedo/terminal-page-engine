@@ -15,6 +15,7 @@ effective-go order
 effective-go place
 ghpages-nlohmann null
 ghpages-nlohmann order
+ghpages-nlohmann place
 git-rebase null
 git-rebase order
 git-rebase place
@@ -23,6 +24,7 @@ lua-manual order
 lua-manual place
 man7-open null
 man7-open order
+man7-open place
 nginx-guide null
 nginx-guide order
 nginx-guide place

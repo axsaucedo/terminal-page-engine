@@ -4440,6 +4440,7 @@ css/css-sizing/stretch/block-height-002.html#2
 css/css-sizing/stretch/block-height-002.html#3
 css/css-sizing/stretch/block-height-002.html#4
 css/css-sizing/stretch/block-height-005.html#1
+css/css-sizing/stretch/block-height-005.html#2
 css/css-sizing/stretch/block-height-005.html#3
 css/css-sizing/stretch/block-height-005.html#4
 css/css-sizing/stretch/block-height-007.html#1
