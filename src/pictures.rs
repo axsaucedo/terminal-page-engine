@@ -229,13 +229,12 @@ fn candidates(set: &str, sizes: Option<&str>, src: Option<&str>, screen: &Screen
     out
 }
 
-/// The candidate for a screen with one point in a pixel. Of two around it Chromium takes the lower one if 1 is below the middle of both.
+/// The candidate for a screen with one point in a pixel: the least that is enough, or else the most.
 fn best(mut set: Vec<(String, f32)>) -> Option<(String, f32)> {
     set.sort_by(|a, b| a.1.total_cmp(&b.1));
-    set.dedup_by(|later, first| later.1 == first.1);
     let at = set.iter().position(|(_, density)| *density >= 1.0).unwrap_or(set.len().max(1) - 1);
-    let is_near = at > 0 && set[at].1 > 1.0 && (set[at - 1].1 * set[at].1).sqrt() >= 1.0;
-    set.into_iter().nth(at - is_near as usize)
+    let density = set.get(at)?.1;
+    set.into_iter().find(|candidate| candidate.1 == density)
 }
 
 /// The size of a picture that Chromium can show.

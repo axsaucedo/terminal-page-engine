@@ -222,6 +222,8 @@ impl Builder<'_> {
             self.some(tree.children(parent).filter(|node| Some(*node) != summary), parent, &mut closed);
             self.fill(id, closed);
             self.whole(id, content);
+        } else if self.is_missing(parent) {
+            self.put_instead(parent, content);
         } else {
             self.some(tree.children(parent), parent, content);
         }
@@ -240,9 +242,10 @@ impl Builder<'_> {
                 }
                 continue;
             };
-            if style.layout.display == Display::None {
+            if style.layout.display == Display::None || self.is_nothing(node) {
                 continue;
             }
+            let style = if self.is_missing(node) { self.without_picture(node, style) } else { style };
             self.counters.enter(self.tree, Some(node), &style);
             match style.layout.display {
                 _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
@@ -269,6 +272,49 @@ impl Builder<'_> {
             }
             self.counters.leave();
         }
+    }
+
+    /// A picture that cannot be had: its words stand for it.
+    fn is_missing(&self, node: NodeId) -> bool {
+        self.tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == n::IMG) && self.styles.pictures.of(node).flatten().is_none()
+    }
+
+    /// As in Chromium, an embed element without an address makes no box.
+    fn is_nothing(&self, node: NodeId) -> bool {
+        self.tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == n::EMBED) && [n::SRC, n::TYPE].iter().all(|name| self.tree.attr(node, *name).is_none())
+    }
+
+    /// The words for a missing picture, and whether there is a small sign before them.
+    fn instead(&self, node: NodeId) -> (&str, bool) {
+        let get = |name| self.tree.attr(node, name);
+        let words = get(n::ALT).or(get(n::TITLE)).unwrap_or("").trim();
+        (words, !words.is_empty() || get(n::ALT) != Some("") && get(n::SRC).or(get(n::SRCSET)).is_some())
+    }
+
+    /// In a line Chromium takes the asked size of a missing picture only if it has no words and both sides are given.
+    fn without_picture(&self, node: NodeId, mut style: Rc<Computed>) -> Rc<Computed> {
+        let is_sized = !matches!(style.layout.width, Size::Auto) && !matches!(style.layout.height, Size::Auto) && self.instead(node).0.is_empty();
+        if style.layout.display == Display::Inline {
+            let layout = Rc::make_mut(&mut Rc::make_mut(&mut style).layout);
+            layout.display = Display::InlineBlock;
+            if !is_sized {
+                (layout.width, layout.height, layout.aspect_ratio) = (Size::Auto, Size::Auto, self.first.layout.aspect_ratio.clone());
+            }
+        }
+        style
+    }
+
+    fn put_instead(&mut self, node: NodeId, content: &mut Children) {
+        let (words, has_sign) = self.instead(node);
+        let (mut words, mut out) = (words.to_string(), Vec::new());
+        if has_sign {
+            let mut style = Computed::child_of(&content.style, &self.first);
+            Rc::make_mut(&mut style.layout).float = Float::Left;
+            out.push(self.add(Rc::new(style), None, Kind::Replaced(Natural::new(16.0, 16.0))));
+        }
+        let style = Rc::new(Computed::child_of(&content.style, &self.first));
+        self.words(&mut words, &style, &mut out);
+        content.line.extend(out);
     }
 
     /// A box that is laid out on its own, in a line or as a block.
@@ -593,15 +639,20 @@ fn natural_size(styles: &Styles, tree: &Tree, node: NodeId) -> Option<Natural> {
         return None;
     }
     let number = |name| tree.attr(node, name).and_then(|value| value.trim().parse::<u32>().ok());
-    let usual = Natural::new(300.0, 150.0);
-    let picture = styles.pictures.of(node).flatten();
+    let flat = |width, height| Natural { ratio: None, ..Natural::new(width, height) };
+    let named = styles.pictures.of(node);
+    let picture = named.flatten();
+    let is_page = |name| tree.attr(node, name).is_some_and(|address| !address.trim().is_empty()) && named.is_none();
     match element.name {
         n::CANVAS => Some(Natural::new(number(n::WIDTH).unwrap_or(300) as f32, number(n::HEIGHT).unwrap_or(150) as f32)),
-        n::VIDEO => Some(picture.unwrap_or(usual)),
-        n::EMBED | n::OBJECT => Some(picture.unwrap_or(Natural { ratio: None, ..usual })),
-        n::IFRAME => Some(Natural { ratio: None, ..usual }),
-        n::IMG => Some(picture.unwrap_or(Natural { ratio: None, ..Natural::new(0.0, 0.0) })),
-        n::INPUT | n::SELECT | n::TEXTAREA | n::PROGRESS => Some(Natural { ratio: None, ..Natural::new(0.0, 0.0) }),
+        n::VIDEO => Some(picture.unwrap_or(flat(300.0, 150.0))),
+        n::AUDIO => Some(flat(300.0, 54.0)),
+        n::EMBED => Some(picture.unwrap_or(if named.is_some() { flat(0.0, 0.0) } else { flat(300.0, 150.0) })),
+        // Without a file its content stands for it.
+        n::OBJECT => picture.or(is_page(n::DATA).then_some(flat(300.0, 150.0))),
+        n::IFRAME => Some(flat(300.0, 150.0)),
+        n::IMG => picture,
+        n::INPUT | n::SELECT | n::TEXTAREA | n::PROGRESS => Some(flat(0.0, 0.0)),
         _ => None,
     }
 }

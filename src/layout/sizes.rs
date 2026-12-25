@@ -5,6 +5,7 @@ use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
+use crate::pictures::Natural;
 use crate::style::properties::{BoxSizing, Computed, Float, Px, Size};
 use crate::style::values::{Length, snap};
 
@@ -76,7 +77,9 @@ impl Work<'_> {
     fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
         let boxed = &self.boxes.boxes[id];
         let Kind::Replaced(natural) = boxed.kind else { return None };
-        let (width, height) = natural.size((300.0, 150.0));
+        // With only a ratio it fills the room, and asks for none.
+        let usual = if natural.ratio.is_some() { (0.0, 0.0) } else { (300.0, 150.0) };
+        let (width, height) = natural.size(usual);
         Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
     }
 
@@ -90,6 +93,11 @@ impl Work<'_> {
             .turned(Flow::of(style).is_vertical());
         let known = |size: Option<Px>| snap(size.map_or(0.0, |Px(px)| px) as f64);
         Axes::new(is_inline.then(|| known(size.inline)), is_all.then(|| known(size.block)))
+    }
+
+    /// Something from outside that has a ratio and no size.
+    fn fills(&self, id: BoxId) -> bool {
+        matches!(self.boxes.boxes[id].kind, Kind::Replaced(Natural { width: None, height: None, ratio: Some(_) }))
     }
 
     pub fn has_ratio(&self, id: BoxId) -> bool {
@@ -150,7 +158,7 @@ impl Work<'_> {
         let is_loose = is_word(size) || length(size, space.basis.inline).is_none();
         let wanted = match wanted {
             Some(wanted) => wanted,
-            None if space.stretch.inline && room.is_some() => limited(room.unwrap_or(0.0)),
+            None if (space.stretch.inline || self.fills(id)) && room.is_some() => limited(room.unwrap_or(0.0)),
             None => word(self, &Size::FitContent).unwrap_or(0.0),
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
