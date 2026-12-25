@@ -60,14 +60,7 @@ column-rule-visibility-items normal all
 column-rule-width thin medium thick <length> repeat()
 column-span none all
 column-wrap auto wrap nowrap
-contain-intrinsic-block-size none <length>
-contain-intrinsic-height none <length>
-contain-intrinsic-inline-size none <length>
-contain-intrinsic-size none <length>
-contain-intrinsic-width none <length>
-container <name> <dashed>
 container-name <name> <dashed>
-container-type normal inline-size size scroll-state
 corner-block-end-shape round square bevel
 corner-block-start-shape round square bevel
 corner-bottom-left-shape round square bevel
@@ -146,7 +139,6 @@ offset-position auto normal left right top bottom center <length> <percent>
 offset-rotate auto reverse <angle>
 orphans <integer>
 overflow-anchor none auto visible
-overflow-clip-margin content-box border-box padding-box <length>
 overlay none auto
 overscroll-behavior none auto contain
 overscroll-behavior-block none auto contain
@@ -160,7 +152,6 @@ page-break-inside auto avoid
 page-margin-safety none add
 page-orientation upright
 paint-order normal fill stroke
-perspective-origin left right top bottom center <length> <percent>
 pointer-events none auto all fill visible painted visiblepainted visiblefill visiblestroke stroke bounding-box
 position-anchor none auto normal <dashed>
 position-area none left right top bottom center start end inline-start inline-end span-all self-start self-end
@@ -286,7 +277,6 @@ timeline-trigger-name none <dashed>
 timeline-trigger-source none auto <dashed> scroll() view()
 touch-action none auto pan-x pan-y pan-left pan-right pan-up pan-down pinch-zoom manipulation
 transform-box content-box border-box fill-box stroke-box view-box
-transform-style preserve-3d flat
 transition <time> <name> <dashed> cubic-bezier() steps() linear()
 transition-behavior normal allow-discrete
 transition-delay <time>
@@ -368,7 +358,6 @@ view-transition-scope none all
 -webkit-mask-position-y top bottom center <length> <percent>
 -webkit-mask-repeat round repeat no-repeat repeat-x repeat-y
 -webkit-mask-size auto contain cover <length> <percent>
--webkit-perspective-origin left right top bottom center <length> <percent>
 -webkit-perspective-origin-x left right center <length> <percent>
 -webkit-perspective-origin-y top bottom center <length> <percent>
 -webkit-print-color-adjust exact economy
@@ -394,7 +383,6 @@ view-transition-scope none all
 -webkit-transform-origin-x left right center <length> <percent>
 -webkit-transform-origin-y top bottom center <length> <percent>
 -webkit-transform-origin-z <length>
--webkit-transform-style preserve-3d flat
 -webkit-transition <time> <name> <dashed> cubic-bezier() steps() linear()
 -webkit-transition-delay <time>
 -webkit-transition-duration <time>

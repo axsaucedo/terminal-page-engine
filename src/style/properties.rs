@@ -108,6 +108,7 @@ keywords! {
         Exclusion "exclusion", Hue "hue", Saturation "saturation", Color "color", Luminosity "luminosity", PlusLighter "plus-lighter",
     }
     Isolation { Auto "auto", Isolate "isolate", }
+    TransformStyle { Flat "flat", Preserve3d "preserve-3d", }
     DecorationStyle { Solid "solid", Double "double", Dotted "dotted", Dashed "dashed", Wavy "wavy", }
     FontCaps {
         Normal "normal", SmallCaps "small-caps", AllSmallCaps "all-small-caps", PetiteCaps "petite-caps",
@@ -282,6 +283,10 @@ properties! {
         Left left: Auto<Length> = Auto::Auto, "left", |c, x| auto(c, x, length);
         ZIndex z_index: Auto<i32> = Auto::Auto, "z-index", |c, x| auto(c, x, integer);
         VerticalAlign vertical_align: VerticalAlign = VerticalAlign::Baseline, "vertical-align", vertical_align;
+        ContainerType container_type: Words = Words::of("normal"), "container-type", |c, _| words(c, &["inline-size size", "scroll-state"], "normal");
+        ContainIntrinsicWidth contain_intrinsic_width: Option<Px> = None, "contain-intrinsic-width", contain_intrinsic;
+        ContainIntrinsicHeight contain_intrinsic_height: Option<Px> = None, "contain-intrinsic-height", contain_intrinsic;
+        OverflowClipMargin overflow_clip_margin: ClipMargin = ClipMargin(BackgroundBox::PaddingBox, 0.0), "overflow-clip-margin", clip_margin;
         AspectRatio aspect_ratio: AspectRatio = AspectRatio { has_auto: true, ratio: None }, "aspect-ratio", aspect_ratio;
         TableLayout table_layout: TableLayout = TableLayout::Auto, "table-layout", TableLayout::read;
         UnicodeBidi unicode_bidi: UnicodeBidi = UnicodeBidi::Normal, "unicode-bidi", UnicodeBidi::read;
@@ -337,6 +342,8 @@ properties! {
         Rotate rotate: Option<Rotation> = None, "rotate", rotate;
         Scale scale: Option<[f32; 3]> = None, "scale", scale;
         Perspective perspective: Option<Px> = None, "perspective", |c, x| if c.keyword("none") { Some(None) } else { x.positive_px(c).map(|px| Some(Px(px))) };
+        PerspectiveOrigin perspective_origin: Point = Point(Length::Percent(50.0), Length::Percent(50.0), 0.0), "perspective-origin", |c, x| position(c, x).map(|(x, y)| Point(x, y, 0.0));
+        TransformStyle transform_style: TransformStyle = TransformStyle::Flat, "transform-style", TransformStyle::read;
         Filter filter: Option<Rc<str>> = None, "filter", filters;
         BackdropFilter backdrop_filter: Option<Rc<str>> = None, "backdrop-filter", filters;
         ClipPath clip_path: Option<Rc<str>> = None, "clip-path", |c, x| functions(c, x, "url inset circle ellipse polygon path rect xywh shape border-box padding-box content-box margin-box fill-box stroke-box view-box");
@@ -599,6 +606,10 @@ pub enum BackgroundSize {
 impl BackgroundSize {
     const AUTO: BackgroundSize = BackgroundSize::Sizes(None, None);
 }
+
+/// How far what sticks out of a box with overflow: clip is still seen, and from which of its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipMargin(pub BackgroundBox, pub f32);
 
 /// Lengths are Px or percentages, and angles are Px too, in degrees. A plain number is Px as well.
 #[derive(Clone, Debug, PartialEq)]
@@ -1602,6 +1613,18 @@ fn scale(c: C, x: &Context) -> Option<Option<[f32; 3]>> {
     Some(Some([first, second, if c.is_done() { 1.0 } else { x.number_or_percent(c)? as f32 }]))
 }
 
+/// The size that stands for the content of a box whose content counts nothing. The word auto asks for the last size it had, and there is none.
+fn contain_intrinsic(c: C, x: &Context) -> Option<Option<Px>> {
+    c.keyword("auto");
+    if c.keyword("none") { Some(None) } else { x.positive_px(c).map(|px| Some(Px(px))) }
+}
+
+fn clip_margin(c: C, x: &Context) -> Option<ClipMargin> {
+    let from = BackgroundBox::read(c, x);
+    let px = if from.is_some() && c.is_done() { 0.0 } else { x.positive_px(c)? };
+    Some(ClipMargin(from.or_else(|| BackgroundBox::read(c, x)).unwrap_or(BackgroundBox::PaddingBox), px))
+}
+
 fn clip(c: C, x: &Context) -> Option<Auto<[Auto<Px>; 4]>> {
     if c.keyword("auto") {
         return Some(Auto::Auto);
@@ -2545,6 +2568,18 @@ impl Print for Point {
         if self.2 != 0.0 {
             out.push(' ');
             print_px(out, self.2);
+        }
+    }
+}
+
+impl Print for ClipMargin {
+    fn print(&self, out: &mut String, _: &Computed) {
+        if self.0 != BackgroundBox::PaddingBox {
+            out.push_str(self.0.word());
+        }
+        if self.0 == BackgroundBox::PaddingBox || self.1 != 0.0 {
+            out.push_str(if out.is_empty() { "" } else { " " });
+            print_px(out, self.1);
         }
     }
 }

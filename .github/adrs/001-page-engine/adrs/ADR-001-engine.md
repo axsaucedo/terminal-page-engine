@@ -15,7 +15,7 @@ What turns a page into boxes and pixels.
 **Styles.**
 
 - In version 1: selectors up to `:has()`, nesting, `@layer`, `@media`, `@supports`, `@import`, `@font-face`, `@namespace`, `@property`, `var()`, the math functions `calc`, `min`, `max` and `clamp`, and all colour notations with `color-mix()` and `light-dark()`. Not in version 1: `@container`, `@scope`, typed `attr()`, `if()`, animations and transitions. What is not in version 1 is skipped as an unknown rule or value.
-- The standard decides. Where browsers differ from each other or from the standard, Chromium decides, because it is what the pages are judged by.
+- The standard decides, and a published test counts as its reading. Where neither speaks clearly or browsers differ, Chromium decides, because it is what the pages are judged by. This holds for layout too.
 - `@supports` gives Chromium's answer, also for what comes in a later phase or never. A page then takes the same branch as in Chromium, and the two stay comparable.
 - Media features have fixed values, whatever the terminal is: `screen`, 1 pixel per CSS pixel, 8 bit colour, light, no preference for motion or contrast, no forced colours, hover and a fine pointer, no scripting. An `em` in a media query is 16 pixels. The size is the viewport.
 - Every link with an `href` is `:link`, and none is `:visited`. States that the markup sets, such as `:checked` and `:disabled`, follow it. `:hover`, `:focus`, `:active` and `:target` match nothing.
@@ -28,7 +28,7 @@ What turns a page into boxes and pixels.
 **One function lays out any box that starts its own formatting context.**
 
 - In: for each axis the available space (a length, min-content or max-content), a forced size if the parent has set one, and the percentage basis or none; and the parent's writing mode.
-- Out: size, first and last baseline or none, overflow size, placed children, and the absolute boxes still waiting for their containing block, each with its static position.
+- Out: size, first and last baseline or none, the end of what flows in the box, placed children, and the absolute boxes still waiting for their containing block, each with its static position: a point and the edge kept there on each axis. Overflow, sticky shifts and transforms are worked out in one pass after layout, because they need final places.
 - Blocks inside one block formatting context are laid out by the block code itself, which passes floats and open margins along. Those never cross this interface.
 - Minimum and maximum size are this same function with min-content or max-content space.
 

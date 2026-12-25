@@ -21,6 +21,12 @@ impl<T> Axes<T> {
     }
 }
 
+impl Axes<f32> {
+    pub fn plus(self, other: Self) -> Self {
+        Axes { inline: self.inline + other.inline, block: self.block + other.block }
+    }
+}
+
 /// One thing for each edge of a box.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sides<T> {
@@ -70,6 +76,17 @@ impl Flow {
     /// Lines stack from right to left.
     fn stacks_back(self) -> bool {
         matches!(self.mode, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+    }
+
+    /// Whether the start of each axis is at the right or at the bottom.
+    pub fn far(self) -> Axes<bool> {
+        Axes::new(self.starts_far(), self.stacks_back())
+    }
+
+    /// Whether each axis runs against that of the other, for the axes of this one.
+    pub fn against(self, other: Flow) -> Axes<bool> {
+        let (own, other) = (self.far(), other.far().turned(self.is_across(other)));
+        Axes::new(own.inline != other.inline, own.block != other.block)
     }
 
     /// From top, right, bottom and left.

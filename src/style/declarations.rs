@@ -72,6 +72,12 @@ const RADII: Four = [
 const SIZE: Four = [Prop::Width, Prop::Height, Prop::Width, Prop::Height];
 const MIN_SIZE: Four = [Prop::MinWidth, Prop::MinHeight, Prop::MinWidth, Prop::MinHeight];
 const MAX_SIZE: Four = [Prop::MaxWidth, Prop::MaxHeight, Prop::MaxWidth, Prop::MaxHeight];
+const INTRINSIC: Four = [
+    Prop::ContainIntrinsicWidth,
+    Prop::ContainIntrinsicHeight,
+    Prop::ContainIntrinsicWidth,
+    Prop::ContainIntrinsicHeight,
+];
 const OVERFLOW: Four = [Prop::OverflowX, Prop::OverflowY, Prop::OverflowX, Prop::OverflowY];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -121,6 +127,8 @@ const LOGICAL: &[(&str, Four, Part)] = &[
     ("min-block-size", MIN_SIZE, Part::Block),
     ("max-inline-size", MAX_SIZE, Part::Inline),
     ("max-block-size", MAX_SIZE, Part::Block),
+    ("contain-intrinsic-inline-size", INTRINSIC, Part::Inline),
+    ("contain-intrinsic-block-size", INTRINSIC, Part::Block),
     ("overflow-inline", OVERFLOW, Part::Inline),
     ("overflow-block", OVERFLOW, Part::Block),
 ];
@@ -189,7 +197,8 @@ const ALIASES: &[(&str, &str)] = &[
 const WITH_WEBKIT: &str = "align-content align-items align-self appearance background-clip background-origin background-size
     border-bottom-left-radius border-bottom-right-radius border-top-left-radius border-top-right-radius border-radius box-shadow box-sizing
     clip-path column-count column-gap column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap
-    font-feature-settings justify-content mask-image opacity order perspective transform transform-origin writing-mode";
+    font-feature-settings justify-content mask-image opacity order perspective perspective-origin transform transform-origin
+    transform-style writing-mode";
 
 const SHORTHANDS: &[&str] = &[
     "margin",
@@ -232,6 +241,8 @@ const SHORTHANDS: &[&str] = &[
     "place-content",
     "place-items",
     "place-self",
+    "contain-intrinsic-size",
+    "container",
     "background",
     "background-position",
     "white-space",
@@ -511,6 +522,8 @@ pub fn parts(names: &Names, short: &str) -> Vec<Target> {
         "place-content" => list(&["align-content", "justify-content"]),
         "place-items" => list(&["align-items", "justify-items"]),
         "place-self" => list(&["align-self", "justify-self"]),
+        "contain-intrinsic-size" => list(&["contain-intrinsic-width", "contain-intrinsic-height"]),
+        "container" => list(&["container-type"]),
         "background-position" => list(&["background-position-x", "background-position-y"]),
         "background" => list(&BACKGROUND),
         "white-space" => list(&["white-space-collapse", "text-wrap-mode"]),
@@ -692,6 +705,7 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
         | "place-content"
         | "place-items"
         | "place-self"
+        | "contain-intrinsic-size"
         | "margin-block"
         | "margin-inline"
         | "padding-block"
@@ -704,6 +718,13 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
         | "border-inline-style"
         | "border-block-color"
         | "border-inline-color" => two(targets, tokens, &words, short, x),
+        // The name counts only for @container, which is not in version 1.
+        "container" => {
+            let (names, kind) = at_slash(tokens)?;
+            let is_fine = !names.is_empty() && names.iter().all(|t| matches!(t, Token::Ident(_) | Token::Space));
+            let kind = kind.map_or(ident("normal"), |kind| join(&components(kind)));
+            (is_fine && is_valid(&targets[0], &kind, x)).then(|| targets.into_iter().zip([Some(kind)]).collect())
+        }
         "grid-area" => {
             let mut lines = vec![at_slash(tokens)?];
             while let Some(rest) = lines[lines.len() - 1].1 {
@@ -779,7 +800,7 @@ fn two(targets: Vec<Target>, tokens: &[Token], words: &[&[Token]], short: &str, 
         let second = second.map(|line| join(&components(line)));
         let usual = if is_name(&first) { first.clone() } else { ident("auto") };
         (first, second.unwrap_or(usual))
-    } else if short.starts_with("place") {
+    } else if short.starts_with("place") || short == "contain-intrinsic-size" {
         // Each may have two words, so the first cut that both take is the one.
         if is_valid(&targets[0], tokens, x) && is_valid(&targets[1], tokens, x) {
             (tokens.to_vec(), tokens.to_vec())

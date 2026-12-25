@@ -3,8 +3,9 @@
 use super::block::{Content as Flow_, Margins};
 use super::geometry::{Axes, Flow, Sides};
 use super::inline::{Content, Item, Part, gaps, hangs, is_tab, may_split, vanishes};
-use super::tree::{BoxId, Kind, is_inline_display};
-use super::{Frame, Inner, Layout, Placed, Text, Waiting, Work, lifted, scrolls};
+use super::position::{Waiting, moved};
+use super::tree::{BoxId, Kind, is_inline_level};
+use super::{Frame, Inner, Layout, Placed, Text, Work, scrolls};
 use crate::parse::tree::Quirks;
 use crate::style::properties::*;
 use crate::style::values::{Color, Ink, snap};
@@ -92,6 +93,8 @@ struct Node {
     reach: Height,
     /// How far its baseline is below that of its parent.
     shift: f32,
+    /// How far position: relative moves it, with all that is around it.
+    moved: Axes<f32>,
     /// The baseline, from the top of the line.
     base: f32,
     frame: Frame,
@@ -222,6 +225,7 @@ impl Work<'_> {
                         available: Axes::new(super::Available::Max, super::Available::Max),
                         forced: Axes::default(),
                         basis: Axes::default(),
+                        stretch: Axes::default(),
                         parent: mode,
                     };
                     edge(&self.inline_frame(item.id, &space), item.part)
@@ -529,7 +533,9 @@ impl Work<'_> {
         let mut nodes = vec![self.node(id, 0, 0.0, Frame::default())];
         for id in around.iter() {
             let frame = self.inline_frame(*id, &self.space_in(inner, false));
-            nodes.push(self.node(*id, nodes.len() - 1, 0.0, frame));
+            let mut node = self.node(*id, nodes.len() - 1, 0.0, frame);
+            node.moved = nodes[node.parent].moved.plus(self.moved(*id, inner));
+            nodes.push(node);
         }
         let style = &*self.boxes.boxes[id].style;
         let (gap, shift) = self.aligned(style, content, line, room - indent - line.width);
@@ -547,7 +553,9 @@ impl Work<'_> {
                 Part::Open => {
                     let frame = self.inline_frame(item.id, &self.space_in(inner, false));
                     is_there |= has_edge(&frame);
-                    nodes.push(self.node(item.id, current, at + frame.margin.inline_start, frame));
+                    let mut node = self.node(item.id, current, at + frame.margin.inline_start, frame);
+                    node.moved = nodes[current].moved.plus(self.moved(item.id, inner));
+                    nodes.push(node);
                     around.push(item.id);
                     current = nodes.len() - 1;
                 }
@@ -559,12 +567,13 @@ impl Work<'_> {
                 }
                 Part::Away => {
                     // A box that was a block stands below what is on the line.
-                    let is_block = !is_inline_display(boxed.style.layout.own_display);
+                    let is_block = !is_inline_level(boxed.style.layout.own_display);
                     if is_block && is_there {
                         below.push(out.waiting.len());
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
-                    out.waiting.push(Waiting { id: item.id, offset: Axes::new(inline, start.block) });
+                    let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
+                    out.waiting.push(Waiting { id: item.id, offset, edge: Axes::default() });
                 }
                 Part::Chance => is_there = true,
                 Part::Text | Part::Break | Part::Atomic => {
@@ -631,7 +640,7 @@ impl Work<'_> {
             let offset = Axes::new(start.inline + node.from, place(top, block));
             let layout = Layout { size, border: node.frame.border, padding: node.frame.padding, ..Layout::default() };
             let margin = own.edges(node.frame.margin);
-            out.children.push(Placed { id: node.id, offset, margin, layout: Rc::new(layout) });
+            out.children.push(Placed { id: node.id, offset: offset.plus(node.moved), moved: node.moved, margin, layout: Rc::new(layout) });
         }
         for leaf in &leaves {
             let item = &content.items[leaf.piece.item];
@@ -645,15 +654,18 @@ impl Work<'_> {
                     None => node.base + leaf.shift - leaf.height.above,
                 };
                 let offset = Axes::new(start.inline + leaf.from + margin.inline_start, place(top, leaf.height.sum()) + margin.block_start);
-                out.waiting.extend(lifted(layout, own, offset, inner.flow));
-                out.children.push(Placed { id: item.id, offset, margin: own.edges(frame.margin), layout: layout.clone() });
+                let moved = node.moved.plus(self.moved(item.id, inner));
+                let offset = offset.plus(moved);
+                out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));
+                out.children.push(Placed { id: item.id, offset, moved, margin: own.edges(frame.margin), layout: layout.clone() });
             } else {
                 let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
                 let offset = Axes::new(start.inline + leaf.from, place(node.base - above, above + below));
                 let text = Text { lines: id, from: leaf.piece.from, to: leaf.piece.to, gap: leaf.gap };
                 let size = Axes::new(leaf.width, above + below);
                 let layout = Layout { size, baselines: [Some(above); 2], text: Some(text), ..Layout::default() };
-                out.children.push(Placed { id: item.id, offset, margin: [0.0; 4], layout: Rc::new(layout) });
+                let (offset, moved) = (offset.plus(node.moved), node.moved);
+                out.children.push(Placed { id: item.id, offset, moved, margin: [0.0; 4], layout: Rc::new(layout) });
             }
         }
         if !is_there {
@@ -662,6 +674,10 @@ impl Work<'_> {
         let base = place(nodes[0].base, 0.0);
         out.baselines = [out.baselines[0].or(Some(base)), Some(base)];
         Some(height)
+    }
+
+    fn moved(&self, id: BoxId, inner: &Inner) -> Axes<f32> {
+        moved(self.style(id), inner.flow, Axes::new(Some(inner.inline), inner.basis))
     }
 
     /// How far each inline box reaches above and below its baseline, with its edges. As in Chromium, one that differs in nothing from what
@@ -707,7 +723,7 @@ impl Work<'_> {
         let style = self.style(id);
         let metrics = middled(style, self.fonts.metrics(&style.font));
         let strut = self.strut(style, &metrics);
-        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, base: 0.0, frame, has_text: false }
+        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false }
     }
 
     /// The line-height of a style around the baseline of a font.
