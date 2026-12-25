@@ -15,9 +15,9 @@ use std::rc::Rc;
 pub struct Margins {
     most: f32,
     least: f32,
-    /// The largest that comes from the browser. Without a doctype it counts nothing at the start of the page.
+    /// The largest that comes from the browser. Without a doctype it counts nothing at the start and the end of the page.
     usual: f32,
-    is_page_start: bool,
+    is_page_edge: bool,
 }
 
 impl Margins {
@@ -29,8 +29,12 @@ impl Margins {
         Margins { usual: self.usual.max(margin), ..self }
     }
 
+    fn and_either(self, margin: f32, is_usual: bool) -> Margins {
+        if is_usual { self.and_usual(margin) } else { self.and(margin) }
+    }
+
     pub fn sum(self) -> f32 {
-        self.most.max(if self.is_page_start { 0.0 } else { self.usual }) + self.least
+        self.most.max(if self.is_page_edge { 0.0 } else { self.usual }) + self.least
     }
 }
 
@@ -122,7 +126,7 @@ impl Work<'_> {
         }
         let mut reach = content.block;
         if !ends_open && content.rise.is_some() {
-            reach += content.open.sum();
+            reach += Margins { is_page_edge: self.quirks && self.drops_usual(id), ..content.open }.sum();
         }
         let flowing = reach;
         if chain.is_none() {
@@ -130,6 +134,7 @@ impl Work<'_> {
             reach = reach.max(self.floats.end());
         }
         let end = frame.margin.block_end;
+        let is_usual = self.quirks && Flow::of(self.style(id)).sides(self.usual_margins(id)).block_end;
         let given = open.unwrap_or_default();
         let mut natural = self.contained(id).block.unwrap_or(reach.max(0.0)) + edge.block() + taken;
         if let Some(room) = filling {
@@ -138,7 +143,7 @@ impl Work<'_> {
                 frame.margin.block()
             } else {
                 let is_last_open = ends_open && content.rise.is_some();
-                rise + if is_last_open { content.open.and(end).sum() } else { end }
+                rise + if is_last_open { content.open.and_either(end, is_usual).sum() } else { end }
             };
             natural = natural.max(room - margins);
         }
@@ -148,14 +153,14 @@ impl Work<'_> {
         let size = Axes::new(inline, block);
         let is_through = content.rise.is_none() && ends_open && block == 0.0;
         let (rise, open) = match content.rise {
-            _ if is_through => (content.open.sum(), content.open.and(end)),
-            None if filling.is_some() || content.least > 0.0 => (content.open.sum(), content.open.and(end)),
-            None => (content.open.sum(), Margins::default().and(end)),
+            _ if is_through => (content.open.sum(), content.open.and_either(end, is_usual)),
+            None if filling.is_some() || content.least > 0.0 => (content.open.sum(), content.open.and_either(end, is_usual)),
+            None => (content.open.sum(), Margins::default().and_either(end, is_usual)),
             Some(rise) => {
                 // The margin of the last child sticks out only of a box that ends where the child does.
                 let sticks_out = ends_open && settled.is_none() && block == natural;
                 let open = if sticks_out { content.open } else { Margins::default() };
-                (if starts_open { rise } else { given.sum() }, open.and(end))
+                (if starts_open { rise } else { given.sum() }, open.and_either(end, is_usual))
             }
         };
         let shift = self.content_shift(id, block - edge.block() - taken - reach.max(0.0));
@@ -318,11 +323,11 @@ impl Work<'_> {
     ) -> Content {
         let boxes = self.boxes;
         let around_style = around.map(|id| &*boxes.boxes[id].style);
-        let is_page_start = self.quirks && around.is_some_and(|id| self.drops_usual(id));
+        let is_page_edge = self.quirks && around.is_some_and(|id| self.drops_usual(id));
         let mut out = Content {
             rise: if open.is_some() { None } else { Some(0.0) },
             open: Margins {
-                is_page_start: is_page_start || open.is_some_and(|open| open.is_page_start),
+                is_page_edge: is_page_edge || open.is_some_and(|open| open.is_page_edge),
                 ..open.unwrap_or_default()
             },
             ..Content::default()

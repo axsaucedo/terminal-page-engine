@@ -26,7 +26,8 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
         // As in Chromium, nothing tells where the words of an option are.
         let Some(parent) = tree[piece.node].parent.filter(|parent| tree.element(*parent).is_none_or(|e| e.name != n::OPTION)) else { continue };
         let parent = parent.index();
-        if piece.flat.width() > 0.0 {
+        let has_words = matches!(&tree[piece.node].data, Data::Text(text) if !text.trim().is_empty());
+        if has_words && piece.flat.width() > 0.0 {
             tops[parent].insert((piece.flat.top + 0.5).floor() as i64);
         }
         if with_words {
