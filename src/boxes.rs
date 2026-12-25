@@ -21,13 +21,24 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
     // The tops of the lines, and the words, by the element around the text.
     let mut tops: Vec<HashSet<i64>> = vec![HashSet::new(); tree.len()];
     let mut words: Vec<Vec<Json>> = vec![Vec::new(); if with_words { tree.len() } else { 0 }];
+    let mut last: Option<&Shown> = None;
     for piece in &shown {
-        let Some(parent) = tree[piece.node].parent.map(NodeId::index) else { continue };
-        if piece.flat.width() > 0.0 {
+        // As in Chromium, nothing tells where the words of an option are.
+        let Some(parent) = tree[piece.node].parent.filter(|parent| tree.element(*parent).is_none_or(|e| e.name != n::OPTION)) else { continue };
+        let parent = parent.index();
+        let has_words = matches!(&tree[piece.node].data, Data::Text(text) if !text.trim().is_empty());
+        if has_words && piece.flat.width() > 0.0 {
             tops[parent].insert((piece.flat.top + 0.5).floor() as i64);
         }
         if with_words {
-            words[parent].extend(words_in(&boxes, piece));
+            let (list, own) = (&mut words[parent], words_in(&boxes, piece));
+            // The two halves of a word that runs both ways come from left to right.
+            let is_split = last.is_some_and(|last| {
+                last.text.lines == piece.text.lines && last.text.to == piece.text.from && (last.flat.top == piece.flat.top && last.flat.left > piece.flat.left || last.flat.left == piece.flat.left && last.flat.top > piece.flat.top)
+            }) && splits_word(&boxes, piece);
+            let at = if is_split { list.len().saturating_sub(1) } else { list.len() };
+            list.splice(at..at, own);
+            last = Some(piece);
         }
     }
     let mut out = Vec::new();
@@ -98,11 +109,18 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
     Ok(Json::List(out))
 }
 
+/// Whether a piece starts in the middle of a word.
+fn splits_word(boxes: &BoxTree, piece: &Shown) -> bool {
+    let known = boxes.inline.borrow();
+    let is_in_word = |i: usize| known.get(&piece.text.lines).and_then(|content| content.text.get(i)).is_some_and(|c| !c.is_whitespace());
+    piece.text.from > 0 && is_in_word(piece.text.from - 1) && is_in_word(piece.text.from)
+}
+
 /// Left, top, width and height of each word on a line, and the word.
 fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
     let known = boxes.inline.borrow();
     let Some(content) = known.get(&piece.text.lines) else { return Vec::new() };
-    let layout::Text { from, to, gap, .. } = piece.text;
+    let layout::Text { from, to, gap, is_back, .. } = piece.text;
     let mode = boxes.boxes[piece.text.lines].style.text.writing_mode;
     let is_vertical = mode != WritingMode::HorizontalTb;
     let [x, y, wide, high] = [piece.flat.left, piece.flat.top, piece.flat.width(), piece.flat.height()];
@@ -119,6 +137,7 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
             let width = if gap > 0.0 { width.min(length - at) } else { width };
             let word: String = content.text[first..i].iter().collect();
             let mut add = |at: f32, width: f32| {
+                let at = if is_back { length - at - width } else { at };
                 let (at, width) = (at as f64, width as f64);
                 let place = match mode {
                     WritingMode::HorizontalTb => [x + at, y, width, high],

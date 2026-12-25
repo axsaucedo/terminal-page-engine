@@ -11,6 +11,7 @@ pub mod values;
 
 pub use crate::text::font;
 pub use cascade::{Styles, compute};
+pub use conditions::Screen;
 pub use selectors::Pseudo;
 
 use crate::parse::tree::{DOCUMENT, NodeId, Tree};

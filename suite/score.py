@@ -89,6 +89,7 @@ def own_checks(o, sets):
         todo["text and lines equal Chromium's, on a real page, by rule and at random"] = [here + "/text.py", "--pages", str(o.data / "pages")]
         todo["the table of line breaks is that of the published data"] = [here + "/linebreaks.py", "--check"]
     if "layout" in sets:
+        todo["floats, lists, pictures and controls equal Chromium's, in an article, by rule and at random"] = [here + "/flow.py"]
         todo["blocks and the command boxes equal Chromium's, on real pages and at random"] = [here + "/blocks.py", "--pages", str(o.data / "pages")]
         todo["flexboxes equal Chromium's, on written pages, at random and 40 deep"] = [here + "/flex.py"]
         todo["tables equal Chromium's, on written pages, by rule and at random"] = [here + "/tables.py"]

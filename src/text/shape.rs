@@ -51,7 +51,7 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
             continue;
         }
         let face = face_of(text[from]);
-        let is_same = |c: char| !is_cut(c) && (matches!(class(c), b'M' | b'z' | b'm') || if face.0 { c != ' ' && text[from] != ' ' && face_of(c) == face } else { c == ' ' || face_of(c) == face });
+        let is_same = |c: char| !is_cut(c) && (matches!(class(c), b'M' | b'z' | b'm') || if face.0 { c != ' ' && text[from] != ' ' && face_of(c) == face } else { c == ' ' && face.1 == 0 || face_of(c) == face });
         let mut last = script(text[from]);
         let mut ends = |c: char| {
             let next = script(c);
@@ -121,9 +121,12 @@ fn piece(
             places.push(from + i);
         }
     }
-    let has_ligatures = style.text.letter_spacing.0.resolve(0.0) == 0.0 && *style.font.font_variant_ligatures.0 != *"none";
-    let has_kerning = style.font.font_kerning != FontKerning::None;
+    // Core Text does not turn these two off by their letters.
+    let is_off = |feature: &str| style.font.font_feature_settings.0.iter().rfind(|(tag, _)| **tag == *feature).is_some_and(|(_, value)| *value == 0.0);
+    let has_ligatures = style.text.letter_spacing.0.resolve(0.0) == 0.0 && *style.font.font_variant_ligatures.0 != *"none" && !is_off("liga");
+    let has_kerning = style.font.font_kerning != FontKerning::None && !is_off("kern");
     let may_break = style.text.word_break != WordBreak::Normal || style.text.overflow_wrap != OverflowWrap::Normal || style.text.line_break == LineBreak::Anywhere;
+    let space = || used.font.shape(&[32], None, false, false).iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.1).sum::<f64>() + used.font.tracking(used.size);
     let mut others = Vec::new();
     for run in used.font.shape(&units, language, has_ligatures, has_kerning) {
         let name = run.font.name();
@@ -142,6 +145,8 @@ fn piece(
         let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
         for (i, (at, advance, alone)) in run.glyphs.iter().enumerate() {
             let place = places[*at];
+            // Core Text leaves a space beside an emoji in its font, and Chromium does not.
+            let emoji = if text[place - from] == ' ' { emoji.map(|_| space()) } else { emoji };
             out.widths[place] += if *advance > 0.0 { emoji.unwrap_or(*advance + tracking) } else { *advance };
             // An upright letter is as long as its font is high. Those of East Asia are squares and stand upright anyway.
             if let Some(height) = upright.filter(|_| *advance > 0.0 && !matches!(class(text[place - from]), b'i' | b'N' | b'J' | b'c' | b'o' | b'D' | b'q')) {

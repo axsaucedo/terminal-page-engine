@@ -17,7 +17,8 @@ macro_rules! names {
 
 names! {
     A "a", ABBR "abbr", ACTION "action", ADDRESS "address", ALIGN "align", ALINK "alink", ALT "alt",
-    ANNOTATION_XML "annotation-xml", APPLET "applet", AREA "area", ARTICLE "article", ASIDE "aside", B "b",
+    ANNOTATION_XML "annotation-xml", APPLET "applet", AREA "area", ARTICLE "article", ASIDE "aside", AUDIO "audio",
+    B "b",
     BACKGROUND "background", BASE "base", BASEFONT "basefont", BDI "bdi", BDO "bdo", BGCOLOR "bgcolor",
     BGSOUND "bgsound", BIG "big", BLOCKQUOTE "blockquote", BODY "body", BORDER "border", BR "br", BUTTON "button",
     CANVAS "canvas", CAPTION "caption", CELLPADDING "cellpadding", CELLSPACING "cellspacing", CENTER "center",
@@ -33,8 +34,8 @@ names! {
     MATH "math", MEDIA "media", MENU "menu", META "meta", MGLYPH "mglyph", MI "mi", MN "mn", MO "mo", MS "ms",
     MTEXT "mtext", NAME "name", NAV "nav", NOBR "nobr", NOEMBED "noembed", NOFRAMES "noframes", NOSCRIPT "noscript",
     NOWRAP "nowrap", OBJECT "object", OL "ol", OPEN "open", OPTGROUP "optgroup", OPTION "option", OUTPUT "output",
-    P "p", PARAM "param", PICTURE "picture", PLAINTEXT "plaintext", PRE "pre", PROGRESS "progress", Q "q", RB "rb",
-    REL "rel", ROWS "rows", ROWSPAN "rowspan", RP "rp", RT "rt", RTC "rtc", RUBY "ruby", RULES "rules", S "s",
+    P "p", PARAM "param", PICTURE "picture", PLACEHOLDER "placeholder", PLAINTEXT "plaintext", PRE "pre", PROGRESS "progress", Q "q", RB "rb",
+    METER "meter", MULTIPLE "multiple", REL "rel", ROWS "rows", ROWSPAN "rowspan", RP "rp", RT "rt", RTC "rtc", RUBY "ruby", RULES "rules", S "s",
     SAMP "samp", SCRIPT "script", SEARCH "search", SECTION "section", SELECT "select", SELECTED "selected",
     SELECTEDCONTENT "selectedcontent", SHADOWROOTMODE "shadowrootmode", SIZE "size", SMALL "small", SOURCE "source", SPAN "span", SRC "src",
     SRCDOC "srcdoc", START "start", STRIKE "strike", STRONG "strong", STYLE "style", SUB "sub", SUMMARY "summary",
@@ -42,6 +43,7 @@ names! {
     TEXTAREA "textarea", TFOOT "tfoot", TH "th", THEAD "thead", TIME "time", TITLE "title", TR "tr", TRACK "track",
     TT "tt", TYPE "type", U "u", UL "ul", VALIGN "valign", VALUE "value", VAR "var", VIDEO "video", VLINK "vlink",
     VSPACE "vspace", WBR "wbr", WIDTH "width", WRAP "wrap", XMP "xmp", FOREIGN_OBJECT "foreignObject",
+    REVERSED "reversed", SRCSET "srcset", SIZES "sizes", POSTER "poster", DATA "data", VIEW_BOX "viewBox",
 }
 
 /// All names of one tree. A page can invent as many as it likes, and they go when the tree goes.

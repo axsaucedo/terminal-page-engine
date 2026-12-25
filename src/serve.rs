@@ -5,7 +5,7 @@ use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{AttrNs, DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::parse::url;
-use crate::{boxes, load, style};
+use crate::{boxes, load, pictures, style};
 use std::io::{self, BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -50,7 +50,8 @@ fn request(line: &[u8], root: &Path) -> Result<Json, String> {
         "url" => Ok(url(input()?, &request)),
         "style" => styles(&request, root),
         "boxes" => {
-            let (page, styles, view) = open(&request, root)?;
+            let (mut page, mut styles, view) = open(&request, root)?;
+            pictures::load(&mut page, &mut styles, view);
             boxes::all(&page.tree, &styles, view, matches!(request.get("words"), Some(Json::Bool(true))))
         }
         _ => Err(format!("unknown kind: {kind}")),

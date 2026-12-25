@@ -1,6 +1,7 @@
 //! Lines: what fits on each, how high it is, and where everything on it stands.
 
 use super::block::{Content as Flow_, Margins};
+use super::floats::{Floats, Loose, Row, clears};
 use super::geometry::{Axes, Flow, Sides};
 use super::inline::{Content, Item, Part, gaps, hangs, is_tab, may_split, vanishes};
 use super::position::{Waiting, moved};
@@ -78,6 +79,71 @@ struct Stop {
 struct Measured {
     widths: Vec<f32>,
     boxes: Vec<Option<(Rc<Layout>, Frame)>>,
+    loose: Vec<Option<Loose>>,
+}
+
+/// The floats around the line that is being made.
+struct Beside<'a> {
+    floats: Floats,
+    loose: &'a [Option<Loose>],
+    inner: &'a Inner,
+    top: f32,
+    /// How high the line is, once that is known.
+    height: f32,
+    /// What the floats leave of it.
+    ends: (f32, f32),
+    /// The floats of these lines that have a place: the item, its left end and top, and how many floats there were before it.
+    placed: Vec<(usize, (f32, f32), usize)>,
+    /// Those that did not fit on the line. They come below it.
+    pending: Vec<usize>,
+}
+
+impl Beside<'_> {
+    fn place(&mut self, work: &Work, item: usize, top: f32) {
+        let Some(loose) = &self.loose[item] else { return };
+        let count = self.floats.count();
+        let at = work.settle(loose, &mut self.floats, top, self.inner);
+        self.placed.push((item, at, count));
+    }
+
+    /// Meets a float on the line. Gives the new room if it stands beside the line.
+    fn meet(&mut self, work: &Work, item: usize, fits: impl Fn(f32) -> bool) -> Option<f32> {
+        let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
+        // Neither does one stand beside the line that has to clear others further down.
+        let is_low = self.floats.cleared(clears(work.style(loose.id), self.inner.flow)) > self.top;
+        if !self.pending.is_empty() || is_low || !fits(loose.size.inline) {
+            self.pending.push(item);
+            return None;
+        }
+        self.place(work, item, self.top);
+        self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
+        Some(self.ends.1 - self.ends.0)
+    }
+
+    /// Takes back the floats that the line does not reach after all. Those right at its end stay.
+    fn end(&mut self, line: &mut Line, content: &Content) {
+        while self.placed.iter().any(|(item, ..)| *item == line.next.item) {
+            let item = line.next.item + 1;
+            line.next = Place { item, at: content.items.get(item).map_or(content.text.len(), |item| item.from) };
+        }
+        self.pending.retain(|item| *item < line.next.item);
+        if let Some(first) = self.placed.iter().position(|(item, ..)| *item >= line.next.item) {
+            self.floats.truncate(self.placed[first].2);
+            self.placed.truncate(first);
+            self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
+        }
+    }
+}
+
+/// A piece at its place in the line, which is not that in the text where some of it runs the other way.
+#[derive(Clone, Copy, Debug)]
+struct Laid {
+    piece: Piece,
+    part: Part,
+    id: BoxId,
+    /// For the start and the end of an inline box, whether its edge shows here.
+    has_edge: bool,
+    is_back: bool,
 }
 
 /// An inline box, or the part of it that is on this line. The first one of a line is the box around all lines.
@@ -104,7 +170,7 @@ struct Node {
 /// Something without boxes of its own on the line: text, or a box from Measured.
 struct Leaf {
     node: usize,
-    piece: Piece,
+    laid: Laid,
     from: f32,
     width: f32,
     gap: f32,
@@ -116,9 +182,15 @@ struct Leaf {
 
 impl Work<'_> {
     /// The edges of an inline box, or of a piece of it, which has none where another piece goes on.
-    fn inline_frame(&self, id: BoxId, space: &super::Space) -> Frame {
+    /// Its sides are those of the line, also where the box itself runs the other way.
+    fn inline_frame(&self, id: BoxId, space: &super::Space, flow: Flow) -> Frame {
         let mut frame = self.frame(id, space);
-        let [start, end] = self.boxes.boxes[id].is_cut;
+        let own = Flow::of(self.style(id));
+        (frame.margin, frame.edge) = (flow.sides(own.edges(frame.margin)), flow.sides(own.edges(frame.edge)));
+        let [mut start, mut end] = self.boxes.boxes[id].is_cut;
+        if own.against(flow).inline {
+            (start, end) = (end, start);
+        }
         if start {
             (frame.margin.inline_start, frame.edge.inline_start) = (0.0, 0.0);
         }
@@ -150,19 +222,71 @@ impl Work<'_> {
         let mut clamped = None;
         let balance = style.text.text_wrap_style == TextWrapStyle::Balance && style.text.text_wrap_mode == TextWrapMode::Wrap;
         let narrow = if balance { self.balanced(id, &content, &measured.widths, inner.inline) } else { None };
+        // Where the content starts in the formatting context, which only floats have to know.
+        let has_floats = self.floats.count() > 0 || measured.loose.iter().any(Option::is_some);
+        let base = match open {
+            Some(open) if has_floats => inner.at.top + self.guess(open, inner.at.margins),
+            _ => inner.at.top,
+        };
+        let ends = inner.ends();
+        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new() };
         loop {
-            let (left, right) = self.sides_of_line(inner, top);
             let indent = indent(style, inner.inline, is_first);
-            let room = right - left;
-            let line = self.next_line(&content, &measured.widths, place, indent, narrow.unwrap_or(room), false);
+            let (first, count_before) = (beside.placed.len(), beside.floats.count());
+            beside.height = 0.0;
+            let (line, height) = loop {
+                beside.top = base + top;
+                beside.ends = beside.floats.sides(beside.top, beside.height, ends);
+                let room = beside.ends.1 - beside.ends.0;
+                let mut line = self.next_line(&content, &measured.widths, place, indent, narrow.unwrap_or(room).min(room), false, Some(&mut beside));
+                beside.end(&mut line, &content);
+                let (left, right) = beside.ends;
+                let room = right - left;
+                // Where not even one word fits, the line goes down to where the floats leave more room.
+                if (line.width + indent > room + 1.0 / 64.0 && ends.0 < ends.1 || beside.floats.is_lost(beside.top, ends))
+                    && beside.ends != ends
+                    && let Some(below) = beside.floats.below(beside.top)
+                {
+                    (top, beside.height) = (below - base, 0.0);
+                    beside.pending.clear();
+                    continue;
+                }
+                let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
+                if count == 0 {
+                    out.start = start;
+                }
+                let start = Axes::new(inner.origin.inline + start, inner.origin.block + top);
+                let before = (out.children.len(), out.waiting.len(), out.baselines, around.clone());
+                let height = self.put_line(id, &content, &measured, &line, (indent, room), start, inner, &mut around, &mut out);
+                // A high line may meet floats that start further down.
+                if let Some(height) = height.filter(|height| *height > beside.height)
+                    && beside.floats.sides(beside.top, height, ends) != beside.ends
+                {
+                    out.children.truncate(before.0);
+                    out.waiting.truncate(before.1);
+                    (out.baselines, around) = (before.2, before.3);
+                    beside.placed.truncate(first);
+                    beside.floats.truncate(count_before);
+                    beside.pending.clear();
+                    beside.height = height;
+                    continue;
+                }
+                break (line, height);
+            };
             place = line.next;
             let is_last = place.item >= content.items.len();
-            let start = Axes::new(inner.origin.inline + left, inner.origin.block + top);
-            let height = self.put_line(id, &content, &measured, &line, (indent, room), start, inner, &mut around, &mut out);
             if let Some(height) = height {
                 top += height;
                 count += 1;
                 is_first = style.text.text_indent.is_each_line && line.is_ended;
+            }
+            for item in std::mem::take(&mut beside.pending) {
+                beside.place(self, item, base + top);
+            }
+            // In Chromium it clears nothing if a box ends on the line behind it.
+            let ended = line.pieces.last().map(|piece| content.items[piece.item]);
+            if let Some(ended) = ended.filter(|item| item.part == Part::Break) {
+                top = top.max(beside.floats.cleared(clears(self.style(ended.id), inner.flow)) - base);
             }
             if clamped.is_none() && style.flex.line_clamp == Some(count) && is_clamped(style) {
                 clamped = Some(top);
@@ -171,6 +295,12 @@ impl Work<'_> {
                 break;
             }
         }
+        for (item, at, _) in std::mem::take(&mut beside.placed) {
+            if let Some(loose) = measured.loose[item].clone() {
+                self.hang(loose, at, base, inner, &mut out);
+            }
+        }
+        self.floats = beside.floats;
         let open = open.unwrap_or_default();
         if count == 0 {
             return Flow_ { open, ..out };
@@ -178,21 +308,16 @@ impl Work<'_> {
         Flow_ { block: clamped.unwrap_or(top), rise: Some(open.sum()), ..out }
     }
 
-    /// Where a line may start and end at this height below the start of the content. PHASE 5b: floats make it shorter.
-    fn sides_of_line(&self, inner: &Inner, _top: f32) -> (f32, f32) {
-        (0.0, inner.inline)
-    }
-
     /// Lays out the boxes that stand in the lines, and adds up the edges of the inline boxes.
     fn measure(&mut self, content: &Content, inner: &Inner) -> Measured {
-        let mut out = Measured { widths: Vec::new(), boxes: Vec::new() };
+        let mut out = Measured { widths: Vec::new(), boxes: Vec::new(), loose: Vec::new() };
         for item in &content.items {
             let own = Flow::of(self.style(item.id));
             let is_across = own.is_across(inner.flow);
             let (mut width, mut layout) = (0.0, None);
             match item.part {
                 Part::Open | Part::Close => {
-                    let frame = self.inline_frame(item.id, &self.space_in(inner, is_across));
+                    let frame = self.inline_frame(item.id, &self.space_in(inner, is_across), inner.flow);
                     width = edge(&frame, item.part);
                 }
                 Part::Atomic => {
@@ -205,6 +330,7 @@ impl Work<'_> {
                 }
                 _ => {}
             }
+            out.loose.push((item.part == Part::Float).then(|| self.loose(item.id, inner)));
             out.widths.push(width);
             out.boxes.push(layout);
         }
@@ -216,7 +342,7 @@ impl Work<'_> {
         let content = self.inline(id);
         let boxes = self.boxes;
         let style = &*boxes.boxes[id].style;
-        let mode = style.text.writing_mode;
+        let flow = Flow::of(style);
         let mut widths = Vec::with_capacity(content.items.len());
         for item in &content.items {
             widths.push(match item.part {
@@ -226,23 +352,33 @@ impl Work<'_> {
                         forced: Axes::default(),
                         basis: Axes::default(),
                         stretch: Axes::default(),
-                        parent: mode,
+                        parent: flow.mode,
                         is_loose: false,
                         whole: None,
                         shift: 0.0,
                     };
-                    edge(&self.inline_frame(item.id, &space), item.part)
+                    edge(&self.inline_frame(item.id, &space, flow), item.part)
                 }
-                Part::Atomic => self.outer_width(item.id, id, block, is_widest),
+                Part::Atomic | Part::Float => self.outer_width(item.id, id, block, is_widest),
                 _ => 0.0,
             });
         }
+        // Floats stand beside the line that they are in, and have no width there.
+        let floats: Vec<f32> = content.items.iter().zip(&mut widths).map(|(item, width)| if item.part == Part::Float { std::mem::take(width) } else { 0.0 }).collect();
         let (mut place, mut most, mut is_first) = (Place::default(), 0.0f32, true);
         while place.item < content.items.len() {
             let indent = indent(style, 0.0, is_first);
             let room = if is_widest { f32::INFINITY } else { 0.0 };
-            let line = self.next_line(&content, &widths, place, indent, room, true);
-            most = most.max(line.width + indent);
+            let line = self.next_line(&content, &widths, place, indent, room, true, None);
+            let mut row = Row::default();
+            for item in place.item..line.next.item {
+                if content.items[item].part == Part::Float {
+                    let own = content.items[item].id;
+                    row.add(floats[item], self.is_left(own, flow), clears(self.style(own), flow));
+                    most = most.max(floats[item]);
+                }
+            }
+            most = most.max(line.width + indent + if is_widest { row.most() } else { 0.0 });
             place = line.next;
             is_first = style.text.text_indent.is_each_line && line.is_ended;
         }
@@ -256,7 +392,7 @@ impl Work<'_> {
         let count = |room: f32| {
             let (mut place, mut count) = (Place::default(), 0);
             while place.item < content.items.len() && count <= MOST_LINES {
-                let line = self.next_line(content, widths, place, indent(style, room, count == 0), room, false);
+                let line = self.next_line(content, widths, place, indent(style, room, count == 0), room, false, None);
                 // A line that is too long is no better than another line.
                 count += if line.width > room + 1.0 / 64.0 { MOST_LINES + 1 } else { 1 };
                 place = line.next;
@@ -277,12 +413,21 @@ impl Work<'_> {
 
     /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
     #[allow(clippy::too_many_arguments)]
-    fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool) -> Line {
+    fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool, mut beside: Option<&mut Beside>) -> Line {
         let Content { items, text, breaks, .. } = content;
         let mut line = Line { next: Place { item: items.len(), at: text.len() }, is_ended: true, ..Line::default() };
         let mut width = indent;
         // Chromium lets a line be this much too long.
-        let room = room + 1.0 / 64.0;
+        let mut room = room + 1.0 / 64.0;
+        // A box that shows all its edges on every line has its start here too. Chromium keeps no room for its end.
+        if content.has_clone {
+            let is_open = |i: &usize| {
+                let Item { part, id, .. } = items[*i];
+                let is_closed = || items[*i..start.item].iter().any(|item| item.part == Part::Close && item.id == id);
+                part == Part::Open && self.style(id).extra.box_decoration_break == DecorationBreak::Clone && !is_closed()
+            };
+            width += (0..start.item).filter(is_open).map(|open| widths[open]).sum::<f32>();
+        }
         // After the last thing on the line, and after the last such place where the line may end.
         let (mut point, mut best): (Option<Stop>, Option<Stop>) = (None, None);
         let mut opened = 0usize;
@@ -300,10 +445,20 @@ impl Work<'_> {
             let mut end = None;
             match item.part {
                 Part::Away => {}
+                // After a box that is too wide a float starts a new line, and nothing else that follows does.
+                Part::Float if is_boxed && width - tail > room && point.is_some() => end = point,
+                Part::Float => {
+                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + float <= room;
+                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
+                        room = new + 1.0 / 64.0;
+                    }
+                }
                 Part::Open => {
                     width += widths[index];
                     opened += 1;
                 }
+                // A block follows in the inline box, whose start does not fit here any more.
+                Part::Close if !for_width && boxed.is_cut[1] && opened > 0 && width > room && (is_boxed || tail > 0.0) => end = point,
                 Part::Close => {
                     width += widths[index];
                     opened = opened.saturating_sub(1);
@@ -312,10 +467,10 @@ impl Work<'_> {
                         let next = Place { item: index + 1, at: item.to };
                         point = Some(Stop { is_hyphen: point.is_some_and(|p| p.is_hyphen), ..stop(&line, item.to, next) });
                     }
-                    // Chromium looks at the end of an inline box only right after a text.
+                    // Chromium looks at the end of an inline box only right after a text or a box in the line.
                     let before = items[start.item..index].iter().rfind(|item| item.part != Part::Close);
                     let is_after_text = before.is_some_and(|item| {
-                        item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
+                        item.part == Part::Atomic || item.part == Part::Text && text[item.from..item.to].iter().any(|c| !hangs(*c, self.style(item.id)))
                     });
                     if width - tail > room && widths[index] > 0.0 && is_after_text {
                         if tail > 0.0 && breaks.get(item.to) == Some(&true) {
@@ -338,7 +493,7 @@ impl Work<'_> {
                     (opened, tail, is_boxed, last_wraps) = (0, 0.0, true, true);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
-                Part::Break if width - tail > room && (is_boxed || best.is_some()) => end = if is_boxed { point } else { best },
+                Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
                     line.next = after_closes(items, &mut line.pieces, index + 1, widths);
@@ -458,7 +613,7 @@ impl Work<'_> {
         for piece in line.pieces.iter_mut().rev() {
             let item = &content.items[piece.item];
             match item.part {
-                Part::Open | Part::Close | Part::Away | Part::Chance => continue,
+                Part::Open | Part::Close | Part::Away | Part::Float | Part::Chance => continue,
                 Part::Text => {}
                 Part::Break if piece.width == 0.0 => continue,
                 _ => break,
@@ -521,6 +676,124 @@ impl Work<'_> {
         (width * 64.0).ceil() / 64.0
     }
 
+    /// What is on a line, in the order in which it stands there. Inline boxes that go on from the line before or to the next one start
+    /// and end here too. The list of the open ones becomes that of the next line.
+    fn ordered(&self, content: &Content, line: &Line, around: &mut Vec<BoxId>, inner: &Inner) -> Vec<Laid> {
+        let base = inner.flow.is_rtl as u8;
+        let is_clone = |id: BoxId| self.style(id).extra.box_decoration_break == DecorationBreak::Clone;
+        let space = self.space_in(inner, false);
+        let nothing = Piece { item: 0, from: 0, to: 0, width: 0.0 };
+        let side = |id: BoxId, part: Part, has_edge: bool| {
+            let width = if has_edge { edge(&self.inline_frame(id, &space, inner.flow), part) } else { 0.0 };
+            Laid { piece: Piece { width, ..nothing }, part, id, has_edge, is_back: false }
+        };
+        let laid = |piece: Piece| {
+            let Item { part, id, .. } = content.items[piece.item];
+            let is_back = content.levels.get(piece.from).is_some_and(|level| level % 2 == 1);
+            Laid { piece, part, id, has_edge: true, is_back }
+        };
+        // The spaces at the end of a line run as the whole does, and so do tabs and breaks.
+        let is_white = |c: char| matches!(c, ' ' | '\t' | '\n');
+        let last = line.pieces.iter().rev().flat_map(|piece| (piece.from..piece.to).rev()).find(|i| !is_white(content.text[*i]));
+        let level = |i: usize| {
+            let is_free = last.is_some_and(|last| i <= last) && !matches!(content.text[i], '\t' | '\n');
+            content.levels.get(i).copied().filter(|_| is_free).unwrap_or(base)
+        };
+        let is_mixed = !content.levels.is_empty() && line.pieces.iter().any(|piece| (piece.from..piece.to).any(|i| level(i) != base));
+        if !is_mixed {
+            let mut out: Vec<Laid> = around.iter().map(|id| side(*id, Part::Open, is_clone(*id))).collect();
+            for piece in &line.pieces {
+                let new = laid(*piece);
+                out.push(new);
+                match new.part {
+                    Part::Open => around.push(new.id),
+                    Part::Close => _ = around.pop(),
+                    _ => {}
+                }
+            }
+            out.extend(around.iter().rev().map(|id| side(*id, Part::Close, is_clone(*id))));
+            return out;
+        }
+        // Each thing on the line with its level and with the inline boxes around it. One of None keeps the place of an empty inline box.
+        type Unit = (Option<Laid>, u8, Vec<BoxId>);
+        let mut units: Vec<Unit> = Vec::new();
+        let mut filled = vec![false; around.len()];
+        let (mut opened, mut closed) = (Vec::new(), Vec::new());
+        let mut before = base;
+        let isolates = |id: BoxId| !matches!(self.style(id).layout.unicode_bidi, UnicodeBidi::Normal | UnicodeBidi::Embed | UnicodeBidi::BidiOverride);
+        for piece in &line.pieces {
+            let new = laid(*piece);
+            match new.part {
+                Part::Open => {
+                    if isolates(new.id) && let Some((.., level)) = content.isolated.iter().find(|(from, ..)| *from == piece.from) {
+                        units.push((None, *level, around.clone()));
+                    }
+                    around.push(new.id);
+                    filled.push(false);
+                    opened.push(new.id);
+                }
+                Part::Close => {
+                    if filled.pop() == Some(false) {
+                        units.push((None, before, around.clone()));
+                        filled.fill(true);
+                    }
+                    around.pop();
+                    closed.push(new.id);
+                    if isolates(new.id) && let Some((.., level)) = content.isolated.iter().find(|(_, to, _)| *to == piece.from) {
+                        units.push((None, *level, around.clone()));
+                    }
+                }
+                _ => {
+                    filled.fill(true);
+                    let (mut from, mut rest) = (piece.from, piece.width);
+                    while from < piece.to {
+                        let own = level(from);
+                        let to = (from..piece.to).find(|i| level(*i) != own).unwrap_or(piece.to);
+                        let width = if to == piece.to { rest } else { content.width(from, to) };
+                        let cut = Laid { piece: Piece { from, to, width, ..*piece }, is_back: own % 2 == 1, ..new };
+                        units.push((Some(cut), own, around.clone()));
+                        (from, rest, before) = (to, rest - width, own);
+                    }
+                    if piece.from == piece.to {
+                        units.push((Some(new), before, around.clone()));
+                    }
+                }
+            }
+        }
+        if filled.contains(&false) {
+            units.push((None, before, around.clone()));
+        }
+        // Seen from the start of the line, everything above the level of the line turns around as often as it is above it.
+        for level in (base + 1..=units.iter().map(|unit| unit.1).max().unwrap_or(base)).rev() {
+            for run in units.chunk_by_mut(|a, b| (a.1 >= level) == (b.1 >= level)).filter(|run| run[0].1 >= level) {
+                run.reverse();
+            }
+        }
+        let is_edge = |id: BoxId, at: usize, is_start: bool| {
+            let mut own = units.iter().enumerate().filter(|(_, unit)| unit.2.contains(&id)).map(|(i, _)| i);
+            let end = if is_start { own.next() } else { own.next_back() };
+            let is_against = Flow::of(self.style(id)).against(inner.flow).inline;
+            let shows = if is_start != is_against { &opened } else { &closed };
+            is_clone(id) || end == Some(at) && shows.contains(&id)
+        };
+        let mut out = Vec::new();
+        let mut open: Vec<BoxId> = Vec::new();
+        for i in 0..=units.len() {
+            let next = units.get(i).map_or(&[][..], |unit| &unit.2);
+            let same = open.iter().zip(next).take_while(|(a, b)| a == b).count();
+            while open.len() > same {
+                let Some(id) = open.pop() else { break };
+                out.push(side(id, Part::Close, is_edge(id, i - 1, false)));
+            }
+            for id in &next[same..] {
+                out.push(side(*id, Part::Open, is_edge(*id, i, true)));
+                open.push(*id);
+            }
+            out.extend(units.get(i).and_then(|unit| unit.0));
+        }
+        out
+    }
+
     /// Places all that is on a line. None if there is nothing on it that makes it a line.
     #[allow(clippy::too_many_arguments)]
     fn put_line(
@@ -536,38 +809,33 @@ impl Work<'_> {
         out: &mut Flow_,
     ) -> Option<f32> {
         let mut nodes = vec![self.node(id, 0, 0.0, Frame::default())];
-        for id in around.iter() {
-            let frame = self.inline_frame(*id, &self.space_in(inner, false));
-            let mut node = self.node(*id, nodes.len() - 1, 0.0, frame);
-            node.moved = nodes[node.parent].moved.plus(self.moved(*id, inner));
-            nodes.push(node);
-        }
         let style = &*self.boxes.boxes[id].style;
-        let (gap, shift) = self.aligned(style, content, line, room - indent - line.width);
+        let order = self.ordered(content, line, around, inner);
+        // The edges of boxes that go on over the line are not in its width.
+        let more = order.iter().map(|laid| laid.piece.width).sum::<f32>() - line.pieces.iter().map(|piece| piece.width).sum::<f32>();
+        let (gap, shift) = self.aligned(style, content, line, room - indent - line.width - more);
         let shift = shift + indent;
-        for node in &mut nodes {
-            node.from = shift;
-        }
-        let mut current = nodes.len() - 1;
+        nodes[0].from = shift;
+        let mut current = 0;
         let (mut at, mut is_there) = (shift, false);
         let (mut leaves, mut below): (Vec<Leaf>, Vec<usize>) = (Vec::new(), Vec::new());
-        for piece in &line.pieces {
-            let item = &content.items[piece.item];
-            let boxed = &self.boxes.boxes[item.id];
-            match item.part {
+        for laid in &order {
+            let Laid { piece, id: own_id, .. } = laid;
+            let boxed = &self.boxes.boxes[*own_id];
+            match laid.part {
                 Part::Open => {
-                    let frame = self.inline_frame(item.id, &self.space_in(inner, false));
-                    is_there |= has_edge(&frame);
-                    let mut node = self.node(item.id, current, at + frame.margin.inline_start, frame);
-                    node.moved = nodes[current].moved.plus(self.moved(item.id, inner));
+                    let frame = self.inline_frame(*own_id, &self.space_in(inner, false), inner.flow);
+                    is_there |= laid.has_edge && has_edge(&frame);
+                    let from = at + if laid.has_edge { frame.margin.inline_start } else { 0.0 };
+                    let mut node = self.node(*own_id, current, from, frame);
+                    node.moved = nodes[current].moved.plus(self.moved(*own_id, inner));
                     nodes.push(node);
-                    around.push(item.id);
                     current = nodes.len() - 1;
                 }
                 Part::Close => {
-                    is_there |= has_edge(&nodes[current].frame);
-                    nodes[current].to = at + piece.width - nodes[current].frame.margin.inline_end;
-                    around.pop();
+                    let frame = &nodes[current].frame;
+                    is_there |= laid.has_edge && has_edge(frame);
+                    nodes[current].to = at + piece.width - if laid.has_edge { frame.margin.inline_end } else { 0.0 };
                     current = nodes[current].parent;
                 }
                 Part::Away => {
@@ -578,8 +846,9 @@ impl Work<'_> {
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
-                    out.waiting.push(Waiting { id: item.id, offset, edge: Axes::default() });
+                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default() });
                 }
+                Part::Float => {}
                 Part::Chance => is_there = true,
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;
@@ -587,19 +856,19 @@ impl Work<'_> {
                     if let Some((layout, frame)) = &measured.boxes[piece.item] {
                         let own = Flow::of(&boxed.style);
                         let margin = inner.flow.sides(own.edges(frame.margin));
-                        height = self.height_of(item.id, layout, own, inner.flow, margin, is_middled(self.style(nodes[current].id)));
+                        height = self.height_of(*own_id, layout, own, inner.flow, margin, is_middled(self.style(nodes[current].id)));
                         drop = self.shift(&boxed.style, &nodes[current], height);
                         is_there = true;
                     } else {
-                        let is_break = item.part == Part::Break;
+                        let is_break = laid.part == Part::Break;
                         if piece.from == piece.to && !is_break {
                             continue;
                         }
                         is_there = true;
                         nodes[current].has_text = true;
                         if !is_break && gap > 0.0 {
-                            let is_last = line.pieces.iter().rev().find(|piece| piece.from < piece.to).map(|last| last.from);
-                            let end = if is_last == Some(piece.from) { gap_at_end(content, line) } else { 0 };
+                            let is_last = line.pieces.iter().rev().find(|piece| piece.from < piece.to).map(|last| last.to);
+                            let end = if is_last == Some(piece.to) { gap_at_end(content, line) } else { 0 };
                             let count = gaps_in(content, piece) - end;
                             width += snap((gap * count as f32) as f64);
                         }
@@ -612,24 +881,23 @@ impl Work<'_> {
                             }
                         }
                     }
-                    leaves.push(Leaf { node: current, piece: *piece, from: at, width, gap, height, shift: drop, edge: edge_of(&boxed.style) });
+                    leaves.push(Leaf { node: current, laid: *laid, from: at, width, gap, height, shift: drop, edge: edge_of(&boxed.style) });
                     at += width;
+                    if measured.boxes[piece.item].is_some() {
+                        // With its margin, which can be scrolled to.
+                        out.wide = out.wide.max(start.inline + at);
+                    }
                     continue;
                 }
             }
             at += piece.width;
         }
-        for node in &mut nodes {
-            if node.to < node.from {
-                node.to = at.max(node.from);
-            }
-        }
-        // What is still open here reaches to the end of the line.
-        for node in nodes.iter_mut().filter(|node| around.contains(&node.id)) {
-            node.to = at;
-        }
+        nodes[0].to = at;
         let height = self.stack(&mut nodes, &leaves);
         let height = if is_there { height } else { 0.0 };
+        if leaves.iter().any(|leaf| leaf.laid.part != Part::Break) {
+            out.deep = out.deep.max(start.block + height);
+        }
         let extents = self.extents(&nodes);
         // The next line of vertical-lr stands to the right, which is where the letters have their top.
         let is_turned = self.style(id).text.writing_mode == WritingMode::VerticalLr;
@@ -638,46 +906,50 @@ impl Work<'_> {
             out.waiting[i].offset.block += height;
         }
         for (node, extent) in nodes.iter().zip(extents).skip(1) {
-            let own = Flow::of(self.style(node.id));
             let block = if is_there { extent.sum() } else { 0.0 };
             let size = Axes::new((node.to - node.from).max(0.0), block);
             let top = if is_there { node.base - extent.above } else { node.base - nodes[0].base };
             let offset = Axes::new(start.inline + node.from, place(top, block));
             let layout = Layout { size, border: node.frame.border, padding: node.frame.padding, ..Layout::default() };
-            let margin = own.edges(node.frame.margin);
+            let margin = inner.flow.edges(node.frame.margin);
             out.children.push(Placed { id: node.id, offset: offset.plus(node.moved), moved: node.moved, margin, layout: Rc::new(layout) });
         }
+        // In the order of the text, whatever stands before what.
+        leaves.sort_by_key(|leaf| leaf.laid.piece.from);
         for leaf in &leaves {
-            let item = &content.items[leaf.piece.item];
+            let Laid { piece, id: own_id, is_back, .. } = leaf.laid;
             let node = &nodes[leaf.node];
-            if let Some((layout, frame)) = &measured.boxes[leaf.piece.item] {
-                let own = Flow::of(self.style(item.id));
+            if let Some((layout, frame)) = &measured.boxes[piece.item] {
+                let own = Flow::of(self.style(own_id));
                 let margin = inner.flow.sides(own.edges(frame.margin));
                 let top = match leaf.edge {
-                    Some(true) => 0.0,
-                    Some(false) => height - leaf.height.sum(),
+                    Some(is_top) => self.at_edge(&nodes, leaf.node, is_top, leaf.height.sum()),
                     None => node.base + leaf.shift - leaf.height.above,
                 };
                 let offset = Axes::new(start.inline + leaf.from + margin.inline_start, place(top, leaf.height.sum()) + margin.block_start);
-                let moved = node.moved.plus(self.moved(item.id, inner));
+                let moved = node.moved.plus(self.moved(own_id, inner));
                 let offset = offset.plus(moved);
                 out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));
-                out.children.push(Placed { id: item.id, offset, moved, margin: own.edges(frame.margin), layout: layout.clone() });
+                out.children.push(Placed { id: own_id, offset, moved, margin: own.edges(frame.margin), layout: layout.clone() });
             } else {
                 let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
                 let offset = Axes::new(start.inline + leaf.from, place(node.base - above, above + below));
-                let text = Text { lines: id, from: leaf.piece.from, to: leaf.piece.to, gap: leaf.gap };
+                let style = self.style(own_id);
+                let is_hanging = Some(piece.to) == line.pieces.iter().map(|piece| piece.to).max() && style.text.text_wrap_mode == TextWrapMode::Wrap;
+                let count = content.text[piece.from..piece.to].iter().rev().take_while(|c| is_hanging && hangs(**c, style)).count();
+                let hanging = if count > 0 { leaf.width - content.width(piece.from, piece.to - count) } else { 0.0 };
+                let text = Text { lines: id, from: piece.from, to: piece.to, gap: leaf.gap, is_back, hanging };
                 let size = Axes::new(leaf.width, above + below);
-                let layout = Layout { size, baselines: [Some(above); 2], text: Some(text), ..Layout::default() };
+                let layout = Layout { size, baselines: [Some(above); 3], text: Some(text), ..Layout::default() };
                 let (offset, moved) = (offset.plus(node.moved), node.moved);
-                out.children.push(Placed { id: item.id, offset, moved, margin: [0.0; 4], layout: Rc::new(layout) });
+                out.children.push(Placed { id: own_id, offset, moved, margin: [0.0; 4], layout: Rc::new(layout) });
             }
         }
         if !is_there {
             return None;
         }
         let base = place(nodes[0].base, 0.0);
-        out.baselines = [out.baselines[0].or(Some(base)), Some(base)];
+        out.baselines = [out.baselines[0].or(Some(base)), Some(base), Some(base)];
         Some(height)
     }
 
@@ -711,7 +983,7 @@ impl Work<'_> {
                 || style.paint.background_color != Ink::Fixed(Color::TRANSPARENT)
                 || style.paint.background_image.iter().any(|image| *image != Image::None)
                 || children.iter().any(|child| match self.boxes.boxes[*child].kind {
-                    Kind::Text(_) | Kind::Generated | Kind::Break | Kind::Chance => false,
+                    Kind::Text(_) | Kind::Generated(_) | Kind::Break | Kind::Chance => false,
                     Kind::Inline => !is_plain(self.style(*child), style),
                     _ => true,
                 })
@@ -765,11 +1037,10 @@ impl Work<'_> {
         let block = layout.size.turned(own.is_across(flow)).block;
         let baseline = match style.layout.display {
             _ if own.is_across(flow) => None,
-            _ if matches!(self.boxes.boxes[id].kind, Kind::Replaced(_)) => None,
             Display::InlineFlex | Display::InlineGrid | Display::InlineTable => layout.baselines[0],
             // A box that scrolls has its baseline at its bottom.
             _ if scrolls(style) => None,
-            _ => layout.baselines[1],
+            _ => layout.baselines[2],
         };
         if in_middle && baseline.is_none() {
             let sum = block + margin.block();
@@ -782,6 +1053,23 @@ impl Work<'_> {
         Height { above, below: block + margin.block() - above }
     }
 
+    /// What the word top or bottom goes by in this box: the nearest one around that stands at an edge itself, or the line.
+    fn owner(&self, nodes: &[Node], mut at: usize) -> usize {
+        while at > 0 && edge_of(self.style(nodes[at].id)).is_none() {
+            at = nodes[at].parent;
+        }
+        at
+    }
+
+    /// The top of something of this height that stands at an edge, in a box of the line. Chromium moves it with the raised and lowered boxes
+    /// around it, though the line does not grow for that.
+    fn at_edge(&self, nodes: &[Node], parent: usize, is_top: bool, height: f32) -> f32 {
+        let owner = self.owner(nodes, parent);
+        let raised: f32 = std::iter::successors(Some(parent), |at| Some(nodes[*at].parent)).take_while(|at| *at != owner).map(|at| nodes[at].shift).sum();
+        let around = &nodes[owner];
+        around.base + raised + if is_top { -around.reach.above } else { around.reach.below - height }
+    }
+
     /// Puts the boxes of a line at their heights. Gives the height of the line.
     fn stack(&self, nodes: &mut [Node], leaves: &[Leaf]) -> f32 {
         // Without a doctype a box counts only if there is text in it.
@@ -790,43 +1078,52 @@ impl Work<'_> {
             let counts = !is_old || node.has_text || i > 0 && has_edge(&node.frame);
             node.reach = if counts { node.strut } else { Height::NONE };
         }
-        // What stands at the top or at the bottom of the line counts last, when the rest is known.
-        let mut edges: Vec<(Option<bool>, f32)> = Vec::new();
+        // What stands at the top or at the bottom of the line counts last, when the rest is known. In a box that stands there itself it goes by that box.
+        let mut edges: Vec<(usize, bool, f32)> = Vec::new();
+        let owners: Vec<usize> = (0..nodes.len()).map(|i| self.owner(nodes, i)).collect();
+        let grown = |edges: &[(usize, bool, f32)], owner: usize, reach: Height| {
+            let mut line = if reach == Height::NONE { Height::default() } else { reach };
+            for is_top in [true, false] {
+                for (_, _, height) in edges.iter().filter(|(of, edge, _)| *of == owner && *edge == is_top) {
+                    if is_top {
+                        line.below = line.below.max(height - line.above);
+                    } else {
+                        line.above = line.above.max(height - line.below);
+                    }
+                }
+            }
+            line
+        };
         for leaf in leaves.iter().filter(|leaf| leaf.height != Height::NONE) {
-            if leaf.edge.is_some() {
-                edges.push((leaf.edge, leaf.height.sum()));
+            if let Some(edge) = leaf.edge {
+                edges.push((owners[leaf.node], edge, leaf.height.sum()));
             } else {
                 nodes[leaf.node].reach = nodes[leaf.node].reach.and(leaf.height.down(leaf.shift));
             }
         }
         for i in (1..nodes.len()).rev() {
-            let edge = edge_of(self.style(nodes[i].id));
-            if edge.is_some() {
-                edges.push((edge, nodes[i].reach.sum()));
+            let parent = nodes[i].parent;
+            if let Some(edge) = edge_of(self.style(nodes[i].id)) {
+                if nodes[i].reach != Height::NONE || edges.iter().any(|edge| edge.0 == i) {
+                    nodes[i].reach = grown(&edges, i, nodes[i].reach);
+                }
+                edges.push((owners[parent], edge, nodes[i].reach.sum()));
             } else {
                 // All that is in it is known now, and some kinds of vertical-align go by that.
-                let parent = nodes[i].parent;
                 let own = if nodes[i].reach == Height::NONE { nodes[i].strut } else { nodes[i].reach };
                 nodes[i].shift = self.shift(self.style(nodes[i].id), &nodes[parent], own);
                 let reach = nodes[i].reach.down(nodes[i].shift);
                 nodes[parent].reach = nodes[parent].reach.and(reach);
             }
         }
-        let mut line = if nodes[0].reach == Height::NONE { Height::default() } else { nodes[0].reach };
-        for is_top in [true, false] {
-            for (_, height) in edges.iter().filter(|(edge, _)| *edge == Some(is_top)) {
-                if is_top {
-                    line.below = line.below.max(height - line.above);
-                } else {
-                    line.above = line.above.max(height - line.below);
-                }
-            }
-        }
-        nodes[0].base = line.above;
+        let line = grown(&edges, 0, nodes[0].reach);
+        (nodes[0].reach, nodes[0].base) = (line, line.above);
         for i in 1..nodes.len() {
             nodes[i].base = match edge_of(self.style(nodes[i].id)) {
-                Some(true) if nodes[i].reach != Height::NONE => nodes[i].reach.above,
-                Some(false) if nodes[i].reach != Height::NONE => line.sum() - nodes[i].reach.below,
+                // Chromium moves such a box with the raised or lowered ones around it, though the line does not grow for that.
+                Some(is_top) if nodes[i].reach != Height::NONE => {
+                    self.at_edge(nodes, nodes[i].parent, is_top, nodes[i].reach.sum()) + nodes[i].reach.above
+                }
                 _ => nodes[nodes[i].parent].base + nodes[i].shift,
             };
         }
