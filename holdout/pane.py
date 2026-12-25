@@ -14,6 +14,7 @@ import argparse, base64, codecs, collections, fcntl, io, os, pty, re, select, sh
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT + "/suite", ROOT + "/.github/adrs/001-page-engine/research/spikes/pane"]
 from PIL import Image
+import reference
 from engine import DEFAULT, MAIN, serve
 from look import BLOCKED, DEEP, DIM, DONE, ERROR, NEON, SPAN, TEXT, field, ink, table
 from show import MARKS, PLACE
@@ -327,9 +328,9 @@ class Terminal:
 
 class Truth:
     """A page as Chromium shows it in a window of this size: its picture, and where words, links and marked elements stand, in pixels of the screen."""
-    def __init__(self, page, size=(100, 30), cell=(8, 16)):
+    def __init__(self, browser, page, size, cell):
         scale = 2 if cell[1] >= 24 else 1  # the ADRs are silent. My reading: so high a cell is on a screen with two pixels for a point
-        context = CHROME.new_context(java_script_enabled=False, device_scale_factor=scale, viewport={"width": size[0] * cell[0] // scale, "height": max(1, size[1] - 1) * cell[1] // scale})
+        context = browser.new_context(java_script_enabled=False, device_scale_factor=scale, viewport={"width": size[0] * cell[0] // scale, "height": max(1, size[1] - 1) * cell[1] // scale})
         tab = context.new_page()
         tab.goto(page if "://" in page else "file://" + page)
         whole = Image.open(io.BytesIO(tab.screenshot(full_page=True))).convert("RGB")
@@ -356,10 +357,17 @@ class Truth:
         return [(x, y, c[0][1]) for y in range(8, shown.height - 8, 13) for x in range(8, shown.width - 8, 17) if (c := near(x, y))]
 
 
-def truth(*key, seen={}):
-    if key not in seen:
-        seen[key] = Truth(*key)
-    return seen[key]
+def needs():
+    """The pages and sizes that each group is held against. All are taken from Chromium at once, so that it is free again before a terminal starts."""
+    book, reports = f"{MAIN}/tmp/refs/pages/rust-book/index.html", [f"{DIR}/pages/reports/report-{n}.html" for n in ("plain", "tests")]
+    return {"real": [(book, (100, 30)), (book, (80, 24))] + [(r, (90, 12)) for r in reports],
+            "keys": [(own("harbour"), (100, 30), (16, 32)), (own("second"), (100, 30), (16, 32)), (own("flow"), (100, 30)), (own("flow"), (70, 20))],
+            "cases": [(own(n), (100, 30)) for n in ("harbour", "web", "empty", "many", "wide")] + [(own("harbour"), (20, 5)), (own("harbour"), (400, 110), (4, 8))],
+            "text": [(own("story"), (60, 20))]}
+
+
+def truth(page, size=(100, 30), cell=(8, 16)):
+    return SEEN[page, size, cell]
 
 
 def coloured(t, page, top=0):
@@ -426,7 +434,7 @@ def write_pages():
 
 # --- the checks ---
 
-CHECKS, GROUP = [], None
+CHECKS, GROUP, SEEN = [], None, {}
 
 
 def check(name, source, right, t=None, words=""):
@@ -689,10 +697,10 @@ def look():
             start = t.press(key)
             moves, final = [(when - start, top[1]) for when, top in t.frames], (t.top() or (0, 0))[1]
             if final and len(moves) >= 5:
-                for lag in range(0, 90, 3):  # until the program has read the key
+                for lag in range(0, round(moves[0][0] * 1000) + 1, 2):  # until the program has read the key, so before its first step
                     due = lambda when: final * (1 - (1 - min(1, max(0, when - lag / 1000) / .2)) ** 4)
-                    # What is on the screen was worked out up to 25 ms earlier.
-                    best = min(best, (max(max(due(w - .025) - n, n - due(w), 0) for w, n in moves) / final, moves[-1][0]))
+                    # What is on the screen was worked out up to 16 ms earlier, a frame.
+                    best = min(best, (max(max(due(w - .016) - n, n - due(w), 0) for w, n in moves) / final, moves[-1][0]))
             t.press(back, lambda: t.top() == (100, 0))
         check(f"{key!r} moves in 200 ms, fast and then settling", LOOK, best[0] <= .12, t, f"off by {best[0]:.0%} of the way, the last step came after {best[1] * 1000:.0f} ms")
     t.close()
@@ -748,7 +756,7 @@ def unsaid():
 
 
 def main():
-    global ARGS, CHROME, BASE, GROUP
+    global ARGS, BASE, GROUP
     groups = {"real": real, "keys": keys, "cases": cases, "safe": safe, "look": look, "text": text, "open": unsaid}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default=DEFAULT)
@@ -757,14 +765,15 @@ def main():
     ARGS = ap.parse_args()
     if set(ARGS.groups) - set(groups):
         ap.error(f"the groups are {', '.join(groups)}")
-    from playwright.sync_api import sync_playwright
     BASE = serve(DIR + "/pages/reports")
     write_pages()
-    with sync_playwright() as p:
-        CHROME = p.chromium.launch()
-        for GROUP in ARGS.groups or list(groups)[:-1]:
-            groups[GROUP]()
-        CHROME.close()
+    wanted = ARGS.groups or list(groups)[:-1]
+    keys_ = {(page, size, *(cell or [(8, 16)])) for g in wanted for page, size, *cell in needs().get(g, [])}
+    if keys_:
+        with reference.browser("chromium") as browser:
+            SEEN.update({key: Truth(browser, *key) for key in sorted(keys_)})
+    for GROUP in wanted:
+        groups[GROUP]()
     counts = [(n, [r for g, r in CHECKS if g == n]) for n in dict.fromkeys(g for g, _ in CHECKS)] + [("all", [r for _, r in CHECKS])]
     print(table("the pane", [(n, f"{sum(some)} of {len(some)}") for n, some in counts]))
     return not all(r for _, r in CHECKS)

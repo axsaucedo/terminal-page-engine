@@ -31,8 +31,7 @@ def record_of(address, wide, view, scale):
 
 
 def prepare():
-    import pane
-    from playwright.sync_api import sync_playwright
+    import pane, reference
     pane.BASE = pane.serve(pane.DIR + "/pages/reports")
     pane.write_pages()
     shutil.rmtree(RECORDS, ignore_errors=True)
@@ -41,8 +40,7 @@ def prepare():
     wanted = [(pane.own(n), usual) for n in "harbour second many flow empty wide evil busy web story".split()] + [(pane.own(n), sharp) for n in ("harbour", "second")] + [(pane.own("flow"), (70, 20, 8, 16)), (pane.BASE + "gone.html", usual)]
     wanted += [(pane.own("harbour"), size) for size in ((20, 5, 8, 16), (3, 2, 8, 16), (1, 1, 8, 16), (400, 110, 4, 8))] + [(pane.own(n), size) for n in ("story", "second") for size in ((60, 20, 8, 16), (40, 12, 8, 16))]
     wanted += [(f"{pane.MAIN}/tmp/refs/pages/rust-book/index.html", size) for size in (usual, (80, 24, 8, 16))] + [(f"{pane.DIR}/pages/reports/report-{n}.html", (90, 12, 8, 16)) for n in ("plain", "tests")]
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
+    with reference.browser("chromium") as browser:
         for page, (cols, rows, wide, high) in wanted:
             scale, view = 2 if high >= 24 else 1, max(1, rows - 1)
             address = page if "://" in page else "file://" + page
@@ -54,7 +52,6 @@ def prepare():
             with open(name + ".json", "w") as f:
                 json.dump(tab.evaluate(READ) | {"status": answer.status if answer and answer.status >= 400 else 0}, f)
             context.close()
-        browser.close()
 
 
 def clean(text):
