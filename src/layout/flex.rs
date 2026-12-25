@@ -552,8 +552,11 @@ impl Work<'_> {
             let (items, lines) = self.flex_lines(id, &c, inner);
             let mut sum = c.gap.block * lines.len().saturating_sub(1) as f32;
             for line in lines {
-                let widths = items[line.items].iter().map(|item| self.flex_width(item.id, id, &c, inner, true));
-                sum += widths.fold(line.baselines.size(), f32::max);
+                let widths = items[line.items.clone()].iter().map(|item| self.flex_width(item.id, id, &c, inner, true));
+                let widest = widths.fold(0.0, f32::max);
+                // The baselines were measured with the widths that ratios made.
+                let laid = items[line.items].iter().map(|item| item.outer().block).fold(0.0, f32::max);
+                sum += widest.max(line.baselines.size() - (laid - widest));
             }
             return sum;
         }
