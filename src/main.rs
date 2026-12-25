@@ -1,4 +1,6 @@
+mod boxes;
 mod json;
+mod layout;
 mod load;
 mod mac;
 mod parse;
@@ -41,14 +43,16 @@ fn main() {
     };
     let done = std::thread::Builder::new().stack_size(serve::STACK).spawn(work).map(|thread| thread.join());
     match done {
-        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Ok(true))) => {}
+        Ok(Ok(Ok(false))) => exit(1),
         Ok(Ok(Err(message))) => fail(&message),
         Ok(Err(_)) => fail("the engine broke on this page"),
         Err(error) => fail(&format!("no thread for the page: {error}")),
     }
 }
 
-fn run(args: Vec<OsString>) -> Result<(), String> {
+/// False means that nothing is wrong, but that nothing was found.
+fn run(args: Vec<OsString>) -> Result<bool, String> {
     let (mut command, mut words, mut ended) = (None, Vec::new(), false);
     let mut size = (1000, 800);
     let mut args = args.into_iter();
@@ -67,8 +71,10 @@ fn run(args: Vec<OsString>) -> Result<(), String> {
             text.split_once('=').map_or((text.as_str(), None), |(name, value)| (name, Some(value.to_string())));
         match (name, &value) {
             ("--", None) => ended = true,
-            ("--help" | "-h", None) => return print(&help()),
-            ("--version", None) => return print(concat!("page-engine ", env!("CARGO_PKG_VERSION"), "\n")),
+            ("--help" | "-h", None) => return print(&help()).map(|()| true),
+            ("--version", None) => {
+                return print(concat!("page-engine ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| true);
+            }
             ("--width" | "--height", _) => {
                 let value = value.or_else(|| args.next().map(|value| value.to_string_lossy().into_owned()));
                 let value = value.ok_or(format!("{name} needs a number of pixels"))?;
@@ -87,18 +93,20 @@ fn run(args: Vec<OsString>) -> Result<(), String> {
         (None, [_, _, ..]) => Err(format!("two pages, or an unknown command: {}", shown.join(" "))),
         (Some("text"), [page]) => text(page, size),
         (Some("text"), [_, _, ..]) => Err(format!("text takes one page and not also: {}", shown[1..].join(" "))),
-        (Some("boxes"), [_, _]) => Err("the command boxes comes later".into()),
+        (Some("boxes"), [page, selector]) => boxes(page, &selector.to_string_lossy(), size),
         (Some("boxes"), [_, _, _, ..]) => {
             Err(format!("boxes takes a page and a selector and not also: {}", shown[2..].join(" ")))
         }
         (Some("serve"), [root]) if !Path::new(root).is_dir() => Err(format!("not a folder: {}", shown[0])),
-        (Some("serve"), [root]) => serve::serve(Path::new(root)).map_err(|error| format!("serve stopped: {error}")),
+        (Some("serve"), [root]) => {
+            serve::serve(Path::new(root)).map(|()| true).map_err(|error| format!("serve stopped: {error}"))
+        }
         _ => Err(USAGE.into()),
     }
 }
 
 /// The words of the page, until there are lines to lay them out in.
-fn text(page: &OsString, size: (u32, u32)) -> Result<(), String> {
+fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
     let mut page = load::open(page)?;
     let styles = style::compute(&mut page, size);
     for warning in &page.warnings {
@@ -107,7 +115,17 @@ fn text(page: &OsString, size: (u32, u32)) -> Result<(), String> {
     let mut out = Words { text: String::new(), space: false };
     out.add(&page.tree, &styles, DOCUMENT);
     out.end_line();
-    print(&out.text)
+    print(&out.text).map(|()| true)
+}
+
+fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, String> {
+    let mut page = load::open(page)?;
+    let styles = style::compute(&mut page, size);
+    let (text, is_any) = boxes::chosen(&page.tree, &styles, size, selector)?;
+    for warning in &page.warnings {
+        complain(warning, &glow);
+    }
+    print(&text).map(|()| is_any)
 }
 
 struct Words {

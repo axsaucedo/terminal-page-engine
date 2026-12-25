@@ -3,16 +3,41 @@
 mod cascade;
 mod conditions;
 mod declarations;
-mod font;
+pub mod font;
 mod hints;
 pub mod properties;
 mod selectors;
 mod syntax;
-mod values;
+pub mod values;
 
 pub use cascade::{Styles, compute};
 
+use crate::parse::tree::{DOCUMENT, NodeId, Tree};
 use properties::{Computed, LONGHANDS, TextWrapMode, WhiteSpaceCollapse};
+use std::cell::Cell;
+
+/// The elements that a selector takes, in the order of the page. An error names the part that is no selector here.
+pub fn select(tree: &Tree, text: &str) -> Result<Vec<NodeId>, String> {
+    let facts = selectors::Facts::new(tree);
+    let parser = selectors::Parser {
+        facts: &facts,
+        namespaces: &Default::default(),
+        parent: None,
+        is_strict: true,
+        has_parent: Cell::default(),
+        in_has: Cell::default(),
+    };
+    let sheet = syntax::Sheet::new(text);
+    if text.trim().is_empty() {
+        return Err("the selector is empty".into());
+    }
+    let list = parser.list(&mut syntax::Cursor::new(&sheet.tokens)).ok_or(format!("not a selector: {text}"))?;
+    if list.iter().any(|selector| selector.pseudo.is_some()) {
+        return Err(format!("a selector takes whole elements, and not a part such as ::before: {text}"));
+    }
+    let is_taken = |node: &NodeId| tree.element(*node).is_some() && list.iter().any(|s| facts.matches(s, *node));
+    Ok(tree.descendants(DOCUMENT).filter(is_taken).collect())
+}
 
 /// The value of a property as getComputedStyle gives it. None for a property that this program does not have.
 pub fn print(style: &Computed, name: &str) -> Option<String> {

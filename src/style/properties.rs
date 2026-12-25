@@ -13,7 +13,7 @@ pub trait Print {
 /// Words that stand for themselves. More words after a = mean the same as the first.
 macro_rules! keywords {
     ($($name:ident { $($word:ident $text:literal $(= $other:literal)*,)* })*) => { $(
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[allow(dead_code)] // Layout asks for the words that it treats apart from the others.
         pub enum $name { $($word,)* }
         impl $name {
@@ -293,6 +293,8 @@ properties! {
         // It is such a child itself.
         is_item: bool = false;
         is_hidden: bool = false;
+        // The top, right, bottom and left margins that come from the browser and not from the page. Filled in only without a doctype.
+        usual_margins: [bool; 4] = [false; 4];
         outer_mode: WritingMode = WritingMode::HorizontalTb;
     ]
     own Border border {
@@ -834,8 +836,9 @@ pub fn font_size(c: C, x: &Context, is_monospace: bool) -> Option<NewSize> {
     if let Some(word) = SIZES.iter().position(|size| c.keyword(size)) {
         return Some(NewSize { px: word_size(word, is_monospace, x.quirks), word: Some(word), is_absolute: false });
     }
-    let of_parent =
-        |factor: f32| Some(NewSize { px: x.font.font_size * factor, word: None, is_absolute: x.font.is_absolute });
+    let of_parent = |factor: f64| {
+        Some(NewSize { px: (x.font.font_size as f64 * factor) as f32, word: None, is_absolute: x.font.is_absolute })
+    };
     if c.keyword("smaller") {
         return of_parent(1.0 / 1.2);
     }
@@ -853,7 +856,7 @@ pub fn font_size(c: C, x: &Context, is_monospace: bool) -> Option<NewSize> {
     let is_relative = is_relative || matches!(length, Length::Percent(_));
     let px = match &length {
         Length::Px(px) => *px,
-        Length::Percent(percent) => x.font.font_size * percent / 100.0,
+        Length::Percent(percent) => (x.font.font_size as f64 * *percent as f64 / 100.0) as f32,
         Length::Calc(_) => length.resolve(x.font.font_size),
     };
     Some(NewSize { px: px.min(LARGEST_FONT), word: None, is_absolute: x.font.is_absolute || !is_relative })
@@ -2239,7 +2242,7 @@ impl Print for LineHeight {
     fn print(&self, out: &mut String, style: &Computed) {
         match self {
             LineHeight::Normal => out.push_str("normal"),
-            LineHeight::Number(number) => print_px(out, number * style.font.font_size),
+            LineHeight::Number(number) => print_px(out, number * style.font.drawn_size()),
             LineHeight::Px(px) => print_px(out, *px),
         }
     }

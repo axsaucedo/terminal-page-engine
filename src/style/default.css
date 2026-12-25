@@ -63,7 +63,7 @@ bdo { unicode-bidi: isolate-override; }
 fieldset { margin-inline: 2px; border: 2px groove ThreeDFace; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
 legend { padding-inline: 2px; }
 optgroup { font-weight: bolder; }
-option { font-weight: normal; padding: 0 2px 1px; white-space: nowrap; }
+option { font-weight: normal; padding-block: 0 1px; padding-inline: 2px; white-space: nowrap; }
 dialog {
     position: absolute; inset-inline: 0; width: fit-content; height: fit-content; margin: auto; border: 3px solid; padding: 1em; color: CanvasText;
     background-color: Canvas;
@@ -82,7 +82,7 @@ tbody { display: table-row-group; vertical-align: middle; unicode-bidi: isolate;
 tfoot { display: table-footer-group; vertical-align: middle; unicode-bidi: isolate; border-color: inherit; }
 table > tr { vertical-align: middle; }
 tr { display: table-row; vertical-align: inherit; unicode-bidi: isolate; border-color: inherit; }
-td, th { display: table-cell; vertical-align: inherit; unicode-bidi: isolate; padding: 1px; }
+td, th { display: table-cell; vertical-align: inherit; unicode-bidi: isolate; }
 th { text-align: -internal-center; }
 
 img, canvas, embed, iframe, object, video { overflow: clip; overflow-clip-margin: content-box; }
@@ -98,7 +98,7 @@ input, textarea, select, button {
     margin: 0; font: 13.333333px Arial; font-variant-ligatures: initial; color: FieldText; letter-spacing: normal; word-spacing: normal; line-height: normal;
     text-transform: none; text-indent: 0; text-shadow: none; display: inline-block; text-align: start;
 }
-input { background-color: Field; border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 1px 2px; cursor: text; overflow: clip; overflow-clip-margin: 0; }
+input { background-color: Field; border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding-block: 1px; padding-inline: 2px; cursor: text; overflow: clip; overflow-clip-margin: 0; }
 textarea {
     font-family: monospace; font-size: 13.333333px; background-color: Field; border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133)); padding: 2px; white-space: pre-wrap;
     overflow-wrap: break-word; overflow: auto; cursor: text; resize: both;
@@ -112,7 +112,7 @@ input:is([type="checkbox" i], [type="radio" i]) { box-sizing: border-box; backgr
 input[type="checkbox" i] { margin: 3px 3px 3px 4px; }
 input[type="radio" i] { margin: 3px 3px 0 5px; border-radius: 50%; }
 input:is([type="button" i], [type="submit" i], [type="reset" i]), button {
-    box-sizing: border-box; background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding: 1px 6px; text-align: center;
+    box-sizing: border-box; background-color: ButtonFace; color: ButtonText; border: 2px outset ButtonBorder; padding-block: 1px; padding-inline: 6px; text-align: center;
     cursor: default;
 }
 input:is([type="button" i], [type="submit" i], [type="reset" i], [type="file" i]) { white-space: pre; }
@@ -127,9 +127,14 @@ select {
 select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) {
     align-items: flex-start; border-radius: 2px; overflow: hidden scroll; white-space: nowrap; vertical-align: text-bottom;
 }
+select:not([multiple], [size]:not([size="0"], [size="1"], [size=""])) { overflow: clip !important; }
+select:not([multiple], [size]:not([size="0"], [size="1"], [size=""])) > button:first-child { appearance: none; display: contents; box-sizing: content-box; text-align: start; padding: 0; border: none; background-color: transparent; }
+input:not([type="checkbox" i], [type="radio" i], [type="range" i], [type="image" i]) { overflow: clip !important; }
+input:is([type="button" i], [type="submit" i], [type="reset" i]) { line-height: normal !important; }
 select:not([multiple], [size]:not([size="0"], [size="1"], [size=""])) option { min-width: 24px; min-height: 24px; gap: 0.5em; align-items: center; }
-select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option { min-height: 1.2em; }
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option { min-height: 1.2em; line-height: normal; }
 select hr { margin-block: 0.5em; }
+input:not([type="hidden" i], [type="image" i], [type="file" i]), textarea, select, button, meter, progress { appearance: auto; }
 label { cursor: default; }
 input:disabled, textarea:disabled { color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170)); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
 input:is([type="button" i], [type="submit" i], [type="reset" i]):disabled, button:disabled {
@@ -162,6 +167,8 @@ math|mroot > :not(:first-child) { font-size: 0.5041em; }
 @quirks {
     table { text-align: start; font-weight: initial; font-size: initial; font-style: initial; font-variant: initial; line-height: initial; white-space: initial; }
     form { margin-block-end: 1em; }
+    li { list-style-position: inside; }
+    li :is(ol, ul, menu, dir), :is(ol, ul, menu, dir) li { list-style-position: outside; }
     img[align="left" i] { margin-right: 3px; }
     img[align="right" i] { margin-left: 3px; }
     input:not([type="image" i]), textarea { box-sizing: border-box; }
