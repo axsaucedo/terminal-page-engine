@@ -208,7 +208,7 @@ impl Work<'_> {
     fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
-        // STAND-IN for the phases 6a and 7a, which know where their items stand.
+        // STAND-IN for phase 7a: the items of a grid stand in their areas.
         if around.is_some_and(|around| around.layout.blockifies) {
             return (0.0, Axes::default());
         }
