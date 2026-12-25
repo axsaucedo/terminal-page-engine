@@ -88,6 +88,11 @@ fn styled(control: Control, mut style: Rc<Computed>, fonts: &crate::style::font:
     style
 }
 
+/// An input that a share of nothing makes narrow.
+pub fn is_wide(tree: &Tree, node: Option<NodeId>) -> bool {
+    node.is_some_and(|node| !matches!(&*kind_of(tree, node), "checkbox" | "radio" | "button" | "submit" | "reset" | "file"))
+}
+
 /// How far above its lower edge the baseline of a control without words is. Its margin does not count, unlike that of other boxes.
 pub fn baseline(tree: &Tree, node: Option<NodeId>, style: &Computed, edge: f32) -> Option<f32> {
     let node = node?;

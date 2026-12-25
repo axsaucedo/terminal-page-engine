@@ -100,6 +100,16 @@ impl Work<'_> {
         matches!(self.boxes.boxes[id].kind, Kind::Replaced(Natural { width: None, height: None, ratio: Some(_) }))
     }
 
+    /// In Chromium a control does so only by its width, and one that is a button or a box to tick never.
+    fn can_shrink(&self, id: BoxId) -> bool {
+        let is_share = !matches!(self.style(id).layout.width, Size::Length(Length::Px(_)) | Size::Auto);
+        match self.boxes.boxes[id].kind {
+            _ if self.is_page_part(id, n::INPUT) => is_share && super::controls::is_wide(self.tree, self.boxes.boxes[id].node),
+            _ if [n::SELECT, n::TEXTAREA, n::METER, n::PROGRESS].into_iter().any(|name| self.is_page_part(id, name)) => is_share,
+            kind => matches!(kind, Kind::Replaced(_)),
+        }
+    }
+
     pub fn has_ratio(&self, id: BoxId) -> bool {
         self.ratio(id).is_some()
     }
@@ -195,7 +205,7 @@ impl Work<'_> {
         };
         let contained = self.contained(id).block.map(|size| size + edge);
         let content = content.map(|content| contained.unwrap_or(content));
-        let natural = self.natural(id).filter(|_| contained.is_none()).map(|natural| natural.block + edge);
+        let natural = self.natural(id).filter(|_| contained.is_none() && !self.fills(id)).map(|natural| natural.block + edge);
         let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
         let word = |size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
@@ -331,7 +341,8 @@ impl Work<'_> {
             ),
             forced: Axes::default(),
             stretch: Axes::default(),
-            basis: Axes::new(None, basis.or(around)),
+            // A percentage squeezes a picture or a control down to nothing: https://drafts.csswg.org/css-sizing/#replaced-percentage-min-contribution
+            basis: Axes::new((!is_widest && self.can_shrink(child)).then_some(0.0), basis.or(around)),
             parent: flow.mode,
         }
         .turned(is_across);
