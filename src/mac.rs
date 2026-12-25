@@ -6,6 +6,11 @@ use std::ptr::null;
 type Ref = *const c_void;
 type CFString = Ref;
 
+/// Left, bottom, width and height.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGRect([f64; 4]);
+
 #[repr(C)]
 struct CFRange {
     location: isize,
@@ -38,10 +43,10 @@ unsafe extern "C" {
     fn CTFontGetAscent(font: Ref) -> f64;
     fn CTFontGetDescent(font: Ref) -> f64;
     fn CTFontGetLeading(font: Ref) -> f64;
-    fn CTFontGetXHeight(font: Ref) -> f64;
-    fn CTFontGetCapHeight(font: Ref) -> f64;
     fn CTFontGetGlyphsForCharacters(font: Ref, units: *const u16, glyphs: *mut u16, count: isize) -> bool;
     fn CTFontGetAdvancesForGlyphs(font: Ref, way: u32, glyphs: *const u16, advances: *mut [f64; 2], count: isize) -> f64;
+    fn CTFontGetCapHeight(font: Ref) -> f64;
+    fn CTFontGetBoundingRectsForGlyphs(font: Ref, way: u32, glyphs: *const u16, boxes: *mut CGRect, count: isize) -> CGRect;
 }
 
 /// Owns one reference and gives it back at the end.
@@ -55,7 +60,7 @@ impl Drop for Owned {
 }
 
 fn own(object: Ref) -> Option<Owned> {
-    (!object.is_null()).then_some(Owned(object))
+    (!object.is_null()).then(|| Owned(object))
 }
 
 fn string(text: &str) -> Option<Owned> {
@@ -94,18 +99,21 @@ pub fn face(name: &str, size: f64, is_bold: bool, is_italic: bool) -> Option<Fac
         let traits = is_italic as u32 | (is_bold as u32) << 1;
         let styled = if traits == 0 { None } else { own(CTFontCreateCopyWithSymbolicTraits(font.0, size, null(), traits, 3)) };
         let font = styled.unwrap_or(font);
-        let (mut glyph, mut advance) = ([0], [[0.0; 2]]);
-        let has_zero = CTFontGetGlyphsForCharacters(font.0, [b'0' as u16].as_ptr(), glyph.as_mut_ptr(), 1);
-        if has_zero {
-            CTFontGetAdvancesForGlyphs(font.0, 0, glyph.as_ptr(), advance.as_mut_ptr(), 1);
+        // Small letters are as high as the x is drawn, which is not always what the font says. Chromium measures it too.
+        let (mut glyphs, mut advances, mut boxes) = ([0; 2], [[0.0; 2]; 2], [CGRect::default(); 2]);
+        let has_all = CTFontGetGlyphsForCharacters(font.0, [b'0' as u16, b'x' as u16].as_ptr(), glyphs.as_mut_ptr(), 2);
+        if has_all {
+            CTFontGetAdvancesForGlyphs(font.0, 0, glyphs.as_ptr(), advances.as_mut_ptr(), 2);
+            CTFontGetBoundingRectsForGlyphs(font.0, 0, glyphs.as_ptr(), boxes.as_mut_ptr(), 2);
         }
+        let top = |CGRect([_, y, _, height])| y + height;
         Some(Face {
             ascent: CTFontGetAscent(font.0),
             descent: CTFontGetDescent(font.0),
             leading: CTFontGetLeading(font.0),
-            x_height: CTFontGetXHeight(font.0),
+            x_height: if has_all { top(boxes[1]) } else { size / 2.0 },
             cap_height: CTFontGetCapHeight(font.0),
-            zero_width: if has_zero { advance[0][0] } else { size / 2.0 },
+            zero_width: if has_all { advances[0][0] } else { size / 2.0 },
         })
     }
 }

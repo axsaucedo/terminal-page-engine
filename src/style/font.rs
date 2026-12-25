@@ -5,7 +5,7 @@ use crate::mac::{self, Face};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Shares of the font size, but for the three heights, which are in pixels at the size that was asked for.
+/// Everything is in pixels at the size that was asked for.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
     pub x_height: f64,
@@ -14,7 +14,6 @@ pub struct Metrics {
     pub ascent: f64,
     pub descent: f64,
     pub leading: f64,
-    size: f64,
 }
 
 /// What was measured before, by the first name that is installed, size, and whether it is bold or italic.
@@ -42,17 +41,16 @@ impl Fonts {
     pub fn metrics(&self, font: &Font) -> Metrics {
         let is_italic = font.font_style != FontStyle::Normal;
         let families = font.font_family.iter().map(installed).chain(["Times"]);
-        let mut found = families.filter_map(|name| self.face(name, font.font_size, font.font_weight >= 600.0, is_italic));
+        let mut found = families.filter_map(|name| self.face(name, font.drawn_size(), font.font_weight >= 600.0, is_italic));
         // Without any font at all these are the usual shares.
-        let size = font.font_size as f64;
+        let size = font.drawn_size() as f64;
         found.next().unwrap_or(Metrics {
-            x_height: 0.5,
-            cap_height: 0.7,
-            zero_width: 0.5,
+            x_height: size * 0.5,
+            cap_height: size * 0.7,
+            zero_width: size * 0.5,
             ascent: size * 0.8,
             descent: size * 0.2,
             leading: 0.0,
-            size,
         })
     }
 
@@ -61,20 +59,20 @@ impl Fonts {
         if let Some(known) = self.known.borrow().get(&key) {
             return *known;
         }
-        // Core Text takes a size of nothing for "the usual size".
-        let used = if size > 0.0 { size as f64 } else { 1.0 };
-        let metrics = mac::face(name, used, is_bold, is_italic).map(|face: Face| {
+        // Chromium measures whole hundredths of a pixel. Core Text takes a size of nothing for "the usual size".
+        let used = (size as f64 * 100.0 + 0.001).floor() / 100.0;
+        let metrics = mac::face(name, if used > 0.0 { used } else { 1.0 }, is_bold, is_italic).map(|face: Face| {
+            let share = if used > 0.0 { 1.0 } else { 0.0 };
             // Three old fonts are made higher than they say, as measured from Chromium.
             let is_low = matches!(key.0.as_str(), "times" | "helvetica" | "courier");
             let (ascent, descent) = (face.ascent.round(), face.descent.round());
             Metrics {
-                x_height: face.x_height / used,
-                cap_height: face.cap_height / used,
-                zero_width: face.zero_width / used,
-                ascent: ascent + if is_low { ((ascent + descent) * 0.15).round() } else { 0.0 },
-                descent,
-                leading: face.leading,
-                size: size as f64,
+                x_height: face.x_height * share,
+                cap_height: face.cap_height * share,
+                zero_width: face.zero_width * share,
+                ascent: (ascent + if is_low { ((ascent + descent) * 0.15).round() } else { 0.0 }) * share,
+                descent: descent * share,
+                leading: face.leading * share,
             }
         });
         self.known.borrow_mut().insert(key, metrics);
@@ -82,9 +80,16 @@ impl Fonts {
     }
 }
 
+impl Font {
+    /// Chromium draws nothing smaller than 6 pixels, unless the page names a length for the font. An em stays what was asked for.
+    pub fn drawn_size(&self) -> f32 {
+        if self.is_absolute || self.font_size == 0.0 { self.font_size } else { self.font_size.max(6.0) }
+    }
+}
+
 impl Metrics {
     /// The height of a line whose line-height is normal.
-    pub fn line(&self, size: f32) -> f32 {
-        if size == 0.0 || self.size == 0.0 { 0.0 } else { (self.ascent + self.descent + self.leading).round() as f32 }
+    pub fn line(&self) -> f32 {
+        (self.ascent + self.descent + self.leading).round() as f32
     }
 }

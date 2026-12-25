@@ -475,7 +475,7 @@ impl Context<'_> {
 
     pub fn line_height(&self, font: &Font) -> f64 {
         match font.line_height {
-            LineHeight::Normal => self.metrics(font).line(font.font_size) as f64,
+            LineHeight::Normal => self.metrics(font).line() as f64,
             LineHeight::Number(factor) => factor as f64 * font.font_size as f64,
             LineHeight::Px(px) => px as f64,
         }
@@ -488,7 +488,7 @@ impl Context<'_> {
         small.copy_from_slice(unit.as_bytes());
         small.make_ascii_lowercase();
         let em = |font: &Font| font.font_size as f64;
-        let of = |font: &Font, part: fn(&Metrics) -> f64| part(&self.metrics(font)) * font.font_size as f64;
+        let of = |font: &Font, part: fn(&Metrics) -> f64| part(&self.metrics(font));
         let (width, height) = (self.view.0 / 100.0, self.view.1 / 100.0);
         let pixels = match &small[..] {
             b"px" => 1.0,
