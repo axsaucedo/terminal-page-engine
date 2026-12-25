@@ -4,6 +4,9 @@ use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::style::Styles;
 use crate::style::properties::{Computed, Display, Float, Overflow, Position, WhiteSpaceCollapse};
+use super::inline::Content;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub type BoxId = usize;
@@ -35,10 +38,15 @@ pub enum Kind {
     Inline,
     Text(NodeId),
     Break,
+    /// A place where a line may end.
+    Chance,
 }
 
+#[derive(Default)]
 pub struct BoxTree {
     pub boxes: Vec<Box>,
+    /// The letters of each box of the kind Lines, once they are measured.
+    pub inline: RefCell<HashMap<BoxId, Rc<Content>>>,
     pub root: Option<BoxId>,
 }
 
@@ -79,7 +87,7 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
         }
         builder.element(root, style)
     });
-    BoxTree { boxes: builder.boxes, root }
+    BoxTree { boxes: builder.boxes, root, ..BoxTree::default() }
 }
 
 struct Builder<'a> {
@@ -91,7 +99,7 @@ struct Builder<'a> {
 }
 
 /// The children of one box while they are sorted into blocks and lines.
-struct Content {
+struct Children {
     /// The style that a box without an element takes after.
     style: Rc<Computed>,
     blocks: Vec<BoxId>,
@@ -116,7 +124,7 @@ impl Builder<'_> {
         if matches!(kind, Kind::Replaced(_)) {
             return id;
         }
-        let mut content = Content { style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+        let mut content = Children { style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
         self.children(node, &mut content);
         if content.blocks.is_empty() && kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
@@ -128,7 +136,7 @@ impl Builder<'_> {
         id
     }
 
-    fn children(&mut self, parent: NodeId, content: &mut Content) {
+    fn children(&mut self, parent: NodeId, content: &mut Children) {
         for node in self.tree.children(parent) {
             if self.boxes.len() > MOST_BOXES {
                 return;
@@ -142,8 +150,10 @@ impl Builder<'_> {
             };
             match style.layout.display {
                 Display::None => {}
-                // Only a place where a line may end.
-                _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {}
+                _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
+                    let id = self.add(style, None, Kind::Chance);
+                    self.put(id, content);
+                }
                 Display::Contents => self.children(node, content),
                 Display::Inline | Display::Ruby | Display::RubyText | Display::Math
                     if !matches!(self.kind(node, &style), Kind::Replaced(_)) =>
@@ -170,7 +180,7 @@ impl Builder<'_> {
     }
 
     /// A piece of a line, in the innermost inline box.
-    fn put(&mut self, id: BoxId, content: &mut Content) {
+    fn put(&mut self, id: BoxId, content: &mut Children) {
         match content.open.last() {
             Some(open) => self.boxes[*open].children.push(id),
             None => content.line.push(id),
@@ -178,7 +188,7 @@ impl Builder<'_> {
     }
 
     /// A block among the lines. It ends the line, and the inline boxes around it go on after it as new pieces.
-    fn block(&mut self, id: BoxId, content: &mut Content) {
+    fn block(&mut self, id: BoxId, content: &mut Children) {
         self.boxes[id].inside = content.open.iter().filter_map(|open| self.boxes[*open].node).collect();
         self.wrap(content);
         content.blocks.push(id);
@@ -195,7 +205,7 @@ impl Builder<'_> {
     }
 
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
-    fn wrap(&mut self, content: &mut Content) {
+    fn wrap(&mut self, content: &mut Children) {
         let line = std::mem::take(&mut content.line);
         if self.is_blank(&line) {
             return;
@@ -240,9 +250,13 @@ pub fn is_white(tree: &Tree, text: NodeId, style: &Computed) -> bool {
 }
 
 pub fn is_inline_level(style: &Computed) -> bool {
+    is_inline_display(style.layout.display)
+}
+
+pub fn is_inline_display(display: Display) -> bool {
     use Display::*;
     matches!(
-        style.layout.display,
+        display,
         Inline
             | InlineBlock
             | InlineFlex

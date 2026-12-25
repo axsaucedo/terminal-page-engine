@@ -1,0 +1,248 @@
+//! What stands in the lines of a box as one row of characters: white space folded, letters transformed, each with its width and with the
+//! places where a line may end.
+
+use super::tree::{BoxId, BoxTree, Kind, is_away};
+use crate::parse::names as n;
+use crate::parse::tree::{Data, NodeId, Tree};
+use crate::style::properties::{Computed, Hyphens, LineBreak, TextTransform, TextWrapMode, WhiteSpaceCollapse, WordBreak};
+use crate::text::breaks::{class, opportunities};
+use crate::text::font::{Fonts, Metrics};
+use crate::text::shape::{is_cut, shape};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Text,
+    /// An inline box begins or ends.
+    Open,
+    Close,
+    /// A box that stands in the line like one big letter.
+    Atomic,
+    /// Absolute, so it only marks a place.
+    Away,
+    Break,
+    /// wbr: a line may end here.
+    Chance,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub part: Part,
+    pub id: BoxId,
+    /// Its characters. An atomic box has U+FFFC, a break has a newline, and the others have none.
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Default)]
+pub struct Content {
+    pub items: Vec<Item>,
+    pub text: Vec<char>,
+    /// Whether a line may end before each character.
+    pub breaks: Vec<bool>,
+    /// Where each character ends, as if all stood on one line. Tabs and atomic boxes are 0 wide here.
+    pub ends: Vec<f64>,
+    /// The fonts that stand in for others, from where to where.
+    pub others: Vec<(usize, usize, Metrics)>,
+}
+
+/// The characters of a text that a script or an address may hide in it but nobody sees.
+fn is_dropped(c: char) -> bool {
+    c == '\r' || c == '\0'
+}
+
+impl Content {
+    /// Without widths, which is enough to print the text.
+    pub fn of(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Content {
+        let mut out = Content::default();
+        // Spaces that fold vanish at the start of the lines.
+        let mut state = State { after_space: true, after_letter: false };
+        out.add(tree, boxes, id, &mut state);
+        out
+    }
+
+    pub fn measured(tree: &Tree, boxes: &BoxTree, id: BoxId, fonts: &Fonts) -> Content {
+        let mut out = Content::of(tree, boxes, id);
+        let mut owners = vec![id; out.text.len()];
+        let mut widths = Vec::with_capacity(out.text.len());
+        let mut language = (None, None);
+        for item in &out.items {
+            owners[item.from..item.to].fill(item.id);
+            let boxed = &boxes.boxes[item.id];
+            if let Kind::Text(node) = boxed.kind {
+                let parent = tree[node].parent;
+                if language.0 != parent {
+                    language = (parent, language_of(tree, parent));
+                }
+                let shaped = shape(fonts, &out.text[item.from..item.to], &boxed.style, language.1);
+                widths.extend(shaped.widths);
+                out.others.extend(shaped.others.iter().map(|(from, to, other)| (from + item.from, to + item.from, *other)));
+            } else {
+                widths.resize(item.to, 0.0);
+            }
+        }
+        let style = |i: usize| &boxes.boxes[owners[i]].style.text;
+        out.breaks = opportunities(&out.text, |i| (style(i).word_break, style(i).line_break));
+        for i in 1..out.text.len() {
+            // The text before the place decides whether a line may end there.
+            let before = if out.text[i - 1] == '\u{FFFC}' { &boxes.boxes[id].style.text } else { style(i - 1) };
+            let is_hyphen = out.text[i - 1] == '\u{AD}' && before.hyphens == Hyphens::None;
+            let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
+            out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
+        }
+        let mut sum = 0.0;
+        out.ends = widths.into_iter().map(|width| {
+            sum += width;
+            sum
+        }).collect();
+        out
+    }
+
+    /// How wide the characters from one place to another are, rounded up to 1/64 pixel.
+    pub fn width(&self, from: usize, to: usize) -> f32 {
+        let start = if from == 0 { 0.0 } else { self.ends[from - 1] };
+        let end = if to == 0 { 0.0 } else { self.ends[to - 1] };
+        // A sum of many widths may be a hair too large.
+        (((end - start) * 64.0 - 0.001).ceil() / 64.0) as f32
+    }
+
+    fn add(&mut self, tree: &Tree, boxes: &BoxTree, parent: BoxId, state: &mut State) {
+        for &id in &boxes.boxes[parent].children {
+            let boxed = &boxes.boxes[id];
+            let from = self.text.len();
+            let item = |out: &mut Content, part| out.items.push(Item { part, id, from, to: out.text.len() });
+            match boxed.kind {
+                Kind::Text(node) => {
+                    if let Data::Text(text) = &tree[node].data {
+                        self.fold(text, &boxed.style, state);
+                    }
+                    item(self, Part::Text);
+                }
+                Kind::Break => {
+                    self.text.push('\n');
+                    item(self, Part::Break);
+                    *state = State { after_space: true, after_letter: false };
+                }
+                Kind::Chance => {
+                    self.text.push('\u{200B}');
+                    item(self, Part::Chance);
+                }
+                Kind::Inline => {
+                    item(self, Part::Open);
+                    self.add(tree, boxes, id, state);
+                    let end = self.text.len();
+                    self.items.push(Item { part: Part::Close, id, from: end, to: end });
+                }
+                _ if is_away(&boxed.style) => item(self, Part::Away),
+                _ => {
+                    self.text.push('\u{FFFC}');
+                    item(self, Part::Atomic);
+                    *state = State { after_space: false, after_letter: false };
+                }
+            }
+        }
+    }
+
+    /// White space as CSS Text 4 says, and the transformed letters.
+    fn fold(&mut self, text: &str, style: &Computed, state: &mut State) {
+        use WhiteSpaceCollapse::*;
+        let collapse = style.text.white_space_collapse;
+        let mut chars = text.chars().filter(|c| !is_dropped(*c)).peekable();
+        while let Some(c) = chars.next() {
+            let is_white = matches!(c, ' ' | '\t' | '\n' | '\x0C');
+            if !is_white {
+                self.transform(c, style.text.text_transform, state);
+                state.after_space = false;
+                continue;
+            }
+            state.after_letter = false;
+            if matches!(collapse, Preserve | BreakSpaces) {
+                self.text.push(if c == '\x0C' { ' ' } else { c });
+                // What folds after it still sees a space, but one that is kept.
+                state.after_space = c == '\n';
+                continue;
+            }
+            let mut has_newline = c == '\n';
+            while let Some(next) = chars.next_if(|c| matches!(c, ' ' | '\t' | '\n' | '\x0C')) {
+                has_newline |= next == '\n';
+                if next == '\n' && collapse == PreserveBreaks {
+                    self.text.push('\n');
+                }
+            }
+            if collapse == PreserveBreaks && has_newline {
+                if c == '\n' {
+                    self.text.push('\n');
+                }
+                state.after_space = true;
+                continue;
+            }
+            // A line break in the source between two characters of East Asia is no space.
+            let is_wide = |c: char| matches!(class(c), b'i' | b'N' | b'J' | b'c' | b'o' | b'D') && !c.is_ascii() && !matches!(c, '\u{AC00}'..='\u{D7A3}');
+            let is_between = has_newline
+                && (self.text.last() == Some(&'\u{200B}')
+                    || self.text.last().is_some_and(|c| is_wide(*c)) && chars.peek().is_some_and(|c| is_wide(*c)));
+            if !state.after_space && !is_between {
+                self.text.push(' ');
+                state.after_space = true;
+            }
+        }
+    }
+
+    fn transform(&mut self, c: char, how: TextTransform, state: &mut State) {
+        let is_first = !state.after_letter;
+        // An apostrophe is in a word.
+        state.after_letter = c.is_alphanumeric() || state.after_letter && (matches!(c, '\'' | '\u{2019}' | '\u{AD}') || class(c) == b'M');
+        match how {
+            TextTransform::Uppercase => self.text.extend(c.to_uppercase()),
+            TextTransform::Lowercase => self.text.extend(c.to_lowercase()),
+            TextTransform::Capitalize if is_first => {
+                let mut upper = c.to_uppercase();
+                self.text.extend(upper.next());
+                self.text.extend(upper.flat_map(char::to_lowercase));
+            }
+            _ => self.text.push(c),
+        }
+    }
+}
+
+struct State {
+    /// Another space that folds would vanish.
+    after_space: bool,
+    after_letter: bool,
+}
+
+fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
+    let mut at = node;
+    while let Some(node) = at {
+        if let Some(language) = tree.attr(node, n::LANG) {
+            return Some(language).filter(|language| !language.is_empty());
+        }
+        at = tree[node].parent;
+    }
+    None
+}
+
+/// Whether a line may end within the characters of a word if nothing else fits.
+pub fn may_split(style: &Computed, for_width: bool) -> bool {
+    use crate::style::properties::OverflowWrap;
+    let text = &style.text;
+    text.text_wrap_mode == TextWrapMode::Wrap
+        && (text.overflow_wrap == OverflowWrap::Anywhere
+            || text.word_break == WordBreak::BreakWord
+            || text.line_break == LineBreak::Anywhere
+            || !for_width && text.overflow_wrap == OverflowWrap::BreakWord)
+}
+
+/// Whether a character of a text folds or hangs at the end of a line.
+pub fn hangs(c: char, style: &Computed) -> bool {
+    c == ' ' && style.text.white_space_collapse != WhiteSpaceCollapse::BreakSpaces
+        || c == '\t' && style.text.white_space_collapse == WhiteSpaceCollapse::Preserve
+}
+
+/// Whether a space at the end of a line goes away.
+pub fn vanishes(c: char, style: &Computed) -> bool {
+    c == ' ' && matches!(style.text.white_space_collapse, WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks)
+}
+
+pub fn is_tab(c: char) -> bool {
+    is_cut(c) && c == '\t'
+}

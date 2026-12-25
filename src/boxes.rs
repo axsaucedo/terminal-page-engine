@@ -1,18 +1,31 @@
 //! What a script would read of the boxes of a page: all of it for the test runners, and the rectangles for `page-engine boxes PAGE SELECTOR`.
 
 use crate::json::Json;
-use crate::layout::{self, Found, tree::is_away};
+use crate::layout::{self, Found, Shown, tree::BoxTree, tree::is_away};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Quirks, Tree};
-use crate::style::properties::{Computed, Position};
+use crate::style::properties::{Computed, Position, WritingMode};
 use crate::style::values::print_px;
 use crate::style::{self, Styles};
+use std::collections::HashSet;
 
-/// One object for each element, in the order of the page.
-pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, String> {
+/// One object for each element, in the order of the page. With words it also has the place of each word in the text directly in it.
+pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> Result<Json, String> {
     let view = (view.0 as f32, view.1 as f32);
     let (boxes, flow, window) = layout::layout(tree, styles, view)?;
-    let found = layout::found(tree, &boxes, flow, &window);
+    let (found, shown) = layout::found(tree, &boxes, flow, &window);
+    // The tops of the lines, and the words, by the element around the text.
+    let mut tops: Vec<HashSet<i32>> = vec![HashSet::new(); tree.len()];
+    let mut words: Vec<Vec<Json>> = vec![Vec::new(); if with_words { tree.len() } else { 0 }];
+    for piece in &shown {
+        let Some(parent) = tree[piece.node].parent.map(NodeId::index) else { continue };
+        if piece.width > 0.0 {
+            tops[parent].insert((piece.y + 0.5).floor() as i32);
+        }
+        if with_words {
+            words[parent].extend(words_in(&boxes, piece));
+        }
+    }
     let mut out = Vec::new();
     for node in tree.descendants(DOCUMENT) {
         let (Some(element), Some(style)) = (tree.element(node), styles.get(node)) else { continue };
@@ -50,6 +63,10 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         for (name, value) in [("rectX", b.x), ("rectY", b.y), ("rectWidth", b.width), ("rectHeight", b.height)] {
             add(name, number(value));
         }
+        add("lines", Json::Number(tops[node.index()].len() as f64));
+        if with_words {
+            add("words", Json::List(std::mem::take(&mut words[node.index()])));
+        }
         add("drawn", Json::Bool(place.is_some()));
         add("display", style::print(style, "display").map_or(Json::Null, Json::Text));
         for (kind, sides) in [("padding", &b.padding), ("margin", &b.margin)] {
@@ -62,6 +79,32 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32)) -> Result<Json, Strin
         out.push(Json::Object(object));
     }
     Ok(Json::List(out))
+}
+
+/// Left, top, width and height of each word on a line, and the word.
+fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
+    let known = boxes.inline.borrow();
+    let Some(content) = known.get(&piece.text.lines) else { return Vec::new() };
+    let layout::Text { from, to, gap, .. } = piece.text;
+    let is_vertical = boxes.boxes[piece.text.lines].style.text.writing_mode != WritingMode::HorizontalTb;
+    let (mut out, mut start, mut gaps) = (Vec::new(), None, 0.0);
+    for i in from..=to {
+        let is_word = i < to && !content.text[i].is_whitespace();
+        if is_word && start.is_none() {
+            start = Some((i, content.width(from, i) + gaps));
+        }
+        if let (false, Some((first, at))) = (is_word, start) {
+            let width = content.width(first, i);
+            let word: String = content.text[first..i].iter().collect();
+            let place = if is_vertical { [piece.x, piece.y + at, piece.width, width] } else { [piece.x + at, piece.y, width, piece.height] };
+            out.push(Json::List(place.into_iter().map(|v| Json::Number(v as f64)).chain([Json::Text(word)]).collect()));
+            start = None;
+        }
+        if i < to && matches!(content.text[i], ' ' | '\u{A0}') {
+            gaps += gap;
+        }
+    }
+    out
 }
 
 fn pixels(value: f32) -> String {
@@ -122,7 +165,7 @@ pub fn chosen(tree: &Tree, styles: &Styles, view: (u32, u32), selector: &str) ->
         return Ok(("[]\n".into(), false));
     }
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
-    let found = layout::found(tree, &boxes, flow, &window);
+    let (found, _) = layout::found(tree, &boxes, flow, &window);
     let line = |node: &NodeId| {
         let attr = |name| Json::Text(tree.attr(*node, name).unwrap_or_default().to_string());
         let tag = tree.element(*node).map_or("", |e| tree.names.text(e.name));

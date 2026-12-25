@@ -3,6 +3,7 @@
 
 mod block;
 pub mod geometry;
+pub mod inline;
 mod lines;
 mod sizes;
 pub mod tree;
@@ -52,6 +53,17 @@ pub struct Layout {
     /// Top, right, bottom and left.
     pub border: [f32; 4],
     pub padding: [f32; 4],
+    /// Only for a piece of text on a line.
+    pub text: Option<Text>,
+}
+
+/// Which characters of a box of lines stand here, and how much wider each space is because the line is justified.
+#[derive(Clone, Copy, Debug)]
+pub struct Text {
+    pub lines: BoxId,
+    pub from: usize,
+    pub to: usize,
+    pub gap: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -305,8 +317,20 @@ pub struct Found {
     pub is_inline: bool,
 }
 
-/// The rectangle of every element that has a box, by the number of its node.
-pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Vec<Option<Found>> {
+/// A piece of a text on a line.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub node: NodeId,
+    pub text: Text,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The rectangle of every element that has a box, by the number of its node, and every piece of text.
+pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> (Vec<Option<Found>>, Vec<Shown>) {
+    let mut shown = Vec::new();
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
         Some(old) => {
@@ -325,6 +349,10 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Vec<O
         let (size, around) = (own.size(child.layout.size), flow.size(parent.size));
         let (x, y) = flow.place(child.offset, size, around);
         let start = (left + x, top + y);
+        if let (Kind::Text(node), Some(text)) = (boxed.kind, child.layout.text) {
+            shown.push(Shown { node, text, x: start.0, y: start.1, width: size.0, height: size.1 });
+            continue;
+        }
         let Layout { border, padding, .. } = *child.layout;
         let is_inline = boxed.kind == Kind::Inline;
         let found = Found {
@@ -355,5 +383,5 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Vec<O
         }
         open.extend(child.layout.children.iter().rev().map(|inner| (inner, &*child.layout, own, start)));
     }
-    out
+    (out, shown)
 }

@@ -130,6 +130,7 @@ impl Work<'_> {
             waiting: content.waiting,
             border: frame.border,
             padding: frame.padding,
+            text: None,
         };
         Flowed { layout: Rc::new(layout), rise, is_through, open }
     }
