@@ -105,11 +105,12 @@ fn offset(tree: &Tree, styles: &Styles, found: &[Option<Found>], node: NodeId, b
 pub fn holds(style: &Computed) -> bool {
     let p = &style.paint;
     let has = |name: &str| style::print(style, name).is_some_and(|value| value != "none");
-    const WAYS: [&str; 6] = ["transform", "translate", "rotate", "scale", "filter", "perspective"];
+    const WAYS: [&str; 7] = ["transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective"];
     style.layout.position != Position::Static
         || is_away(style)
         || WAYS.into_iter().any(|way| has(way) || p.will_change.has(way))
         || ["layout", "paint", "content", "strict"].into_iter().any(|word| p.contain.has(word))
+        || style::print(style, "content-visibility").is_some_and(|value| value == "auto")
         || p.will_change.has("contain")
         || p.will_change.has("position")
 }
