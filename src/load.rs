@@ -414,7 +414,7 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
 
 /// One style sheet, for a link or an `@import`, with its address after redirects. `from` is the page or the sheet that names it.
 pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), String> {
-    let (url, header, bytes) = load_part(url, from, page)?;
+    let (url, header, bytes) = load_part(url, from, page.root.as_deref(), page.deadline)?;
     let kind = essence(header.as_deref().unwrap_or("")).to_ascii_lowercase();
     if !kind.is_empty() && kind != "text/css" && page.tree.quirks != Quirks::Yes {
         return Err(format!("the server says it is {kind}: {url}"));
@@ -426,10 +426,10 @@ pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), 
 }
 
 /// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
-pub fn load_part(url: &Url, from: &Url, page: &Page) -> Result<(Url, Option<String>, Vec<u8>), String> {
+pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, deadline: Instant) -> Result<(Url, Option<String>, Vec<u8>), String> {
     match url.scheme.as_str() {
         "http" | "https" => {
-            let answer = get(url, page.deadline)?;
+            let answer = get(url, deadline)?;
             match answer.error {
                 Some(status) => Err(format!("the server answered {status}: {}", answer.url)),
                 None => Ok((answer.url, answer.content_type, answer.body)),
@@ -439,7 +439,7 @@ pub fn load_part(url: &Url, from: &Url, page: &Page) -> Result<(Url, Option<Stri
         "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
         "file" => {
             let mut path = file_path(url)?;
-            if let Some(root) = page.root.as_ref().filter(|root| !path.starts_with(root)) {
+            if let Some(root) = root.filter(|root| !path.starts_with(root)) {
                 path = root.join(path.strip_prefix("/").unwrap_or(&path));
             }
             // Reading a pipe or a device could take for ever.

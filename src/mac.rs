@@ -50,6 +50,7 @@ unsafe extern "C" {
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFDataGetBytes(data: Ref, range: CFRange, buffer: *mut u8);
     fn CFDataGetLength(data: Ref) -> isize;
+    fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, length: isize) -> CFString;
     fn CFAttributedStringCreate(allocator: Ref, string: CFString, attributes: Ref) -> Ref;
     static kCFTypeDictionaryKeyCallBacks: c_void;
@@ -89,6 +90,7 @@ unsafe extern "C" {
     ) -> CGRect;
     fn CTFontManagerCopyAvailableFontFamilyNames() -> Ref;
     fn CTFontManagerCopyAvailablePostScriptNames() -> Ref;
+    fn CTFontManagerCreateFontDescriptorsFromData(data: Ref) -> Ref;
     fn CTFontDescriptorCreateWithAttributes(attributes: Ref) -> Ref;
     fn CTFontDescriptorCreateCopyWithAttributes(descriptor: Ref, attributes: Ref) -> Ref;
     fn CTFontDescriptorCreateMatchingFontDescriptors(descriptor: Ref, mandatory: Ref) -> Ref;
@@ -242,6 +244,17 @@ pub fn members(name: &str) -> Vec<Member> {
     }
 }
 
+/// The font in a file of a page. What the style sheet says about it counts, and not what it says itself.
+pub fn read(bytes: &[u8], weight: f64, width: f64, slant: f64) -> Option<Member> {
+    // SAFETY: the bytes are copied, both references are owned, and the first descriptor is retained before it is owned.
+    let descriptor = unsafe {
+        let data = own(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
+        let found = own(CTFontManagerCreateFontDescriptorsFromData(data.0))?;
+        (CFArrayGetCount(found.0) > 0).then(|| own(CFRetain(CFArrayGetValueAtIndex(found.0, 0)))).flatten()?
+    };
+    Some(Member { descriptor, weight, width, slant })
+}
+
 /// The weight of Core Text for one of a style sheet.
 fn css_weight(weight: f64) -> f64 {
     const STEPS: [f64; 9] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62];
@@ -279,22 +292,28 @@ impl Font {
 
     /// The font of the system. It has every weight from 1 to 1000.
     pub fn system(size: f64, weight: f64, is_italic: bool) -> Option<Font> {
-        const WGHT: f64 = 0x7767_6874 as f64;
         // SAFETY: every reference is owned and lives as long as the call that takes it.
         unsafe {
             let mut font = own(CTFontCreateUIFontForLanguage(2, size, null()))?;
             if is_italic && let Some(italic) = own(CTFontCreateCopyWithSymbolicTraits(font.0, size, null(), 1, 1)) {
                 font = italic;
             }
-            if weight != 400.0 {
-                let (axis, value) = (number(WGHT)?, number(weight)?);
-                let variation = dictionary(&[(axis.0, value.0)])?;
-                let more = dictionary(&[(kCTFontVariationAttribute, variation.0)])?;
-                let descriptor = own(CTFontCopyFontDescriptor(font.0))?;
-                let varied = own(CTFontDescriptorCreateCopyWithAttributes(descriptor.0, more.0))?;
-                font = own(CTFontCreateWithFontDescriptor(varied.0, size, null()))?;
-            }
-            Some(Font(Rc::new(font)))
+            let font = Font(Rc::new(font));
+            if weight != 400.0 { font.weighing(size, weight) } else { Some(font) }
+        }
+    }
+
+    /// A font that has every weight, in one of them.
+    pub fn weighing(&self, size: f64, weight: f64) -> Option<Font> {
+        const WGHT: f64 = 0x7767_6874 as f64;
+        // SAFETY: every reference is owned and lives as long as the call that takes it.
+        unsafe {
+            let (axis, value) = (number(WGHT)?, number(weight)?);
+            let variation = dictionary(&[(axis.0, value.0)])?;
+            let more = dictionary(&[(kCTFontVariationAttribute, variation.0)])?;
+            let descriptor = own(CTFontCopyFontDescriptor(self.0.0))?;
+            let varied = own(CTFontDescriptorCreateCopyWithAttributes(descriptor.0, more.0))?;
+            own(CTFontCreateWithFontDescriptor(varied.0, size, null())).map(|font| Font(Rc::new(font)))
         }
     }
 
