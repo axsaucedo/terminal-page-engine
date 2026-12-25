@@ -273,7 +273,7 @@ impl Support<'_, '_> {
             return Some(false);
         }
         if self.names.find(&name).is_none() {
-            return Some(is_known_elsewhere(&name, &value));
+            return Some(is_known_elsewhere(&name, &value, &(self.context)()));
         }
         Some(declarations::read(self.names, &name, value, false, false, &mut (self.context)(), &mut Vec::new()))
     }
@@ -283,16 +283,26 @@ impl Support<'_, '_> {
 /// A page asks for them to choose between two styles, so the answer must be the same.
 const ELSEWHERE: &str = include_str!("elsewhere.txt");
 
-fn is_known_elsewhere(name: &str, value: &[Token]) -> bool {
+fn is_known_elsewhere(name: &str, value: &[Token], x: &Context) -> bool {
     let name = name.to_ascii_lowercase();
     let Some(line) = ELSEWHERE.lines().find(|line| line.split(' ').next() == Some(&name)) else { return false };
     if declarations::wide(value).is_some() || declarations::has_var(value) {
         return true;
     }
     let takes = |word: &str| line.split(' ').skip(1).any(|known| known == word);
+    let mut c = Cursor::new(value);
+    if takes("<color>") && x.color(&mut c).is_some() && c.is_done() {
+        return true;
+    }
     match value {
-        [Token::Ident(word)] => takes(&word.to_ascii_lowercase()) || takes("<name>"),
-        [Token::Number(number)] => takes("<number>") || (number.value == 0.0 && takes("<length>")) || (number.is_integer && takes("<integer>")),
+        [Token::Ident(word)] => {
+            takes(&word.to_ascii_lowercase()) || takes(if word.starts_with("--") { "<dashed>" } else { "<name>" })
+        }
+        [Token::Function(name), ..] => {
+            let name = name.to_ascii_lowercase();
+            takes(&format!("{name}()")) || (matches!(name.as_str(), "calc" | "min" | "max" | "clamp") && takes("<length>"))
+        }
+        [Token::Number(number)] => takes("<number>") || (number.value == 0.0 && (takes("<length>") || takes("<zero>"))) || (number.is_integer && takes("<integer>")),
         [Token::Dimension(_, unit)] => match unit.to_ascii_lowercase().as_str() {
             "s" | "ms" => takes("<time>"),
             "deg" | "rad" | "turn" | "grad" => takes("<angle>"),
@@ -302,7 +312,7 @@ fn is_known_elsewhere(name: &str, value: &[Token]) -> bool {
         [Token::Text(_)] => takes("<text>"),
         [Token::Url(_)] => takes("<url>"),
         // Several words are too many ways to list. If the first one fits, the rest most likely does.
-        [first, rest @ ..] if !rest.is_empty() => is_known_elsewhere(&name, std::slice::from_ref(first)),
+        [first, rest @ ..] if !rest.is_empty() => is_known_elsewhere(&name, std::slice::from_ref(first), x),
         _ => false,
     }
 }
