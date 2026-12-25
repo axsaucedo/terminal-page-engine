@@ -49,7 +49,7 @@ pub struct Space {
 }
 
 /// A box that is laid out, in its own axes. It does not know where it stands.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub size: Axes<f32>,
     /// From the start of the box to its first and its last baseline.

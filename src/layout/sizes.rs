@@ -282,7 +282,10 @@ impl Work<'_> {
 
     /// Without a doctype a percentage looks further out for a height, past boxes that have none.
     pub fn passed_basis(&self, id: BoxId, space: &Space) -> Option<f32> {
-        let is_passed = self.quirks && !is_away(self.style(id)) && self.has_auto_height(id);
+        let is_passed = self.quirks
+            && !matches!(self.boxes.boxes[id].kind, Kind::Flex | Kind::Grid)
+            && !is_away(self.style(id))
+            && self.has_auto_height(id);
         space.basis.block.filter(|_| is_passed)
     }
 

@@ -25,6 +25,8 @@ struct Container<'a> {
     room: Axes<Option<f32>>,
     /// The least and the most that its size can be.
     limits: Axes<(f32, f32)>,
+    /// Whether its content is the least and the most that it can be high.
+    by_content: (bool, bool),
     /// Whether percentages of the size are of something known.
     is_definite: Axes<bool>,
     gap: Axes<f32>,
@@ -96,8 +98,11 @@ impl<'a> Container<'a> {
         // Without an end the width is only asked for, and nothing is a part of it.
         let inline = Some(inner.inline).filter(|inline| inline.is_finite());
         let gap = |gap: &Gap, basis: Option<f32>| gap.0.as_ref().map_or(0.0, |gap| gap.resolve(basis.unwrap_or(0.0)));
+        let [_, least, most] = asked(style).block;
+        let is_word = |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
         Container {
             style,
+            by_content: (is_word(least), is_word(most)),
             flow: inner.flow,
             is_row,
             is_multi: flex.flex_wrap != FlexWrap::Nowrap,
@@ -106,6 +111,19 @@ impl<'a> Container<'a> {
             limits: Axes::new((0.0, f32::INFINITY), (inner.least, inner.most.unwrap_or(f32::INFINITY))).turned(!is_row),
             is_definite: Axes::new(inline.is_some(), inner.basis.is_some()).turned(!is_row),
             gap: Axes::new(gap(&flex.column_gap, inline), gap(&flex.row_gap, inner.basis)).turned(!is_row),
+        }
+    }
+
+    /// The size of its content along one axis, when its items ask for this much.
+    fn settled(&self, natural: f32, is_main: bool) -> f32 {
+        let (room, limits) = if is_main { (self.room.inline, self.limits.inline) } else { (self.room.block, self.limits.block) };
+        match room {
+            Some(room) if is_main == self.is_row => room,
+            Some(room) => {
+                let (least, most) = self.by_content;
+                clamp(room, (if least { natural } else { 0.0 }, if most { natural } else { f32::INFINITY }))
+            }
+            None => clamp(natural, limits),
         }
     }
 
@@ -148,10 +166,10 @@ impl Work<'_> {
         let c = Container::of(&boxes.boxes[id].style, inner);
         let (mut items, mut lines) = self.flex_lines(id, &c, inner);
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
-        let main = c.room.inline.unwrap_or_else(|| clamp(widest, c.limits.inline));
+        let main = c.settled(widest, true);
         let gaps = c.gap.block * lines.len().saturating_sub(1) as f32;
         let natural = lines.iter().map(|line| line.cross).sum::<f32>() + gaps;
-        let cross = c.room.block.unwrap_or_else(|| clamp(natural, c.limits.block));
+        let cross = c.settled(natural, false);
         let content = c.style.flex.align_content;
         let free = cross - natural;
         if c.is_multi && free > 0.0 && matches!(content.word, AlignWord::Normal | AlignWord::Stretch) {
@@ -238,7 +256,7 @@ impl Work<'_> {
             lines.push(Line { items: first..items.len(), cross: 0.0, natural: 0.0, baselines: Baselines::default() });
         }
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
-        let main = c.room.inline.unwrap_or_else(|| clamp(widest, c.limits.inline));
+        let main = c.settled(widest, true);
         for line in &mut lines {
             let items = &mut items[line.items.clone()];
             flex_out(items, main - c.gap.inline * (items.len() - 1) as f32);
@@ -255,7 +273,7 @@ impl Work<'_> {
             line.cross = line.cross.max(line.baselines.size());
             line.natural = line.cross;
             if !c.is_multi {
-                line.cross = c.room.block.unwrap_or_else(|| clamp(line.cross, c.limits.block));
+                line.cross = c.settled(line.cross, false);
             }
         }
         (items, lines)
@@ -362,7 +380,7 @@ impl Work<'_> {
             is_definite: Axes::new(is_definite, is_stretched || is_length(cross_size)),
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
-            asked: if is_length(main_size) { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
+            asked: if matches!(main_size, Size::Length(Length::Px(_))) { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
             base,
             hypothetical,
             is_open: false,
@@ -428,11 +446,20 @@ impl Work<'_> {
                 let (least, most) = item.limits.block;
                 let limits =
                     (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
+                let by_content = item.is_along && item.is_stretched && matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
+                let limits = if by_content { (limits.0, f32::INFINITY) } else { limits };
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
                 if size != item.size.block || item.layout.hangs {
                     item.size.block = size;
                     item.layout = self.lay_item(item, Some(size));
+                    let most = item.layout.natural;
+                    if by_content && most < size {
+                        // What is in it has seen the whole line, and still is the most that it can be high.
+                        item.size.block = most;
+                        let size = Axes::new(item.layout.size.inline, most);
+                        item.layout = Rc::new(Layout { size, ..(*item.layout).clone() });
+                    }
                 }
             }
             item.at.inline = at + offset + item.margin.inline_start;
@@ -480,7 +507,9 @@ impl Work<'_> {
             (sum, most, count) = (sum + width, most.max(width), count + 1);
         }
         if c.is_row && (is_widest || !c.is_multi) {
-            sum + c.gap.inline * (count as f32 - 1.0).max(0.0)
+            let sum = sum + c.gap.inline * (count as f32 - 1.0).max(0.0);
+            // Negative margins make it no narrower than it is with every item on a line of its own.
+            if c.is_multi { sum.max(self.width_of_flex(id, inner, false)) } else { sum }
         } else {
             most
         }
@@ -500,7 +529,9 @@ impl Work<'_> {
         } else {
             self.outer_width(id, around, [inner.block, inner.basis], is_widest) - item.margin.inline()
         };
-        if !matches!(self.style(id).flex.flex_basis, Size::Length(Length::Px(_))) {
+        // Items on lines of their own do not count their basis.
+        let is_alone = c.is_multi && !is_widest;
+        if is_alone || !matches!(self.style(id).flex.flex_basis, Size::Length(Length::Px(_))) {
             return own + item.margin.inline();
         }
         if item.grow == 0.0 {

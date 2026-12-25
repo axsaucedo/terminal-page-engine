@@ -6,7 +6,7 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, FlexDirection, Size, TextAlign};
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign};
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
@@ -127,7 +127,7 @@ impl Work<'_> {
             }
         };
         let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
-        if is_flex && space.forced.block.is_none() && inner.block.is_some_and(|known| known < within(block)) {
+        if is_flex && self.has_ratio(id) && space.forced.block.is_none() && inner.block.is_some_and(|known| known < within(block)) {
             // A height from a ratio gives way to the content, and then the items have more room.
             content = self.content(id, &Inner { block: Some(within(block)), ..inner }, None);
         }
@@ -165,12 +165,15 @@ impl Work<'_> {
     fn hangs(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(around);
         let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
-        // Down a column the items share the height out.
-        let is_column = is_flex && matches!(style.flex.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse);
         let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
-        is_column
-            || (is_flex || !is_across) && self.is_part(Flow::of(style), child)
-            || is_flex && (child.layout.hangs || self.has_ratio(child.id))
+        (is_flex || !is_across) && self.is_part(Flow::of(style), child)
+            || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.fills(Flow::of(style), child))
+    }
+
+    /// Whether the style of a child asks for all of the height of its parent.
+    fn fills(&self, around: Flow, child: &Placed) -> bool {
+        let style = self.style(child.id);
+        asked(style).turned(Flow::of(style).is_across(around)).block.contains(&&Size::Stretch)
     }
 
     /// Whether the style of a child asks for a part of the height of its parent.
