@@ -460,7 +460,8 @@ fn fill(mut length: f32, rooms: &[(usize, f32)], mut give: impl FnMut(usize, f32
 fn by_weight(length: f64, weights: impl Iterator<Item = f64>) -> Vec<f32> {
     let mut rest = 0.0;
     let part = |weight: f64| {
-        let wanted = length * weight * 64.0 + rest;
+        // The sum is rounded as Chromium rounds it, so that 1.9 times 55 is not cut off below 104.5.
+        let wanted = (length * weight) as f32 as f64 * 64.0 + rest;
         rest = wanted - wanted.floor();
         (wanted.floor() / 64.0) as f32
     };
