@@ -514,10 +514,10 @@ impl Work<'_> {
             }
             out.open = flowed.open;
             if !is_across {
-                let [first, mut last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
                 if boxes.boxes[id].kind == Kind::Table {
-                    // The lines in a table are none of the box around.
-                    (last, of_block) = (None, None);
+                    // In a line the lines in a table are none of the box around.
+                    of_block = None;
                 }
                 if scrolls(self.style(id)) {
                     // In a line what scrolls stands on its lower edge.
