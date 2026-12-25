@@ -457,6 +457,8 @@ impl Work<'_> {
                     width += widths[index];
                     opened += 1;
                 }
+                // A block follows in the inline box, whose start does not fit here any more.
+                Part::Close if !for_width && boxed.is_cut[1] && opened > 0 && width > room && (is_boxed || tail > 0.0) => end = point,
                 Part::Close => {
                     width += widths[index];
                     opened = opened.saturating_sub(1);
