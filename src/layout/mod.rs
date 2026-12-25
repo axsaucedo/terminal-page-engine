@@ -42,7 +42,8 @@ pub struct Space {
     pub stretch: Axes<bool>,
     /// What percentages are of. None if that is not known, or hangs on the box itself.
     pub basis: Axes<Option<f32>>,
-    /// The settled height came from the content after all, so percentages in the box are of nothing known.
+    /// The settled height came from the content after all, so percentages in the box are of nothing known. Without a settled height it is asked what
+    /// the content makes of it, whatever the style says.
     pub is_loose: bool,
     pub parent: WritingMode,
 }
@@ -55,6 +56,8 @@ pub struct Layout {
     pub baselines: [Option<f32>; 2],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
+    /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
+    pub hangs: bool,
     /// The height that the content asks for, with border and padding, whatever the style and the parent say.
     pub natural: f32,
     pub children: Vec<Placed>,

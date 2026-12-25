@@ -179,7 +179,11 @@ impl Work<'_> {
         }
         let style = self.style(id);
         let [size, least, most] = asked(style).block;
-        let size = if space.stretch.block && *size == Size::Auto { &Size::Stretch } else { size };
+        let size = match size {
+            _ if space.is_loose => &Size::Auto,
+            Size::Auto if space.stretch.block => &Size::Stretch,
+            size => size,
+        };
         let edge = frame.edge.block();
         let outer = |length: f32| {
             if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
@@ -234,6 +238,12 @@ impl Work<'_> {
             }
             Size::Stretch => room,
             _ if !is_inline => Some(self.natural_block(id, space, frame)),
+            // A height that is known makes the width with a ratio, whatever the word is.
+            _ if let Some(ratio) = self.ratio(id)
+                && let Some(block) = self.block_size(id, space, frame, None, None) =>
+            {
+                Some(ratio.to_inline(block, frame))
+            }
             Size::MinContent => Some(self.content_size(id, space, frame, false)),
             Size::MaxContent => Some(self.content_size(id, space, frame, true)),
             Size::FitContent => {
@@ -249,7 +259,12 @@ impl Work<'_> {
             let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, frame));
             return ratio.to_block(inline, frame);
         }
-        self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).natural
+        self.content_block(id, space)
+    }
+
+    /// The same whatever the box says of its height, so percentages in it are of nothing known.
+    pub fn content_block(&mut self, id: BoxId, space: &Space) -> f32 {
+        self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), is_loose: true, ..*space }).natural
     }
 
     /// The size along one axis that goes with that along the other, if the box has a ratio.

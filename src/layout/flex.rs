@@ -1,15 +1,15 @@
 //! Flexboxes, after CSS Flexible Box Layout 1. Everything here is seen along the main axis and across it: in `Axes` and `Sides` the main axis stands in the
 //! place of inline and the cross axis in that of block, and both start where the first item and the first line do, also if they run in reverse.
 
-use super::align::{self, Baselines, share, spread};
+use super::align::{self, Baselines, along, share, spread};
 use super::block::Content;
 use super::geometry::{Axes, Flow, Sides};
 use super::position::{Edge, Waiting, edge, moved};
 use super::sizes::asked;
-use super::tree::{BoxId, is_away};
-use super::{Frame, Inner, Layout, Placed, Space, Work, scrolls};
+use super::tree::{BoxId, Kind, is_away};
+use super::{Available, Frame, Inner, Layout, Placed, Space, Work, is_vertical, scrolls};
 use crate::style::properties::{Align, AlignWord, Auto, Computed, FlexDirection, FlexWrap, Gap, Size};
-use crate::style::values::{Length, snap};
+use crate::style::values::Length;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -25,8 +25,8 @@ struct Container<'a> {
     room: Axes<Option<f32>>,
     /// The least and the most that its size can be.
     limits: Axes<(f32, f32)>,
-    /// Whether percentages of the main size are of something known.
-    is_definite: bool,
+    /// Whether percentages of the size are of something known.
+    is_definite: Axes<bool>,
     gap: Axes<f32>,
 }
 
@@ -44,6 +44,8 @@ struct Item {
     align: Align,
     /// Whether it is as long across as its line.
     is_stretched: bool,
+    /// Which of its size across, the least and the most of it are the word that fills the line.
+    fills: [bool; 3],
     /// Whether percentages in it are of its main size.
     is_definite: bool,
     grow: f32,
@@ -64,6 +66,8 @@ struct Item {
 struct Line {
     items: Range<usize>,
     cross: f32,
+    /// The size across that its items ask for.
+    natural: f32,
     baselines: Baselines,
 }
 
@@ -86,8 +90,7 @@ impl Item {
 impl<'a> Container<'a> {
     fn of(style: &'a Computed, inner: &Inner) -> Container<'a> {
         let flex = &style.flex;
-        let is_row = matches!(flex.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
-        let is_reverse = matches!(flex.flex_direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse);
+        let (is_row, flipped) = directions(style);
         // Without an end the width is only asked for, and nothing is a part of it.
         let inline = Some(inner.inline).filter(|inline| inline.is_finite());
         let gap = |gap: &Gap, basis: Option<f32>| gap.0.as_ref().map_or(0.0, |gap| gap.resolve(basis.unwrap_or(0.0)));
@@ -96,10 +99,10 @@ impl<'a> Container<'a> {
             flow: inner.flow,
             is_row,
             is_multi: flex.flex_wrap != FlexWrap::Nowrap,
-            flipped: Axes::new(is_reverse, flex.flex_wrap == FlexWrap::WrapReverse),
+            flipped,
             room: Axes::new(inline, inner.block).turned(!is_row),
             limits: Axes::new((0.0, f32::INFINITY), (inner.least, inner.most.unwrap_or(f32::INFINITY))).turned(!is_row),
-            is_definite: if is_row { inline.is_some() } else { inner.basis.is_some() },
+            is_definite: Axes::new(inline.is_some(), inner.basis.is_some()).turned(!is_row),
             gap: Axes::new(gap(&flex.column_gap, inline), gap(&flex.row_gap, inner.basis)).turned(!is_row),
         }
     }
@@ -122,9 +125,9 @@ impl<'a> Container<'a> {
             AlignWord::FlowStart => Edge::Start,
             AlignWord::FlowEnd => Edge::End,
             AlignWord::Left | AlignWord::Right => {
-                // They mean the start of an axis that runs up and down.
-                let is_level = is_inline != self.flow.is_vertical();
-                let far = if is_inline { self.flow.far().inline } else { self.flow.far().block };
+                // They go along the lines, or from left to right where the lines stack that way. Else they mean the start.
+                let is_level = is_inline || self.flow.is_vertical();
+                let far = if is_inline { self.flow.is_rtl } else { self.flow.far().block };
                 Edge::Start.flipped(is_level && far != (word == AlignWord::Right)).flipped(is_flipped)
             }
             word => edge(word, self.flow, own, is_inline)?.flipped(is_flipped),
@@ -132,7 +135,8 @@ impl<'a> Container<'a> {
     }
 
     fn spread(&self, align: Align, free: f32, count: usize, is_main: bool) -> Vec<f32> {
-        spread(align, free, count, |word| self.edge(word, self.flow, is_main))
+        let is_flipped = if is_main { self.flipped.inline } else { self.flipped.block };
+        spread(align, free, count, is_flipped, |word| self.edge(word, self.flow, is_main))
     }
 }
 
@@ -162,7 +166,8 @@ impl Work<'_> {
             start += line.cross + c.gap.block;
         }
         let size = Axes::new(main, cross);
-        let mut out = Content { block: if c.is_row { natural } else { widest }, rise: Some(0.0), ..Content::default() };
+        let asked = gaps + lines.iter().map(|line| line.natural).sum::<f32>();
+        let mut out = Content { block: if c.is_row { asked } else { widest }, rise: Some(0.0), ..Content::default() };
         for item in &mut items {
             // From the corner of the content where the box itself starts.
             if c.flipped.inline {
@@ -221,14 +226,14 @@ impl Work<'_> {
         for (i, item) in items.iter().enumerate() {
             let own = item.hypothetical + item.margin.inline();
             if c.is_multi && i > first && length + c.gap.inline + own > room {
-                lines.push(Line { items: first..i, cross: 0.0, baselines: Baselines::default() });
+                lines.push(Line { items: first..i, cross: 0.0, natural: 0.0, baselines: Baselines::default() });
                 (first, length) = (i, own);
             } else {
                 length += own + if i > first { c.gap.inline } else { 0.0 };
             }
         }
         if !items.is_empty() {
-            lines.push(Line { items: first..items.len(), cross: 0.0, baselines: Baselines::default() });
+            lines.push(Line { items: first..items.len(), cross: 0.0, natural: 0.0, baselines: Baselines::default() });
         }
         let widest = lines.iter().map(|line| c.length(&items[line.items.clone()])).fold(0.0, f32::max);
         let main = c.room.inline.unwrap_or_else(|| clamp(widest, c.limits.inline));
@@ -236,7 +241,7 @@ impl Work<'_> {
             let items = &mut items[line.items.clone()];
             flex_out(items, main - c.gap.inline * (items.len() - 1) as f32);
             for item in items.iter_mut() {
-                let known = if item.is_along { item.space.forced.block } else { item.space.forced.inline };
+                let known = item.space.forced.turned(!item.is_along).block;
                 item.layout = self.lay_item(item, known);
                 item.size.block = item.layout.size.turned(!item.is_along).block;
                 line.cross = line.cross.max(item.outer().block);
@@ -246,6 +251,7 @@ impl Work<'_> {
                 }
             }
             line.cross = line.cross.max(line.baselines.size());
+            line.natural = line.cross;
             if !c.is_multi {
                 line.cross = c.room.block.unwrap_or_else(|| clamp(line.cross, c.limits.block));
             }
@@ -261,7 +267,9 @@ impl Work<'_> {
         let is_along = is_across != c.is_row;
         let mut space = self.space_in(inner, is_across);
         if !inner.inline.is_finite() {
-            *(if is_across { &mut space.basis.block } else { &mut space.basis.inline }) = None;
+            let (room, basis) = (&mut space.available, &mut space.basis);
+            *(if is_across { &mut room.block } else { &mut room.inline }) = Available::Max;
+            *(if is_across { &mut basis.block } else { &mut basis.inline }) = None;
         }
         let frame = self.frame(id, &space);
         let l = &style.layout;
@@ -272,17 +280,23 @@ impl Work<'_> {
         let sizes = asked(style).turned(!is_along);
         let [main_size, main_least, main_most] = sizes.inline;
         let [cross_size, cross_least, cross_most] = sizes.block;
-        let is_stretched = matches!(align.word, AlignWord::Normal | AlignWord::Stretch | AlignWord::Auto)
-            && *cross_size == Size::Auto
-            && !auto.block_start
-            && !auto.block_end;
+        let fills = sizes.block.map(|size| *size == Size::Stretch);
+        let is_stretched = fills[0]
+            || matches!(align.word, AlignWord::Normal | AlignWord::Stretch | AlignWord::Auto)
+                && *cross_size == Size::Auto
+                && !auto.block_start
+                && !auto.block_end;
         let edges = Axes::new(frame.edge.inline(), frame.edge.block()).turned(!is_along);
         // Across first, because a ratio can make the main size from it.
         let least = self.resolved(id, &space, &frame, cross_least, !is_along).unwrap_or(0.0).max(edges.block);
         let most = self.resolved(id, &space, &frame, cross_most, !is_along).unwrap_or(f32::INFINITY);
         let cross_limits = (least, most);
         let known = match cross_size {
-            Size::Auto => c.room.block.filter(|_| is_stretched && !c.is_multi).map(|room| room - margin.block()),
+            Size::Auto => c
+                .room
+                .block
+                .filter(|_| is_stretched && !c.is_multi && c.is_definite.block)
+                .map(|room| room - margin.block()),
             Size::Length(_) | Size::Stretch => self.resolved(id, &space, &frame, cross_size, !is_along),
             _ => None,
         }
@@ -291,13 +305,19 @@ impl Work<'_> {
             *(if is_along { &mut space.forced.block } else { &mut space.forced.inline }) = known;
         }
         let basis = if style.flex.flex_basis == Size::Auto { main_size } else { &style.flex.flex_basis };
-        let is_length = matches!(basis, Size::Length(_));
+        let is_length = |size: &Size| matches!(size, Size::Length(_));
         let base = self.resolved(id, &space, &frame, basis, is_along);
-        let is_definite = c.is_definite || is_length && base.is_some();
-        let base = match (base, known) {
-            (Some(base), _) => base,
-            (None, Some(known)) if self.has_ratio(id) => self.by_ratio(id, &frame, known, is_along).unwrap_or(known),
-            _ if is_along => self.content_size(id, &space, &frame, true),
+        let is_definite = c.is_definite.inline || is_length(basis) && base.is_some();
+        // With a ratio the size across, or its limits, count for the content too.
+        let known_ratio = known.and_then(|known| self.by_ratio(id, &frame, known, is_along));
+        let ratio_limits = (
+            self.by_ratio(id, &frame, least, is_along).unwrap_or(0.0),
+            self.by_ratio(id, &frame, most, is_along).unwrap_or(f32::INFINITY),
+        );
+        let base = match base.or(known_ratio) {
+            Some(base) if is_length(basis) => base,
+            Some(base) => clamp(base, ratio_limits),
+            _ if is_along => clamp(self.content_size(id, &space, &frame, true), ratio_limits),
             _ => self.natural_block(id, &space, &frame),
         }
         .max(edges.inline);
@@ -305,12 +325,10 @@ impl Work<'_> {
         let least = match main_least {
             Size::Auto if scrolls(style) => 0.0,
             Size::Auto => {
-                let content = self.least_content(id, &space, &frame, is_along);
-                let given = if matches!(main_size, Size::Length(_)) {
-                    self.resolved(id, &space, &frame, main_size, is_along)
-                } else {
-                    None
-                };
+                let content = clamp(self.least_content(id, &space, &frame, is_along), ratio_limits);
+                let content = known_ratio.map_or(content, |by_ratio| by_ratio.max(content));
+                let given = self.resolved(id, &space, &frame, main_size, is_along);
+                let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
                 given.map_or(content, |given| given.min(content)).min(most)
             }
             least => self.resolved(id, &space, &frame, least, is_along).unwrap_or(0.0),
@@ -329,6 +347,7 @@ impl Work<'_> {
             auto,
             align,
             is_stretched,
+            fills,
             is_definite,
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
@@ -347,7 +366,10 @@ impl Work<'_> {
         if is_along {
             return self.content_size(id, space, frame, false);
         }
-        self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).natural
+        if Flow::of(self.style(id)).is_vertical() != is_vertical(space.parent) {
+            return self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).size.block;
+        }
+        self.content_block(id, space)
     }
 
     /// Lays an item out with its main size, and with this size across if it is settled.
@@ -372,7 +394,8 @@ impl Work<'_> {
                     (item.auto.inline_end, &mut item.margin.inline_end),
                 ] {
                     if is_auto {
-                        *margin = share(free, seen + 1, autos) - share(free, seen, autos);
+                        let part = if c.flipped.inline { autos - 1 - seen } else { seen };
+                        *margin = share(free, part + 1, autos) - share(free, part, autos);
                         seen += 1;
                     }
                 }
@@ -380,9 +403,17 @@ impl Work<'_> {
         }
         let mut at = 0.0;
         for (item, offset) in items.iter_mut().zip(offsets) {
-            if item.is_stretched {
-                item.size.block = clamp(line.cross - item.margin.block(), item.limits.block);
-                item.layout = self.lay_item(item, Some(item.size.block));
+            if item.is_stretched || item.fills != [false; 3] {
+                let room = line.cross - item.margin.block();
+                let (least, most) = item.limits.block;
+                let limits =
+                    (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
+                let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
+                // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
+                if size != item.size.block || item.layout.hangs {
+                    item.size.block = size;
+                    item.layout = self.lay_item(item, Some(size));
+                }
             }
             item.at.inline = at + offset + item.margin.inline_start;
             at += item.outer().inline + c.gap.inline;
@@ -402,10 +433,12 @@ impl Work<'_> {
             let line = if is_last { order.last() } else { order.first() }?;
             let items = &items[line.items.clone()];
             let on_line = |item: &&Item| c.is_row && item.is_on_baseline() && item.is_along;
-            let item = items.iter().find(on_line).or(if is_last { items.last() } else { items.first() })?;
+            // In a column that runs in reverse the last item stands first.
+            let is_first = is_last == (c.flipped.inline && !c.is_row);
+            let item = items.iter().find(on_line).or(if is_first { items.first() } else { items.last() })?;
             let lines = item.layout.baselines[n].filter(|_| !item.is_across);
             let height = item.layout.size.turned(item.is_across).block;
-            Some(item.at.block + lines.unwrap_or(align::edge_line(c.flow.mode, height)))
+            Some(item.at.block + lines.unwrap_or(align::edge_line(c.flow, c.flow.mode, height)))
         })
     }
 
@@ -435,12 +468,21 @@ impl Work<'_> {
 
     /// What an item adds to that width. Its basis is the most it adds if it cannot grow, and the least if it cannot shrink.
     fn flex_width(&mut self, id: BoxId, around: BoxId, c: &Container, inner: &Inner, is_widest: bool) -> f32 {
-        let width = self.outer_width(id, around, [inner.block, inner.basis], is_widest);
-        if !c.is_row || !matches!(self.style(id).flex.flex_basis, Size::Length(Length::Px(_))) {
-            return width;
+        if !c.is_row {
+            return self.outer_width(id, around, [inner.block, inner.basis], is_widest);
         }
         let item = self.flex_item(id, c, inner);
-        let mut own = width - item.margin.inline();
+        let mut own = if item.is_along {
+            // A height that it takes from the container makes a width through a ratio.
+            let room = if is_widest { Available::Max } else { Available::Min };
+            let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
+            self.inline_size(id, &space, &item.frame)
+        } else {
+            self.outer_width(id, around, [inner.block, inner.basis], is_widest) - item.margin.inline()
+        };
+        if !matches!(self.style(id).flex.flex_basis, Size::Length(Length::Px(_))) {
+            return own + item.margin.inline();
+        }
         if item.grow == 0.0 {
             own = own.min(item.base);
         }
@@ -466,7 +508,8 @@ impl Container<'_> {
     fn baseline(&self, item: &Item) -> (bool, f32) {
         let is_last = item.align.word == AlignWord::LastBaseline;
         let (is_at_end, before) = align::baseline(&item.layout, item.own, self.flow, !self.is_row, is_last);
-        let is_at_end = is_at_end != self.flipped.block;
+        // Where the lines stack in reverse the other edge of the item faces that end.
+        let before = if self.flipped.block { item.size.block - before } else { before };
         (is_at_end, before + if is_at_end { item.margin.block_end } else { item.margin.block_start })
     }
 
@@ -476,15 +519,10 @@ impl Container<'_> {
         match (item.auto.block_start, item.auto.block_end) {
             (false, false) => {}
             // What does not fit sticks out at the end of the box, also if the lines stack in reverse.
-            _ if free < 0.0 => {
-                if item.auto.block_start && self.flipped.block {
-                    margin.block_start = free;
-                } else if item.auto.block_end && !self.flipped.block {
-                    margin.block_end = free;
-                }
-            }
+            // What does not fit sticks out at the end, and the margins stay 0.
+            _ if free < 0.0 => {}
             (true, true) => {
-                margin.block_start = snap(free as f64 / 2.0);
+                margin.block_start = along(Edge::Center, free, self.flipped.block);
                 margin.block_end = free - margin.block_start;
             }
             (true, false) => margin.block_start = free,
@@ -500,10 +538,29 @@ impl Container<'_> {
         } else {
             let is_safe = free < 0.0 && item.align.is_safe == Some(true);
             let word = if is_safe { AlignWord::Start } else { item.align.word };
-            self.edge(word, item.own, false).unwrap_or_default().along(free)
+            along(self.edge(word, item.own, false).unwrap_or_default(), free, self.flipped.block)
         };
         item.margin.block_start + shift
     }
+}
+
+/// Whether the lines and the blocks of a flexbox run in reverse, along its own axes.
+pub fn reversed(style: &Computed, kind: Kind) -> Axes<bool> {
+    if kind != Kind::Flex {
+        return Axes::default();
+    }
+    let (is_row, flipped) = directions(style);
+    flipped.turned(!is_row)
+}
+
+/// Whether the main axis runs along the lines, and what runs in reverse along the main axis and across.
+fn directions(style: &Computed) -> (bool, Axes<bool>) {
+    let (direction, wrap) = (style.flex.flex_direction, style.flex.flex_wrap);
+    let is_reverse = matches!(direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse);
+    (
+        matches!(direction, FlexDirection::Row | FlexDirection::RowReverse),
+        Axes::new(is_reverse, wrap == FlexWrap::WrapReverse),
+    )
 }
 
 /// Lets the items of one line grow or shrink into the room.

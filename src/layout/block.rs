@@ -2,11 +2,12 @@
 
 use super::geometry::{Axes, Flow};
 use super::position::{Edge, Waiting, edge, moved};
+use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, TextAlign};
-use crate::style::values::snap;
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign};
+use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
 /// Margins that touch: the largest and the most negative one count.
@@ -126,12 +127,17 @@ impl Work<'_> {
             }
         };
         let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
+        if is_flex && space.forced.block.is_none() && inner.block.is_some_and(|known| known < within(block)) {
+            // A height from a ratio gives way to the content, and then the items have more room.
+            content = self.content(id, &Inner { block: Some(within(block)), ..inner }, None);
+        }
         let shift = if is_flex { 0.0 } else { self.content_shift(id, block - edge.block() - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
             content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
         }
+        let hangs = content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -143,6 +149,7 @@ impl Work<'_> {
             baselines: content.baselines,
             // How far the items of a flexbox reach is seen from where they stand, because they can run in reverse.
             reach: edge.block_start + if is_flex { 0.0 } else { shift + reach },
+            hangs,
             natural: asked,
             children: content.children,
             waiting,
@@ -150,6 +157,16 @@ impl Work<'_> {
             padding: frame.padding,
         };
         Flowed { layout: Rc::new(layout), rise, is_through, open }
+    }
+
+    /// Whether a child is a part of the height of its parent, or takes a width from it through a ratio.
+    fn hangs(&self, around: BoxId, child: &Placed) -> bool {
+        let (style, around) = (self.style(child.id), &self.boxes.boxes[around]);
+        let is_across = Flow::of(style).is_across(Flow::of(&around.style));
+        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
+        let is_flex = around.kind == Kind::Flex;
+        asked(style).turned(is_across).block.into_iter().any(is_part)
+            || is_flex && (child.layout.hangs || self.has_ratio(child.id))
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.
