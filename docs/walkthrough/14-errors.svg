@@ -1,45 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="959" height="389" viewBox="0 0 959 389"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="957" height="387" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="29" textLength="505.8" fill="#e6e6e6">target/release/page-engine text nothere.html; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="46" textLength="101.2" fill="#ff5c6c">page-engine:</text>
-<text x="125.6" y="46" textLength="219.2" fill="#e6e6e6">no such file: nothere.html</text>
-<text x="16.0" y="63" textLength="50.6" fill="#e6e6e6">exit 2</text>
-<text x="16.0" y="80" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="80" textLength="556.4" fill="#e6e6e6">target/release/page-engine text example.com/a.html; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="97" textLength="101.2" fill="#ff5c6c">page-engine:</text>
-<text x="125.6" y="97" textLength="733.4" fill="#e6e6e6">no such file: example.com/a.html. For a page on the web type https://example.com/a.html</text>
-<text x="16.0" y="114" textLength="50.6" fill="#e6e6e6">exit 2</text>
-<text x="16.0" y="131" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="131" textLength="632.2" fill="#e6e6e6">target/release/page-engine text https://sqlite.org/nothere.html | head -n 1</text>
-<text x="16.0" y="148" textLength="8.4" fill="#a870ff">p</text>
-<text x="24.4" y="148" textLength="8.4" fill="#9f73ff">a</text>
-<text x="32.9" y="148" textLength="8.4" fill="#9677ff">g</text>
-<text x="41.3" y="148" textLength="8.4" fill="#8d7aff">e</text>
-<text x="49.7" y="148" textLength="8.4" fill="#847eff">-</text>
-<text x="58.1" y="148" textLength="8.4" fill="#7b81ff">e</text>
-<text x="66.6" y="148" textLength="8.4" fill="#7285ff">n</text>
-<text x="75.0" y="148" textLength="8.4" fill="#6988ff">g</text>
-<text x="83.4" y="148" textLength="8.4" fill="#608bff">i</text>
-<text x="91.9" y="148" textLength="8.4" fill="#578fff">n</text>
-<text x="100.3" y="148" textLength="8.4" fill="#4e92ff">e</text>
-<text x="108.7" y="148" textLength="8.4" fill="#4596ff">:</text>
-<text x="125.6" y="148" textLength="556.4" fill="#e6e6e6">the server answered 404 Not Found: https://sqlite.org/nothere.html</text>
-<text x="16.0" y="165" textLength="151.7" fill="#e6e6e6">Document Not Found</text>
-<text x="16.0" y="182" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="182" textLength="716.5" fill="#e6e6e6">target/release/page-engine boxes docs/walkthrough/pages/cards.html h5; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="199" textLength="16.9" fill="#e6e6e6">[]</text>
-<text x="16.0" y="216" textLength="50.6" fill="#e6e6e6">exit 1</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="959" height="508" viewBox="0 0 959 508"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="957" height="506" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="29" textLength="910.4" fill="#e6e6e6">target/release/page-engine text ~/Programming/</text>
+<text x="16.0" y="46" textLength="438.4" fill="#e6e6e6">agentic/page-engine/tmp/nothere.html; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="63" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="63" textLength="657.5" fill="#e6e6e6">no such file: tmp/nothere.html</text>
+<text x="16.0" y="80" textLength="50.6" fill="#e6e6e6">exit 2</text>
+<text x="16.0" y="97" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="97" textLength="910.4" fill="#e6e6e6">target/release/page-engine text example.com/a.html; echo &quot;ex</text>
+<text x="16.0" y="114" textLength="50.6" fill="#e6e6e6">it $?&quot;</text>
+<text x="16.0" y="131" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="131" textLength="733.4" fill="#e6e6e6">no such file: example.com/a.html. For a page on the web type https://example.com/a.html</text>
+<text x="16.0" y="148" textLength="50.6" fill="#e6e6e6">exit 2</text>
+<text x="16.0" y="165" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="165" textLength="910.4" fill="#e6e6e6">target/release/page-engine text https://sqlite.org/nothere.h</text>
+<text x="16.0" y="182" textLength="126.4" fill="#e6e6e6">tml | head -n 1</text>
+<text x="16.0" y="199" textLength="8.4" fill="#a870ff">p</text>
+<text x="24.4" y="199" textLength="8.4" fill="#9f73ff">a</text>
+<text x="32.9" y="199" textLength="8.4" fill="#9677ff">g</text>
+<text x="41.3" y="199" textLength="8.4" fill="#8d7aff">e</text>
+<text x="49.7" y="199" textLength="8.4" fill="#847eff">-</text>
+<text x="58.1" y="199" textLength="8.4" fill="#7b81ff">e</text>
+<text x="66.6" y="199" textLength="8.4" fill="#7285ff">n</text>
+<text x="75.0" y="199" textLength="8.4" fill="#6988ff">g</text>
+<text x="83.4" y="199" textLength="8.4" fill="#608bff">i</text>
+<text x="91.9" y="199" textLength="8.4" fill="#578fff">n</text>
+<text x="100.3" y="199" textLength="8.4" fill="#4e92ff">e</text>
+<text x="108.7" y="199" textLength="8.4" fill="#4596ff">:</text>
+<text x="125.6" y="199" textLength="556.4" fill="#e6e6e6">the server answered 404 Not Found: https://sqlite.org/nothere.html</text>
+<text x="16.0" y="216" textLength="151.7" fill="#e6e6e6">Document Not Found</text>
 <text x="16.0" y="233" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="233" textLength="767.1" fill="#e6e6e6">target/release/page-engine boxes docs/walkthrough/pages/cards.html &#x27;h1,,h2&#x27;; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="250" textLength="101.2" fill="#ff5c6c">page-engine:</text>
-<text x="125.6" y="250" textLength="185.5" fill="#e6e6e6">not a selector: h1,,h2</text>
-<text x="16.0" y="267" textLength="50.6" fill="#e6e6e6">exit 2</text>
-<text x="16.0" y="284" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="284" textLength="758.7" fill="#e6e6e6">target/release/page-engine text --colour docs/walkthrough/pages/cards.html; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="301" textLength="101.2" fill="#ff5c6c">page-engine:</text>
-<text x="125.6" y="301" textLength="202.3" fill="#e6e6e6">unknown option: --colour</text>
-<text x="16.0" y="318" textLength="50.6" fill="#e6e6e6">exit 2</text>
-<text x="16.0" y="335" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="335" textLength="767.1" fill="#e6e6e6">target/release/page-engine text docs/walkthrough/pages/cards.html --width 0; echo &quot;exit $?&quot;</text>
-<text x="16.0" y="352" textLength="101.2" fill="#ff5c6c">page-engine:</text>
-<text x="125.6" y="352" textLength="488.9" fill="#e6e6e6">--width needs a number of pixels from 1 to 100000, not &#x27;0&#x27;</text>
-<text x="16.0" y="369" textLength="50.6" fill="#e6e6e6">exit 2</text></g></svg>
+<text x="32.9" y="233" textLength="910.4" fill="#e6e6e6">target/release/page-engine boxes ~/Programming</text>
+<text x="16.0" y="250" textLength="615.4" fill="#e6e6e6">/agentic/page-engine/docs/walkthrough/pages/cards.html h5; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="267" textLength="16.9" fill="#e6e6e6">[]</text>
+<text x="16.0" y="284" textLength="50.6" fill="#e6e6e6">exit 1</text>
+<text x="16.0" y="301" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="301" textLength="910.4" fill="#e6e6e6">target/release/page-engine boxes ~/Programming</text>
+<text x="16.0" y="318" textLength="666.0" fill="#e6e6e6">/agentic/page-engine/docs/walkthrough/pages/cards.html &#x27;h1,,h2&#x27;; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="335" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="335" textLength="185.5" fill="#e6e6e6">not a selector: h1,,h2</text>
+<text x="16.0" y="352" textLength="50.6" fill="#e6e6e6">exit 2</text>
+<text x="16.0" y="369" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="369" textLength="910.4" fill="#e6e6e6">target/release/page-engine text --colour ~/Pro</text>
+<text x="16.0" y="386" textLength="657.5" fill="#e6e6e6">gramming/agentic/page-engine/docs/walkthrough/pages/cards.html; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="403" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="403" textLength="202.3" fill="#e6e6e6">unknown option: --colour</text>
+<text x="16.0" y="420" textLength="50.6" fill="#e6e6e6">exit 2</text>
+<text x="16.0" y="437" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="437" textLength="910.4" fill="#e6e6e6">target/release/page-engine text ~/Programming/</text>
+<text x="16.0" y="454" textLength="666.0" fill="#e6e6e6">agentic/page-engine/docs/walkthrough/pages/cards.html --width 0; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="471" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="471" textLength="488.9" fill="#e6e6e6">--width needs a number of pixels from 1 to 100000, not &#x27;0&#x27;</text>
+<text x="16.0" y="488" textLength="50.6" fill="#e6e6e6">exit 2</text></g></svg>

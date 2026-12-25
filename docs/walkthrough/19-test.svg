@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="875" height="304" viewBox="0 0 875 304"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="873" height="302" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="29" textLength="219.2" fill="#e6e6e6">make test SETS=tokens,tree</text>
+<text x="32.9" y="29" textLength="649.1" fill="#e6e6e6">make -C page-engine test SETS=tokens,tree</text>
 <text x="16.0" y="46" textLength="143.3" fill="#969696">tokens: 1 seconds</text>
 <text x="16.0" y="63" textLength="126.4" fill="#969696">tree: 0 seconds</text>
 <text x="16.0" y="80" textLength="8.4" fill="#a870ff">╭</text>
