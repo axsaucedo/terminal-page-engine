@@ -32,6 +32,7 @@ SPACES = "  one  two <b> three </b> four\n  five \t six\n\n seven  "
 
 RULES = {
     "fonts": [P(f"font: {size}px {f}") for f in ("Times", "Helvetica", "Courier", "Arial", "Georgia", "Verdana", "Menlo", "system-ui", "serif", "sans-serif", "monospace", "'Helvetica Neue'") for size in (13, 16, 21.5)],
+    "system font at whole sizes": [P(f"font: {size}px system-ui") for size in (13, 16, 20)],
     "weights and slants": [P(f"font: {s} {w} 16px {f}") for f in ("Times", "Helvetica", "'Helvetica Neue'", "Menlo", "system-ui", "Avenir") for w in (300, 400, 500, 600, 700, 900) for s in ("normal", "italic")],
     "other fonts": [P(f"width: 220px; font: 16px {f}", t) for f in ("Times", "Helvetica", "system-ui", "Menlo") for t in ("Hello 中文字 and arrows → ← done", "smile 😀 and 👍🏽 thumbs", "Привет мир, как дела", "שלום עולם", "한국어 텍스트", "x² ½ ∑ √2 ≤ 3")],
     "line height": [P(f"line-height: {h}; width: 200px; font-family: {f}") for h in ("normal", "1", "1.5", "22.4px", "0.5", "0", "150%") for f in ("Times", "Helvetica", "Menlo")]
@@ -53,6 +54,7 @@ RULES = {
     "transforms": [P(f"text-transform: {t}", "the quick-brown fox's ßtraße (hello) 'world' ünder a<b>bc</b> 3rd") for t in ("uppercase", "lowercase", "capitalize")] + [P(f"font-variant-caps: {c}", "Small Caps 123") for c in ("small-caps", "all-small-caps")],
     "alignment": [P(f"width: 230px; text-align: {a}; direction: {d}") for a in ("left", "right", "center", "justify", "start", "end") for d in ("ltr", "rtl")] + [P(f"width: 230px; text-align: justify; text-align-last: {a}") for a in ("center", "justify", "right")]
         + [P("width: 40px; text-align: center", "Incomprehensible")],
+    "a Hebrew word, and lines from the right without signs": [P("width: 220px", "שלום")] + [P(f"width: 230px; text-align: {a}; direction: rtl", LATIN.translate(str.maketrans("", "", ",().-"))) for a in ("left", "justify", "start", "end")],
     "indents": [P(f"width: 200px; text-indent: {i}") for i in ("30px", "-10px", "10%", "20px hanging", "20px each-line")] + [P("width: 200px; text-indent: 30px; text-align: center"), P("width: max-content; text-indent: 30px", "short")],
     "balance and clamp": [P(f"width: {w}px; text-wrap: balance") for w in (200, 333, 480)] + [P(f"width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: {n}; overflow: hidden") for n in (1, 2, 9)],
     "blocks in inline boxes": [P("width: 200px", "")] + [f"<div style='width: 200px'>{t}</div>" for t in ("The <b>quick <div>brown fox</div> jumps</b> over", "<b><div>only</div></b>", "a <span style='padding: 5px; border: 1px solid'>b<div>c</div>d</span> e")],
