@@ -42,6 +42,7 @@ names! {
     TEXTAREA "textarea", TFOOT "tfoot", TH "th", THEAD "thead", TIME "time", TITLE "title", TR "tr", TRACK "track",
     TT "tt", TYPE "type", U "u", UL "ul", VALIGN "valign", VALUE "value", VAR "var", VIDEO "video", VLINK "vlink",
     VSPACE "vspace", WBR "wbr", WIDTH "width", WRAP "wrap", XMP "xmp", FOREIGN_OBJECT "foreignObject",
+    REVERSED "reversed", SRCSET "srcset", SIZES "sizes", POSTER "poster", DATA "data", VIEW_BOX "viewBox",
 }
 
 /// All names of one tree. A page can invent as many as it likes, and they go when the tree goes.

@@ -203,8 +203,8 @@ impl Content {
                     }
                     item(self, Part::Text);
                 }
-                Kind::Generated => {
-                    self.fold(&generated(&boxed.style), &boxed.style, state);
+                Kind::Generated(words) => {
+                    self.fold(&boxes.words[words], &boxed.style, state);
                     item(self, Part::Text);
                 }
                 Kind::Break => {
@@ -303,14 +303,7 @@ struct State {
     after_letter: bool,
 }
 
-/// The text of ::before or ::after.
-pub fn generated(style: &Computed) -> String {
-    use crate::style::properties::{Content, ContentPart};
-    let Content::Parts(parts, _) = &style.extra.content else { return String::new() };
-    parts.iter().filter_map(|part| if let ContentPart::Text(text) = part { Some(&**text) } else { None }).collect()
-}
-
-fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
+pub fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
     let mut at = node;
     while let Some(node) = at {
         if let Some(language) = tree.attr(node, n::LANG) {

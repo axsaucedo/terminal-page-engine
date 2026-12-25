@@ -97,7 +97,11 @@ impl Work<'_> {
         let mut content = if self.is_over() {
             Content::default()
         } else {
-            self.content(id, &inner, if starts_open { open } else { None })
+            let content = self.content(id, &inner, if starts_open { open } else { None });
+            match self.boxes.boxes[id].marker {
+                Some(marker) => self.with_marker(id, marker, &inner, content),
+                None => content,
+            }
         };
         if !starts_open && content.rise.is_none() {
             content.rise = Some(0.0);
@@ -160,6 +164,48 @@ impl Work<'_> {
             text: None,
         };
         Flowed { layout: Rc::new(layout), rise, is_through, open }
+    }
+
+    /// Puts the marker of a list item beside its first line. If the marker reaches higher up, what holds the line goes down.
+    fn with_marker(&mut self, id: BoxId, marker: BoxId, inner: &Inner, mut content: Content) -> Content {
+        let space = Space {
+            available: Axes::new(Available::Max, Available::Max),
+            forced: Axes::default(),
+            stretch: Axes::default(),
+            basis: Axes::default(),
+            parent: inner.flow.mode,
+        };
+        let layout = self.lay(marker, &space);
+        let own = layout.baselines[0].unwrap_or(0.0);
+        let baselines = content.children.iter().enumerate().map(|(i, child)| {
+            let is_flowing = !is_out_of_flow(self.style(child.id)) ;
+            let is_across = Flow::of(self.style(child.id)).is_across(inner.flow);
+            (i, child.offset.block - child.moved.block + child.layout.baselines[0].filter(|_| is_flowing && !is_across).unwrap_or(f32::NAN))
+        });
+        // In a box of lines the lines have the baseline, and else the first child that has one.
+        let (first, line) = match self.boxes.boxes[id].kind {
+            Kind::Lines => (0, content.baselines[0]),
+            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((0, None), |(i, line)| (i, Some(line))),
+        };
+        let mut top = 0.0;
+        if let Some(line) = line {
+            let line = line - inner.origin.block;
+            let shift = (own - line).max(0.0);
+            top = line + shift - own;
+            if shift > 0.0 {
+                content.children[first..].iter_mut().for_each(|child| child.offset.block += shift);
+                content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
+                content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
+                content.block += shift;
+            }
+        } else {
+            content.block = content.block.max(layout.size.block);
+            content.rise.get_or_insert(content.open.sum());
+            content.baselines = [Some(inner.origin.block + own); 2];
+        }
+        let offset = Axes::new(inner.origin.inline - layout.size.inline, inner.origin.block + top);
+        content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
+        content
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.

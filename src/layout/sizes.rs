@@ -62,7 +62,7 @@ impl Work<'_> {
         let boxed = &self.boxes.boxes[id];
         let layout = &boxed.style.layout;
         let is_free = self.contained(id) == Axes::default();
-        let natural = if let Kind::Replaced(size) = boxed.kind { size.filter(|_| is_free) } else { None };
+        let natural = if let Kind::Replaced(natural) = boxed.kind { natural.ratio.filter(|_| is_free) } else { None };
         let (asked, has_auto) = (&layout.aspect_ratio.ratio, layout.aspect_ratio.has_auto);
         let (width, height) = natural.filter(|_| has_auto).or(*asked)?;
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -75,8 +75,8 @@ impl Work<'_> {
 
     fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
         let boxed = &self.boxes.boxes[id];
-        let Kind::Replaced(size) = boxed.kind else { return None };
-        let (width, height) = size.unwrap_or_default();
+        let Kind::Replaced(natural) = boxed.kind else { return None };
+        let (width, height) = natural.size((300.0, 150.0));
         Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
     }
 

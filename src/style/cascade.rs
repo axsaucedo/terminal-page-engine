@@ -15,6 +15,7 @@ use crate::load::{self, Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, NodeId, Ns};
 use crate::parse::url::{self, Url};
+use crate::pictures::Pictures;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -25,6 +26,7 @@ pub struct Styles {
     /// Only those that a rule speaks of. ::before and ::after are here only if they have content.
     pub pseudo: HashMap<(NodeId, Pseudo), Rc<Computed>>,
     pub fonts: Fonts,
+    pub pictures: Pictures,
 }
 
 impl Styles {
@@ -577,6 +579,7 @@ impl Rules<'_> {
             }
         }
         let mut styles = Styles {
+            pictures: Pictures::default(),
             elements: vec![None; tree.len()],
             pseudo: HashMap::new(),
             fonts: Fonts::default(),

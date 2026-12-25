@@ -120,6 +120,15 @@ unsafe extern "C" {
     fn CGFontGetUnitsPerEm(font: Ref) -> i32;
 }
 
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    static kCGImagePropertyPixelWidth: CFString;
+    static kCGImagePropertyPixelHeight: CFString;
+    static kCGImagePropertyOrientation: CFString;
+    fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+    fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+}
+
 /// Owns one reference and gives it back at the end.
 struct Owned(Ref);
 
@@ -437,6 +446,23 @@ impl Font {
             };
             (0..CFArrayGetCount(runs)).map(run).collect()
         }
+    }
+}
+
+/// The width and the height of a picture, turned as its camera says.
+pub fn picture_size(bytes: &[u8]) -> Option<(f64, f64)> {
+    // SAFETY: the data copies the bytes, and each object is ours until the end of the function. The numbers belong to the dictionary.
+    unsafe {
+        let data = own(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
+        let source = own(CGImageSourceCreateWithData(data.0, null()))?;
+        let facts = own(CGImageSourceCopyPropertiesAtIndex(source.0, 0, null()))?;
+        let number = |key: CFString| {
+            let (number, mut value) = (CFDictionaryGetValue(facts.0, key), 0.0f64);
+            (!number.is_null() && CFNumberGetValue(number, DOUBLE, (&raw mut value).cast())).then_some(value)
+        };
+        let size = (number(kCGImagePropertyPixelWidth)?, number(kCGImagePropertyPixelHeight)?);
+        let is_turned = number(kCGImagePropertyOrientation).is_some_and(|way| way >= 5.0);
+        Some(if is_turned { (size.1, size.0) } else { size })
     }
 }
 

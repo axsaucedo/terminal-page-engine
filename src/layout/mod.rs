@@ -2,6 +2,7 @@
 //! Every length is a whole number of 1/64 pixels, and every size is that of the border box.
 
 mod block;
+pub mod counters;
 mod floats;
 pub mod geometry;
 pub mod inline;
