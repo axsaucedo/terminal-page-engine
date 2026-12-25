@@ -310,19 +310,22 @@ impl Font {
                 font = italic;
             }
             let font = Font(Rc::new(font));
-            if weight != 400.0 { font.weighing(size, weight) } else { Some(font) }
+            if weight != 400.0 { Font::weighing(&own(CTFontCopyFontDescriptor(font.0.0))?, size, weight) } else { Some(font) }
         }
     }
 
-    /// A font that has every weight, in one of them.
-    pub fn weighing(&self, size: f64, weight: f64) -> Option<Font> {
+    /// A font of a page in the weight that the page says it has, if it has an axis for that. The first instance in its file can have any.
+    pub fn of_weight(member: &Member, size: f64, weight: f64) -> Option<Font> {
+        Font::weighing(&member.descriptor, size, weight)
+    }
+
+    fn weighing(descriptor: &Owned, size: f64, weight: f64) -> Option<Font> {
         const WGHT: f64 = 0x7767_6874 as f64;
         // SAFETY: every reference is owned and lives as long as the call that takes it.
         unsafe {
             let (axis, value) = (number(WGHT)?, number(weight)?);
             let variation = dictionary(&[(axis.0, value.0)])?;
             let more = dictionary(&[(kCTFontVariationAttribute, variation.0)])?;
-            let descriptor = own(CTFontCopyFontDescriptor(self.0.0))?;
             let varied = own(CTFontDescriptorCreateCopyWithAttributes(descriptor.0, more.0))?;
             own(CTFontCreateWithFontDescriptor(varied.0, size, null())).map(|font| Font(Rc::new(font)))
         }

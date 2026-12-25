@@ -145,9 +145,9 @@ impl Fonts {
             if !web.is_empty() {
                 let of = |font: &&WebFont| {
                     let own = drawn * font.adjust;
-                    let found = mac::Font::of(font.member.get()?.as_ref()?, own)?;
-                    let (least, most) = font.weights;
-                    let found = if least < most { found.weighing(own, weight.clamp(least, most))? } else { found };
+                    let member = font.member.get()?.as_ref()?;
+                    let is_file = matches!(font.sources.first(), Some(Source::File(_)));
+                    let found = if is_file { mac::Font::of_weight(member, own, weight.clamp(font.weights.0, font.weights.1)) } else { mac::Font::of(member, own) }?;
                     let mut face = face(found, own, font.ranges.clone());
                     if let Some(face) = Rc::get_mut(&mut face) {
                         let metrics = &mut face.metrics;
