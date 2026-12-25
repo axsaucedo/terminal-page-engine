@@ -296,7 +296,12 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
         // As in Chromium, a piece without any area counts only if there is nothing else.
-        Some(_) if new.flat.width() == 0.0 || new.flat.height() == 0.0 => {}
+        Some(old) if new.flat.width() == 0.0 || new.flat.height() == 0.0 => {
+            if old.flat.width() == 0.0 && old.flat.height() == 0.0 {
+                // A block without a height is as wide as it is for offsetWidth all the same.
+                old.flat = old.flat.around_both(new.flat);
+            }
+        }
         Some(old) if old.flat.width() == 0.0 || old.flat.height() == 0.0 => (old.rect, old.flat) = (new.rect, new.flat),
         Some(old) => (old.rect, old.flat) = (old.rect.around_both(new.rect), old.flat.around_both(new.flat)),
         empty => *empty = Some(new),

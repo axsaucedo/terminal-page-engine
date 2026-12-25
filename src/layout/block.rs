@@ -354,6 +354,15 @@ impl Work<'_> {
                     top = Some(cleared);
                 }
             }
+            if let Some(cleared) = top.filter(|_| !is_context && out.rise.is_some()) {
+                // The margins of what is in it may already bring it below the floats, and only its layout tells.
+                let count = self.floats.count();
+                let width = self.inline_size(id, &space, &frame);
+                let at = At { left: inner.at.left, top: content_top(&out) + out.block, margins: None };
+                let rise = self.flowed(id, &space, &frame, width, open, at, true).rise;
+                self.floats.truncate(count);
+                top = top.filter(|_| at.top + rise < cleared);
+            }
             if top.is_some() {
                 // The margins above it end here.
                 out.rise.get_or_insert(out.open.sum());

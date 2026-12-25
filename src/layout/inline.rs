@@ -224,6 +224,7 @@ impl Content {
                     self.add(tree, boxes, id, state);
                     let end = self.text.len();
                     self.items.push(Item { part: Part::Close, id, from: end, to: end });
+                    state.after_space |= boxed.ends_in_space;
                 }
                 _ if is_away(&boxed.style) => item(self, Part::Away),
                 _ if is_out_of_flow(&boxed.style) => item(self, Part::Float),

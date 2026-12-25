@@ -74,16 +74,16 @@ impl Floats {
         if top >= self.end() {
             return (left, right);
         }
-        // Something without a width fits beside a float that is too wide for these ends.
+        // Something without a width fits beside one float that is too wide for these ends.
         let ends = (left, right);
         for area in self.all.iter().filter(|area| area.bottom > top && (area.top < top + height || area.top <= top)) {
             if area.is_left {
-                left = left.max(area.edge.min(ends.1));
+                left = left.max(area.edge);
             } else {
                 right = right.min(area.edge.max(ends.0));
             }
         }
-        (left, right)
+        (left, if right == ends.1 { right.max(left) } else { right })
     }
 
     /// The next place further down where there may be more room.
@@ -97,7 +97,7 @@ impl Floats {
         let mut top = self.all.last().map_or(top, |last| last.top.max(top));
         let (left, right) = loop {
             let (left, right) = self.sides(top, 0.0, ends);
-            if size.inline <= right - left || (left, right) == ends {
+            if size.inline <= right - left || (left, right) == ends || ends.0 == ends.1 {
                 break (left, right);
             }
             let Some(below) = self.below(top) else { break (left, right) };

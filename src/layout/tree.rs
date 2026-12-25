@@ -35,6 +35,8 @@ pub struct Box {
     pub scrolled: Axes<bool>,
     /// The box beside a list item that holds its number or its bullet.
     pub marker: Option<BoxId>,
+    /// It is a marker in the line that ends with a space, and other spaces after that one fold.
+    pub ends_in_space: bool,
 }
 
 /// The box that an absolute box is placed in, or an inline element whose lines stand in that box.
@@ -149,7 +151,7 @@ struct Children {
 impl Builder<'_> {
     fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
         let scrolled = scrolled(&style);
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new(), holder: None, scrolled, marker: None });
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new(), holder: None, scrolled, marker: None, ends_in_space: false });
         self.boxes.len() - 1
     }
 
@@ -369,7 +371,7 @@ impl Builder<'_> {
             own
         };
         // Beside the item the space after it is that of the whole marker.
-        let mut gap = 0.0;
+        let (mut gap, mut ends_in_space) = (0.0, true);
         let mut bullet = |work: &mut Self, natural: Natural, before: f32, after: f32| {
             let own = Computed::child_of(&style, &work.first);
             let own = if is_inside { spaced(own, before, after) } else { own };
@@ -383,9 +385,14 @@ impl Builder<'_> {
         let picture = picture.or((is_inside && style.list.list_style_image != Image::None).then(Natural::default));
         let parts = match (&style.extra.content, picture) {
             (Written::None, _) => return None,
-            (Written::Parts(..), _) => node.map_or(Vec::new(), |node| self.parts(node, &style)),
+            (Written::Parts(..), _) => {
+                let parts = node.map_or(Vec::new(), |node| self.parts(node, &style));
+                ends_in_space = parts.last().is_some_and(|last| matches!(self.boxes[*last].kind, Kind::Generated(words) if self.words[words].ends_with(' ')));
+                parts
+            }
             (_, Some(natural)) => {
                 let (width, height) = natural.size((ascent as f32 / 2.0, ascent as f32 / 2.0));
+                ends_in_space = false;
                 bullet(self, Natural::new(width, height), 0.0, 7.0)
             }
             _ => match &style.list.list_style_type {
@@ -402,6 +409,7 @@ impl Builder<'_> {
                 kind => {
                     let (mut words, after) = written(kind, self.counters.item());
                     words.push_str(after);
+                    ends_in_space = words.ends_with(' ');
                     let (inner, mut out) = (Rc::new(Computed::child_of(&style, &self.first)), Vec::new());
                     self.words(&mut words, &inner, &mut out);
                     out
@@ -414,6 +422,7 @@ impl Builder<'_> {
         let style = if gap > 0.0 && !is_inside { Rc::new(spaced((*style).clone(), 0.0, gap)) } else { style };
         let id = self.add(style, None, if is_inside { Kind::Inline } else { Kind::Lines });
         self.boxes[id].children = parts;
+        self.boxes[id].ends_in_space = ends_in_space;
         if is_inside {
             content.line.push(id);
         }
@@ -450,12 +459,9 @@ impl Builder<'_> {
     /// Puts what stands on the open line into a box without an element, unless it is only white space.
     fn wrap(&mut self, content: &mut Children) {
         let line = std::mem::take(&mut content.line);
-        let is_float = |id: &BoxId| is_out_of_flow(&self.boxes[*id].style) && !matches!(self.boxes[*id].kind, Kind::Text(_) | Kind::Generated(_));
-        // The floats before the first words are blocks of their own, as in Chromium.
-        let first = line.iter().position(|id| !self.is_blank(&[*id])).unwrap_or(line.len());
-        content.blocks.extend(line[..first].iter().filter(|id| is_float(id)));
-        let line = line[first..].to_vec();
-        if line.is_empty() {
+        if self.is_blank(&line) {
+            // Floats without words around them are blocks.
+            content.blocks.extend(line.into_iter().filter(|id| !matches!(self.boxes[*id].kind, Kind::Text(_) | Kind::Generated(_))));
             return;
         }
         let mut style = Computed::child_of(&content.style, &self.first);

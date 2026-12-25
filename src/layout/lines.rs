@@ -245,6 +245,7 @@ impl Work<'_> {
                 // Where not even one word fits, the line goes down to where the floats leave more room.
                 if line.width + indent > room + 1.0 / 64.0
                     && beside.ends != ends
+                    && ends.0 < ends.1
                     && let Some(below) = beside.floats.below(beside.top)
                 {
                     (top, beside.height) = (below - base, 0.0);
