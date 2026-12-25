@@ -74,28 +74,31 @@ struct Line {
     size: Vec<f32>,
     is_gone: Vec<bool>,
     end: f32,
+    gap: f32,
 }
 
 impl Line {
-    /// A whole group that is gone still keeps one gap, from its first track on.
-    fn new(size: Vec<f32>, is_gone: Vec<bool>, gap: f32, keeps_gap: &[usize]) -> Line {
+    /// A whole group that is gone still keeps one gap, from its first track on. The bare ones have a size but no gap.
+    fn new(size: Vec<f32>, is_gone: Vec<bool>, gap: f32, keeps_gap: &[usize], bare: &[usize]) -> Line {
         let mut end = gap;
         let at = size.iter().zip(&is_gone).enumerate().map(|(at, (size, is_gone))| {
             end += if keeps_gap.contains(&at) { gap } else { 0.0 };
             // What is gone keeps to the end of what stands before it.
-            let at = if *is_gone { end - gap } else { end };
-            end += if *is_gone { 0.0 } else { size + gap };
+            let is_bare = bare.contains(&at);
+            let at = if *is_gone || is_bare { end - gap } else { end };
+            end += if *is_gone { 0.0 } else { size + if is_bare { 0.0 } else { gap } };
             at
         });
         let at = at.collect();
-        Line { at, size, is_gone, end }
+        Line { at, size, is_gone, end, gap }
     }
 
     /// Where these tracks start, and how long they are together.
     fn span(&self, tracks: &Range<usize>) -> (f32, f32) {
         let mut shown = tracks.clone().filter(|track| !self.is_gone[*track]);
         let Some(first) = shown.next() else {
-            return (self.at.get(tracks.start).copied().unwrap_or(self.end), 0.0);
+            let at = self.at.get(tracks.start).copied().unwrap_or(self.end);
+            return (if tracks.is_empty() { at - self.gap } else { at }, 0.0);
         };
         let last = shown.next_back().unwrap_or(first);
         (self.at[first], self.at[last] + self.size[last] - self.at[first])
@@ -292,6 +295,12 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
             covered.iter_mut().for_each(|rows| *rows = rows.saturating_sub(1));
             grid.rows.push(Row { id: child, cells: first_cell..grid.cells.len(), away });
             row += 1;
+        }
+        // A group without rows can still be high. The height is that of a row which is no box.
+        if first == end && *asked(&boxes.boxes[group].style).block[0] != Size::Auto {
+            grid.rows.push(Row { id: group, cells: grid.cells.len()..grid.cells.len(), away: Away::new() });
+            grid.groups.push(Group { id: group, rows: first..first + 1, away });
+            continue;
         }
         grid.groups.push(Group { id: group, rows: first..end, away });
     }
@@ -790,12 +799,12 @@ impl Work<'_> {
         let widths = if is_fixed(&style) { share_fixed(&own, room) } else { share(&own, room, None) };
         let mut sizes = vec![0.0; tracks.len()];
         shown.iter().zip(widths).for_each(|(at, width)| sizes[*at] = width);
-        let full = Line::new(sizes.clone(), grid.is_merged.clone(), gap.inline, &[]);
+        let full = Line::new(sizes.clone(), grid.is_merged.clone(), gap.inline, &[], &[]);
         let mut is_gone = grid.is_merged.clone();
         for column in grid.columns.iter().filter(|column| is_hidden(column.id)) {
             is_gone[column.columns.clone()].fill(true);
         }
-        let across = Line::new(sizes, is_gone, gap.inline, &[]);
+        let across = Line::new(sizes, is_gone, gap.inline, &[], &[]);
         let inline = if shown.is_empty() { inline } else { inline - (full.end - across.end) };
         let basis = full.whole().1;
 
@@ -888,9 +897,11 @@ impl Work<'_> {
             // Those inside others come first.
             one.rows.end.cmp(&other.rows.end).then(other.rows.start.cmp(&one.rows.start)).then(b.total_cmp(a))
         });
+        let is_bare = |group: &&Group| grid.rows.get(group.rows.start).is_some_and(|row| row.id == group.id);
+        let bare: Vec<usize> = grid.groups.iter().filter(is_bare).map(|group| group.rows.start).collect();
         let sum = |heights: &[Height], rows: &Range<usize>| {
-            heights[rows.clone()].iter().map(|row| row.size).sum::<f32>()
-                + gap.block * rows.len().saturating_sub(1) as f32
+            let count = rows.len() - bare.iter().filter(|row| rows.contains(row)).count();
+            heights[rows.clone()].iter().map(|row| row.size).sum::<f32>() + gap.block * count.saturating_sub(1) as f32
         };
         for (cell, height) in spans {
             let rows: Vec<usize> = cell.rows.clone().collect();
@@ -934,7 +945,7 @@ impl Work<'_> {
             }
         }
         let has_gone = is_gone.iter().any(|is_gone| *is_gone);
-        let down = Line::new(sizes, is_gone, if has_columns { gap.block } else { 0.0 }, &keeps_gap);
+        let down = Line::new(sizes, is_gone, if has_columns { gap.block } else { 0.0 }, &keeps_gap, &bare);
         if has_gone {
             block = down.end + edge.block();
         }
@@ -976,7 +987,7 @@ impl Work<'_> {
             let (group_top, group_height) = down.span(&group.rows);
             let group_offset = origin.plus(Axes::new(row_start, group_top));
             let mut in_group = Holding::default();
-            for row in group.rows.clone() {
+            for row in group.rows.clone().filter(|row| grid.rows[*row].id != group.id) {
                 let (top, height) = down.span(&(row..row + 1));
                 let row_offset = Axes::new(0.0, top - group_top);
                 let mut in_row = Holding::default();
