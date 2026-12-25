@@ -79,6 +79,7 @@ keywords! {
         IsolateOverride "isolate-override" = "-webkit-isolate-override", Plaintext "plaintext" = "-webkit-plaintext",
     }
     ListStylePosition { Outside "outside", Inside "inside", }
+    DecorationBreak { Slice "slice", Clone "clone", }
     BorderCollapse { Separate "separate", Collapse "collapse", }
     CaptionSide { Top "top", Bottom "bottom", }
     EmptyCells { Show "show", Hide "hide", }
@@ -396,6 +397,7 @@ properties! {
         CounterSet counter_set: Counters = Counters(Vec::new()), "counter-set", |c, x| counters(c, x, 0);
         ObjectFit object_fit: ObjectFit = ObjectFit::Fill, "object-fit", ObjectFit::read;
         ObjectPosition object_position: Point = Point(Length::Percent(50.0), Length::Percent(50.0), 0.0), "object-position", |c, x| position(c, x).map(|(x, y)| Point(x, y, 0.0));
+        BoxDecorationBreak box_decoration_break: DecorationBreak = DecorationBreak::Slice, "box-decoration-break", DecorationBreak::read;
         Appearance appearance: Words = Words::of("none"), "appearance", |c, _| words(c, &["auto button checkbox listbox menulist menulist-button meter progress-bar push-button radio searchfield slider-horizontal slider-vertical square-button textarea textfield base-select"], "none");
         ContentVisibility content_visibility: Words = Words::of("visible"), "content-visibility", |c, _| words(c, &["auto hidden"], "visible");
     }

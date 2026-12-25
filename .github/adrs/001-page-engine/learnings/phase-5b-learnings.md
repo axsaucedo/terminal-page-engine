@@ -1,0 +1,31 @@
+# Learnings of phase 5b, flow
+
+- 2026-12-25. Chromium moves a box with `vertical-align: top` or `bottom` together with a raised parent, and the line does not grow for it.
+- 2026-12-25. `box-decoration-break: clone` keeps no room for the end edge when a line is broken.
+- 2026-12-25. A marker outside stands off the border of its item, not off the padding. An item without lines is never lower than its marker.
+- 2026-12-25. A list picture that is missing keeps its room when the marker is inside, and gives way to the bullet when it is outside.
+- 2026-12-25. A missing picture in Chromium is a box with a 16 pixel sign and the words of `alt`. In a line it ignores a size that is given for one side only.
+- 2026-12-25. Chromium shows the content of a `canvas` when scripts are off, but the web platform tests expect a replaced box. The engine follows the tests, so three own cases stay wrong.
+- 2026-12-25. The width of a text field comes from the letter x and the ascent of its font. Times, Helvetica and Courier use the width of 0 instead.
+- 2026-12-25. A percentage lets pictures shrink to nothing by `width` and by `max-width`, but fields and lists only by `width`, and buttons, checkboxes and radio buttons never.
+- 2026-12-25. Pictures in the browser's cache change what it chooses from `srcset`. The first measurements were wrong until each address had its own query string.
+- 2026-12-25. An isolate needs its start and end signs in the order of the line. Without them its neighbours of the same level merge in a line from the right.
+- 2026-12-25. In a page without a doctype the usual margin at the end of the body, or of a table cell, does not count.
+- 2026-12-25. `ascent-override`, `descent-override` and `line-gap-override` are shares of the size after `size-adjust`.
+- 2026-12-25. The page rustdoc-vec has two pictures in its styles with quotes inside quotes. They are cut at the second quote, so the warning about them is right.
+- 2026-12-25. Two flexbox subtests passed by luck before floats and missing pictures existed. `make test` counts 35 lost, and only these two were still right when this phase began.
+- 2026-12-25. Correction to the note above on two flexbox subtests: `flex-aspect-ratio-img-row-013` was lost because its picture got its natural size, and not because it was missing. Both are right since flexbox is merged.
+- 2026-12-25. For the least size of an item a picture with a known height is as wide as its ratio makes it, and a percentage of a picture or a field is of nothing. Frames, embeds, videos and canvases keep their percentage in Chromium.
+- 2026-12-25. In a line a block that scrolls gives its lower edge as last baseline, and among items it gives the baseline of its last line. One box needs both.
+- 2026-12-25. Core Text gives the first instance in a font file, and that can be the thinnest. A weight that equals the usual one of the font is dropped when it is set on a font made from that instance. Set on the descriptor of the file it works.
+- 2026-12-25. A break that clears floats does nothing in Chromium if an inline box ends behind it on its line.
+- 2026-12-25. getBoundingClientRect of a span takes its last piece if none has any area, and offsetWidth takes all of them.
+- 2026-12-25. Snippets that name a picture have to stand beside that picture. A folder without it compared the missing picture twice and looked like a wrong rule.
+- 2026-12-25. A line around a table that stands in a block passes over the table's lines, but a flex item takes its last baseline from them. So a box has three baselines: first, last, and last for a line around it.
+- 2026-12-25. A form right inside a table or a row shows nothing in Chromium. A picture with `display: table-cell` is a block and no cell.
+- 2026-12-25. A space stays with the font of the words before it only if that is the first font of the list, or the first that has a space.
+- 2026-12-25. Core Text needs kerning and ligatures switched off by hand when `font-feature-settings` says so.
+- 2026-12-25. Chromium gives up the room above a float that stands lower and does not reach in. Where left and right floats overlap, not even a thing without a width has room.
+- 2026-12-25. Margins that run through a box with clearance stay inside the box around it. Whether the box moves at all depends on the margins of its content.
+- 2026-12-25. The start of a span that does not fit goes to the next line before a block, as before a word.
+- 2026-12-25. A reducer of random pages wanders off to other known faults. It stays on the new one if it only accepts pages that the older engine has right.

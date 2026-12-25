@@ -2,8 +2,10 @@
 
 use super::declarations::{self, Names};
 use super::selectors::{Facts, Namespaces, Parser};
-use super::syntax::{Cursor, Token};
-use super::values::Context;
+use super::font::Fonts;
+use super::properties::{Computed, Font};
+use super::syntax::{Cursor, Sheet, Token};
+use super::values::{Color, Context};
 use std::cell::Cell;
 use std::cmp::Ordering;
 
@@ -29,6 +31,62 @@ fn condition(c: &mut Cursor, read: &dyn Fn(&mut Cursor) -> Option<Answer>) -> Op
         };
     }
     Some(answer)
+}
+
+/// The screen for what an attribute asks of it.
+pub struct Screen {
+    view: (f64, f64),
+    fonts: Fonts,
+    font: Font,
+}
+
+impl Screen {
+    pub fn new((width, height): (u32, u32)) -> Screen {
+        Screen { view: (width as f64, height as f64), fonts: Fonts::default(), font: (*Computed::first().font).clone() }
+    }
+
+    fn ask<T>(&self, text: &str, read: impl FnOnce(&[Token], &Context) -> T) -> T {
+        let context = Context {
+            fonts: &self.fonts,
+            font: &self.font,
+            root: &self.font,
+            is_vertical: false,
+            view: self.view,
+            quirks: false,
+            is_dark: false,
+            color: Color::BLACK,
+            parts: &[],
+            is_own: Cell::new(false),
+            attrs: &|_| None,
+        };
+        read(&Sheet::new(text).tokens, &context)
+    }
+
+    pub fn fits(&self, query: &str) -> bool {
+        self.ask(query, media)
+    }
+
+    /// How wide a picture will be by its attribute sizes. Without one it is as wide as the window.
+    pub fn source_size(&self, sizes: Option<&str>) -> f32 {
+        let read = |tokens: &[Token], x: &Context| {
+            let mut c = Cursor::new(tokens);
+            while let Some(mut part) = c.part() {
+                // The last thing is the width, and what stands before it says when it counts.
+                let (whole, mut last) = (part.tokens, 0);
+                while !part.is_done() {
+                    last = whole.len() - part.tokens.len();
+                    part.component();
+                }
+                let (mut when, mut width) = (Cursor::new(&whole[..last]), Cursor::new(&whole[last..]));
+                let Some(width) = x.positive_px(&mut width) else { continue };
+                if when.is_done() || condition(&mut when, &|c| media_part(c, x)) == Some(Some(true)) {
+                    return Some(width);
+                }
+            }
+            None
+        };
+        sizes.and_then(|sizes| self.ask(sizes, read)).unwrap_or(self.view.0 as f32)
+    }
 }
 
 /// Whether a list of queries fits the screen. An empty list always does.

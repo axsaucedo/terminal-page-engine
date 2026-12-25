@@ -4,7 +4,7 @@ use super::geometry::{Axes, Flow};
 use super::position::{Edge, Waiting, moved};
 use super::sizes::asked;
 use super::tree::{BoxId, BoxTree, Kind, is_away};
-use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
+use super::{At, Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
 use crate::parse::tree::Tree;
 use crate::style::properties::{
@@ -829,6 +829,7 @@ impl Work<'_> {
             least: 0.0,
             grows: true,
             joins: (false, false),
+            at: At::default(),
         };
         // Their margins do not touch each other.
         let [(above, first), (below, second)] = [0, 1].map(|side| {
@@ -1046,9 +1047,10 @@ impl Work<'_> {
         let whole = block + captions[0] + captions[1];
         Rc::new(Layout {
             size: Axes::new(inline, whole),
-            baselines,
+            baselines: [baselines[0], baselines[1], baselines[1]],
             reach: whole,
             tracks: Axes::default(),
+            lines: None,
             hangs: true,
             natural: natural + captions[0] + captions[1],
             children: content.children,

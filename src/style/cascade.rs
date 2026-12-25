@@ -13,8 +13,9 @@ use super::syntax::{Cursor, Item, Range, Sheet, Token};
 use super::values::{Color, Context, Length};
 use crate::load::{self, Page};
 use crate::parse::names as n;
-use crate::parse::tree::{DOCUMENT, NodeId, Ns};
+use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns};
 use crate::parse::url::{self, Url};
+use crate::pictures::Pictures;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -25,6 +26,7 @@ pub struct Styles {
     /// Only those that a rule speaks of. ::before and ::after are here only if they have content.
     pub pseudo: HashMap<(NodeId, Pseudo), Rc<Computed>>,
     pub fonts: Fonts,
+    pub pictures: Pictures,
 }
 
 impl Styles {
@@ -88,6 +90,8 @@ fn web_font(descriptors: &[(String, Vec<Token>)]) -> Option<WebFont> {
         width: numbers("font-stretch").first().copied().unwrap_or(100.0),
         is_italic: matches!(style, Some(Token::Ident(word)) if !word.eq_ignore_ascii_case("normal")),
         ranges,
+        adjust: numbers("size-adjust").first().copied().unwrap_or(100.0) / 100.0,
+        overrides: ["ascent-override", "descent-override", "line-gap-override"].map(|name| numbers(name).first().map(|share| share / 100.0)),
         sources,
         member: Default::default(),
     })
@@ -163,7 +167,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             facts: &facts,
             page,
             names: Names::new(),
-            fonts: if page.is_plain { Fonts::default() } else { Fonts::new(font_loader(page)) },
+            fonts: if page.is_plain { Fonts::default() } else { Fonts::new(font_loader(page), letters(page)) },
             view: (size.0 as f64, size.1 as f64),
             first: Rc::new(Computed::first()),
             no_border: no_border(),
@@ -192,9 +196,15 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
 fn font_loader(page: &Page) -> Load {
     let (from, root, deadline) = (page.url.clone(), page.root.clone(), page.deadline);
     Box::new(move |url| {
-        let url = url::parse(url, None)?;
-        load::load_part(&url, &from, root.as_deref(), deadline).ok().map(|(_, _, bytes)| bytes)
+        let url = url::parse(url, None).ok_or(format!("not a valid address: {url}"))?;
+        load::load_part(&url, &from, root.as_deref(), deadline).map(|(_, _, bytes)| bytes)
     })
+}
+
+/// Every character of the page, and a space, which gives a line its height.
+fn letters(page: &Page) -> std::collections::HashSet<char> {
+    let texts = page.tree.descendants(DOCUMENT).filter_map(|node| if let Data::Text(text) = &page.tree[node].data { Some(text.chars()) } else { None });
+    texts.flatten().chain([' ']).collect()
 }
 
 /// var() needs a name with two dashes, and env() any name.
@@ -577,6 +587,7 @@ impl Rules<'_> {
             }
         }
         let mut styles = Styles {
+            pictures: Pictures::default(),
             elements: vec![None; tree.len()],
             pseudo: HashMap::new(),
             fonts: Fonts::default(),

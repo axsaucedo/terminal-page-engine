@@ -53,6 +53,8 @@ unsafe extern "C" {
     fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, length: isize) -> CFString;
     fn CFAttributedStringCreate(allocator: Ref, string: CFString, attributes: Ref) -> Ref;
+    fn CFArrayCreate(allocator: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
+    static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
 }
@@ -112,12 +114,25 @@ unsafe extern "C" {
     static kCTFontWidthTrait: CFString;
     static kCTFontSlantTrait: CFString;
     static kCTFontVariationAttribute: CFString;
+    static kCTFontFeatureSettingsAttribute: CFString;
+    static kCTFontOpenTypeFeatureTag: CFString;
+    static kCTFontOpenTypeFeatureValue: CFString;
+    fn CTFontCreateCopyWithAttributes(font: Ref, size: f64, matrix: Ref, attributes: Ref) -> Ref;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGFontGetGlyphAdvances(font: Ref, glyphs: *const u16, count: usize, advances: *mut i32) -> bool;
     fn CGFontGetUnitsPerEm(font: Ref) -> i32;
+}
+
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    static kCGImagePropertyPixelWidth: CFString;
+    static kCGImagePropertyPixelHeight: CFString;
+    static kCGImagePropertyOrientation: CFString;
+    fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+    fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
 }
 
 /// Owns one reference and gives it back at the end.
@@ -275,6 +290,8 @@ pub struct Face {
     pub x_height: f64,
     pub cap_height: f64,
     pub zero_width: f64,
+    /// How far an x reaches.
+    pub x_width: f64,
 }
 
 /// What stands beside each other in one font.
@@ -299,21 +316,40 @@ impl Font {
                 font = italic;
             }
             let font = Font(Rc::new(font));
-            if weight != 400.0 { font.weighing(size, weight) } else { Some(font) }
+            if weight != 400.0 { Font::weighing(&own(CTFontCopyFontDescriptor(font.0.0))?, size, weight) } else { Some(font) }
         }
     }
 
-    /// A font that has every weight, in one of them.
-    pub fn weighing(&self, size: f64, weight: f64) -> Option<Font> {
+    /// A font of a page in the weight that the page says it has, if it has an axis for that. The first instance in its file can have any.
+    pub fn of_weight(member: &Member, size: f64, weight: f64) -> Option<Font> {
+        Font::weighing(&member.descriptor, size, weight)
+    }
+
+    fn weighing(descriptor: &Owned, size: f64, weight: f64) -> Option<Font> {
         const WGHT: f64 = 0x7767_6874 as f64;
         // SAFETY: every reference is owned and lives as long as the call that takes it.
         unsafe {
             let (axis, value) = (number(WGHT)?, number(weight)?);
             let variation = dictionary(&[(axis.0, value.0)])?;
             let more = dictionary(&[(kCTFontVariationAttribute, variation.0)])?;
-            let descriptor = own(CTFontCopyFontDescriptor(self.0.0))?;
             let varied = own(CTFontDescriptorCreateCopyWithAttributes(descriptor.0, more.0))?;
             own(CTFontCreateWithFontDescriptor(varied.0, size, null())).map(|font| Font(Rc::new(font)))
+        }
+    }
+
+    /// The same font with some of its features on or off, each with its four letters.
+    pub fn with(&self, size: f64, features: &[(&str, f32)]) -> Option<Font> {
+        // SAFETY: every reference is owned and lives as long as the call that takes it, and the array and the dictionaries retain what is in them.
+        unsafe {
+            let one = |(tag, value): &(&str, f32)| {
+                let (tag, value) = (string(tag)?, number(*value as f64)?);
+                dictionary(&[(kCTFontOpenTypeFeatureTag, tag.0), (kCTFontOpenTypeFeatureValue, value.0)])
+            };
+            let all: Vec<Owned> = features.iter().filter_map(one).collect();
+            let list: Vec<Ref> = all.iter().map(|one| one.0).collect();
+            let list = own(CFArrayCreate(null(), list.as_ptr(), list.len() as isize, &raw const kCFTypeArrayCallBacks))?;
+            let more = own(CTFontDescriptorCreateWithAttributes(dictionary(&[(kCTFontFeatureSettingsAttribute, list.0)])?.0))?;
+            own(CTFontCreateCopyWithAttributes(self.0.0, size, null(), more.0)).map(|font| Font(Rc::new(font)))
         }
     }
 
@@ -382,13 +418,13 @@ impl Font {
             let (mut glyphs, mut advances, mut boxes) = ([0; 2], [0; 2], [CGRect::default(); 2]);
             let units = [b'0' as u16, b'x' as u16];
             let has_all = CTFontGetGlyphsForCharacters(font, units.as_ptr(), glyphs.as_mut_ptr(), 2);
-            let mut zero_width = size / 2.0;
+            let (mut zero_width, mut x_width) = (size / 2.0, size / 2.0);
             if has_all {
                 CTFontGetBoundingRectsForGlyphs(font, 0, glyphs.as_ptr(), boxes.as_mut_ptr(), 2);
                 // Core Text sets the letters of the system font closer or wider by size. Chromium does so in text, but not for ch.
                 if let Some(drawn) = own(CTFontCopyGraphicsFont(font, null())) {
                     CGFontGetGlyphAdvances(drawn.0, glyphs.as_ptr(), 2, advances.as_mut_ptr());
-                    zero_width = advances[0] as f64 / CGFontGetUnitsPerEm(drawn.0).max(1) as f64 * size;
+                    [zero_width, x_width] = advances.map(|advance| advance as f64 / CGFontGetUnitsPerEm(drawn.0).max(1) as f64 * size);
                 }
             }
             let top = |CGRect([_, y, _, height])| y + height;
@@ -399,6 +435,7 @@ impl Font {
                 x_height: if has_all { top(boxes[1]) } else { size / 2.0 },
                 cap_height: CTFontGetCapHeight(font),
                 zero_width,
+                x_width,
             }
         }
     }
@@ -437,6 +474,23 @@ impl Font {
             };
             (0..CFArrayGetCount(runs)).map(run).collect()
         }
+    }
+}
+
+/// The width and the height of a picture, turned as its camera says.
+pub fn picture_size(bytes: &[u8]) -> Option<(f64, f64)> {
+    // SAFETY: the data copies the bytes, and each object is ours until the end of the function. The numbers belong to the dictionary.
+    unsafe {
+        let data = own(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
+        let source = own(CGImageSourceCreateWithData(data.0, null()))?;
+        let facts = own(CGImageSourceCopyPropertiesAtIndex(source.0, 0, null()))?;
+        let number = |key: CFString| {
+            let (number, mut value) = (CFDictionaryGetValue(facts.0, key), 0.0f64);
+            (!number.is_null() && CFNumberGetValue(number, DOUBLE, (&raw mut value).cast())).then_some(value)
+        };
+        let size = (number(kCGImagePropertyPixelWidth)?, number(kCGImagePropertyPixelHeight)?);
+        let is_turned = number(kCGImagePropertyOrientation).is_some_and(|way| way >= 5.0);
+        Some(if is_turned { (size.1, size.0) } else { size })
     }
 }
 

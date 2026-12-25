@@ -1,10 +1,11 @@
 //! What stands in the lines of a box as one row of characters: white space folded, letters transformed, each with its width and with the
 //! places where a line may end.
 
-use super::tree::{BoxId, BoxTree, Kind, is_away};
+use super::tree::{BoxId, BoxTree, Kind, is_away, is_out_of_flow};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
-use crate::style::properties::{Computed, Hyphens, LineBreak, TextTransform, TextWrapMode, WhiteSpaceCollapse, WordBreak};
+use crate::style::properties::{Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, WhiteSpaceCollapse, WordBreak};
+use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
 use crate::text::font::{Fonts, Metrics};
 use crate::text::shape::{is_cut, shape};
@@ -19,6 +20,8 @@ pub enum Part {
     Atomic,
     /// Absolute, so it only marks a place.
     Away,
+    /// It leaves the line and makes the ones beside it shorter.
+    Float,
     Break,
     /// wbr: a line may end here.
     Chance,
@@ -47,6 +50,12 @@ pub struct Content {
     pub pairs: Vec<[f32; 2]>,
     /// The fonts that stand in for others, from where to where.
     pub others: Vec<(usize, usize, Metrics)>,
+    /// The way that each character runs, as an even or an odd level. Empty if all run as the box does and that is to the right.
+    pub levels: Vec<u8>,
+    /// Where each isolated element starts and ends, with the level of what stands for it.
+    pub isolated: Vec<(usize, usize, u8)>,
+    /// Whether an inline box in it has all its edges on each of its lines.
+    pub has_clone: bool,
 }
 
 /// Rounded up to 1/64 pixel. A sum of many widths may be a hair too large.
@@ -110,7 +119,7 @@ impl Content {
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
             // A space that wraps lets go of one that does not.
             let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
-            out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
+            out.breaks[i] = (out.breaks[i] || is_kept) && out.text[i] != '\n' && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
         out.chances.extend(out.items.iter().filter(|item| item.part == Part::Chance).map(|item| item.to));
         for i in std::mem::take(&mut out.chances) {
@@ -118,6 +127,8 @@ impl Content {
                 out.breaks[i] = true;
             }
         }
+        (out.levels, out.isolated) = out.levels(boxes, id);
+        out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
         out.pairs.resize(out.text.len(), [0.0; 2]);
         out.ends = widths.into_iter().map(|width| {
@@ -125,6 +136,31 @@ impl Content {
             sum
         }).collect();
         out
+    }
+
+    fn levels(&self, boxes: &BoxTree, id: BoxId) -> (Vec<u8>, Vec<(usize, usize, u8)>) {
+        let mut open = Vec::new();
+        let mut spans = Vec::new();
+        for item in self.items.iter().filter(|item| matches!(item.part, Part::Open | Part::Close)) {
+            let style = &boxes.boxes[item.id].style;
+            let bidi = style.layout.unicode_bidi;
+            if bidi == UnicodeBidi::Normal {
+                continue;
+            }
+            if item.part == Part::Open {
+                open.push(spans.len());
+                spans.push(Span {
+                    from: item.from,
+                    to: item.from,
+                    is_rtl: (bidi != UnicodeBidi::Plaintext).then_some(style.text.direction == Direction::Rtl),
+                    is_isolated: !matches!(bidi, UnicodeBidi::Embed | UnicodeBidi::BidiOverride),
+                    is_forced: matches!(bidi, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride),
+                });
+            } else if let Some(span) = open.pop() {
+                spans[span].to = item.from;
+            }
+        }
+        levels(&self.text, &spans, boxes.boxes[id].style.text.direction == Direction::Rtl)
     }
 
     /// How far a character is from the start of a piece that goes from one place to another. What the first and the last letter have
@@ -169,8 +205,8 @@ impl Content {
                     }
                     item(self, Part::Text);
                 }
-                Kind::Generated => {
-                    self.fold(&generated(&boxed.style), &boxed.style, state);
+                Kind::Generated(words) => {
+                    self.fold(&boxes.words[words], &boxed.style, state);
                     item(self, Part::Text);
                 }
                 Kind::Break => {
@@ -190,8 +226,10 @@ impl Content {
                     self.add(tree, boxes, id, state);
                     let end = self.text.len();
                     self.items.push(Item { part: Part::Close, id, from: end, to: end });
+                    state.after_space |= boxed.ends_in_space;
                 }
                 _ if is_away(&boxed.style) => item(self, Part::Away),
+                _ if is_out_of_flow(&boxed.style) => item(self, Part::Float),
                 _ => {
                     self.text.push('\u{FFFC}');
                     item(self, Part::Atomic);
@@ -268,14 +306,7 @@ struct State {
     after_letter: bool,
 }
 
-/// The text of ::before or ::after.
-pub fn generated(style: &Computed) -> String {
-    use crate::style::properties::{Content, ContentPart};
-    let Content::Parts(parts, _) = &style.extra.content else { return String::new() };
-    parts.iter().filter_map(|part| if let ContentPart::Text(text) = part { Some(&**text) } else { None }).collect()
-}
-
-fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
+pub fn language_of(tree: &Tree, node: Option<NodeId>) -> Option<&str> {
     let mut at = node;
     while let Some(node) = at {
         if let Some(language) = tree.attr(node, n::LANG) {

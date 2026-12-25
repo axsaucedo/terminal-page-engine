@@ -9,6 +9,7 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, is_vertical, scrolls};
 use crate::style::properties::{Align, AlignWord, Auto, Computed, FlexDirection, FlexWrap, Gap, Size};
+use crate::parse::names as n;
 use crate::style::values::Length;
 use std::ops::Range;
 use std::rc::Rc;
@@ -354,6 +355,8 @@ impl Work<'_> {
         let base = match base.or(known_ratio) {
             Some(base) if is_length(basis) || *basis == Size::Stretch => base,
             Some(base) => clamp(base, ratio_limits),
+            // With only a ratio it asks for all of the room.
+            _ if is_along && self.fills(id) && let Available::Length(room) = space.available.inline => room - frame.margin.inline(),
             _ if is_along => clamp(self.content_size(id, &space, &frame, true), ratio_limits),
             _ => self.natural_block(id, &along, &frame),
         }
@@ -366,6 +369,8 @@ impl Work<'_> {
             Size::Auto => {
                 let content = self.least_content(id, &space, &frame, is_along);
                 let content = match known_ratio {
+                    // What comes from outside has no other content than its ratio makes.
+                    Some(by_ratio) if self.natural(id).is_some() => by_ratio,
                     Some(by_ratio) if is_along => by_ratio.max(content),
                     Some(by_ratio) => by_ratio.max(content).min(ratio_limits.1),
                     None if !is_along && has_ratio => {
@@ -420,6 +425,17 @@ impl Work<'_> {
     /// The least main size that the content of an item can have.
     fn least_content(&mut self, id: BoxId, space: &Space, frame: &Frame, is_along: bool) -> f32 {
         if is_along {
+            let is_open = [n::IFRAME, n::EMBED, n::OBJECT, n::VIDEO, n::CANVAS].into_iter().any(|name| self.is_page_part(id, name));
+            if !is_open && self.can_shrink(id) {
+                // Its percentages are of nothing here.
+                let boxes = self.boxes;
+                let space = Space { basis: Axes::new(Some(0.0), space.basis.block), ..*space };
+                let [size, _, most] = asked(&boxes.boxes[id].style).inline;
+                let is_share = !matches!(size, Size::Length(Length::Px(_)));
+                let size = self.resolved(id, &space, frame, size, true).filter(|_| is_share);
+                let most = self.resolved(id, &space, frame, most, true).unwrap_or(f32::INFINITY);
+                return size.unwrap_or_else(|| self.content_size(id, &space, frame, false)).min(most);
+            }
             return self.content_size(id, space, frame, false);
         }
         if Flow::of(self.style(id)).is_vertical() != is_vertical(space.parent) {
@@ -478,9 +494,10 @@ impl Work<'_> {
         for (item, offset) in items.iter_mut().zip(offsets) {
             if item.is_stretched || item.fills != [false; 3] {
                 let room = line.cross - item.margin.block();
+                let edge = Axes::new(item.frame.edge.inline(), item.frame.edge.block()).turned(!item.is_along).block;
                 let (least, most) = item.limits.block;
                 let limits =
-                    (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
+                    (if item.fills[1] { room.max(edge) } else { least }, if item.fills[2] { room.max(edge) } else { most });
                 let [_, least, most] = asked(self.style(item.id)).turned(!item.is_along).block;
                 let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, !item.is_along);
                 let can_hold = item.is_stretched && (item.is_along || by_ratio.is_some());
@@ -525,20 +542,20 @@ impl Work<'_> {
     }
 
     /// The first and the last baseline of the container, from its own start.
-    fn flex_baselines(&self, c: &Container, items: &[Item], lines: &[Line]) -> [Option<f32>; 2] {
+    fn flex_baselines(&self, c: &Container, items: &[Item], lines: &[Line]) -> [Option<f32>; 3] {
         let mut order: Vec<&Line> = lines.iter().collect();
         if c.flipped.block && c.is_row {
             order.reverse();
         }
         std::array::from_fn(|n| {
-            let is_last = n == 1;
+            let is_last = n > 0;
             let line = if is_last { order.last() } else { order.first() }?;
             let items = &items[line.items.clone()];
             let on_line = |item: &&Item| c.is_row && item.is_on_baseline() && item.is_along;
             // Where the items run in reverse the last one stands first.
             let is_first = is_last == c.flipped.inline;
             let item = items.iter().find(on_line).or(if is_first { items.first() } else { items.last() })?;
-            let lines = item.layout.baselines[n].filter(|_| !item.is_across);
+            let lines = item.layout.baselines[is_last as usize].filter(|_| !item.is_across);
             let height = item.layout.size.turned(item.is_across).block;
             Some(item.at.block + lines.unwrap_or(align::edge_line(c.style, c.flow.mode, height)))
         })

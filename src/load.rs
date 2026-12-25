@@ -569,7 +569,7 @@ fn has_binary(bytes: &[u8]) -> bool {
 }
 
 /// What a file is by its first bytes. These win over every name and header, because nobody can read such a page.
-fn signature(bytes: &[u8]) -> Option<&'static str> {
+pub fn signature(bytes: &[u8]) -> Option<&'static str> {
     const SURE: &[(&[u8], &str)] = &[
         (b"\x89PNG", "png"),
         (b"\xFF\xD8\xFF", "jpeg"),

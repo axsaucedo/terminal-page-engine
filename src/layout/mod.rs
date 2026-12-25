@@ -3,7 +3,10 @@
 
 mod align;
 mod block;
+mod controls;
+pub mod counters;
 mod flex;
+mod floats;
 pub mod geometry;
 mod grid;
 pub mod inline;
@@ -59,12 +62,14 @@ pub struct Space {
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub size: Axes<f32>,
-    /// From the start of the box to its first and its last baseline.
-    pub baselines: [Option<f32>; 2],
+    /// From the start of the box to its first and its last baseline, and to the last for a line that it stands in as a block.
+    pub baselines: [Option<f32>; 3],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
     /// From its content to the end of the tracks in it, if it is a grid.
     pub tracks: Axes<f32>,
+    /// How far the lines reach, also out of the box itself. None if there are none.
+    pub lines: Option<Axes<f32>>,
     /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
     pub hangs: bool,
     /// The height that the content asks for, with border and padding, whatever the style and the parent say.
@@ -86,6 +91,10 @@ pub struct Text {
     pub from: usize,
     pub to: usize,
     pub gap: f32,
+    /// It runs against the usual way of its line, from right to left.
+    pub is_back: bool,
+    /// How long the spaces at its end are that hang over the end of the line. Nobody scrolls to them.
+    pub hanging: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +137,25 @@ pub struct Inner {
     pub grows: bool,
     /// Whether the margins of the first and the last child touch those of the box itself.
     pub joins: (bool, bool),
+    pub at: At,
+}
+
+/// Where the content of a box starts in its formatting context.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct At {
+    /// The left end of its lines.
+    pub left: f32,
+    /// The height that its open margins count from, or else the start of the content.
+    pub top: f32,
+    /// What those margins come to, if that is known before all of them are.
+    pub margins: Option<f32>,
+}
+
+impl Inner {
+    /// The left and the right end of its lines in the formatting context.
+    pub fn ends(&self) -> (f32, f32) {
+        (self.at.left, self.at.left + self.inline)
+    }
 }
 
 /// More calls than this for each box are too much work for one page, but a small page may have the least number. It is a count and no time, so a
@@ -142,6 +170,8 @@ pub struct Work<'a> {
     pub quirks: bool,
     pub fonts: &'a Fonts,
     pub calls: usize,
+    /// Those of the formatting context that is being laid out.
+    floats: floats::Floats,
     most_calls: usize,
     kept: HashMap<(BoxId, [u32; 10]), Rc<Layout>>,
     /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
@@ -173,6 +203,7 @@ pub fn layout(tree: &Tree, styles: &Styles, view: (f32, f32)) -> Result<(BoxTree
         quirks: tree.quirks == Quirks::Yes,
         fonts: &styles.fonts,
         calls: 0,
+        floats: Default::default(),
         most_calls: LEAST_CALLS.max(CALLS_FOR_EACH * boxes.boxes.len()),
         kept: HashMap::new(),
         widths: HashMap::new(),
@@ -201,6 +232,7 @@ impl Work<'_> {
             least: 0.0,
             grows: false,
             joins: (false, false),
+            at: At::default(),
         };
         let content = self.blocks(&[root], None, &inner, None);
         let mut children = content.children;
@@ -216,6 +248,8 @@ impl Work<'_> {
         }
         let frame = self.frame(id, space);
         let inline = space.forced.inline.unwrap_or_else(|| self.inline_size(id, space, &frame));
+        // No float reaches into another formatting context.
+        let outer = std::mem::take(&mut self.floats);
         let layout = match self.boxes.boxes[id].kind {
             Kind::Table => {
                 // No table is narrower than its columns.
@@ -224,6 +258,7 @@ impl Work<'_> {
             }
             _ => self.boxed(id, space, &frame, inline, None).layout,
         };
+        self.floats = outer;
         self.kept.insert(key, layout.clone());
         layout
     }

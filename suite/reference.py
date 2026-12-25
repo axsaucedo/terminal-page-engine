@@ -110,18 +110,25 @@ def keep(name):
         part = PLACE / f"{name}.part"
         part.write_text(json.dumps({"address": line, "keeper": os.getpid()}))
         part.rename(note)
+    def is_mine():  # and not that of a newer browser
+        try:
+            return json.loads(note.read_text())["keeper"] == os.getpid()
+        except (OSError, ValueError):
+            return False
+
     start = time.time()
     while server.poll() is None:
         time.sleep(1)
         if is_free():
-            if not note.exists() or time.time() - note.stat().st_mtime > IDLE or time.time() - start > OLD:
-                note.unlink(missing_ok=True)  # so that the next script starts a new one
+            if not is_mine():
                 stop()
-        elif note.exists():
+            elif time.time() - note.stat().st_mtime > IDLE or time.time() - start > OLD:
+                note.unlink()  # so that the next script starts a new one
+                stop()
+        elif is_mine():
             os.utime(note)
-    with contextlib.suppress(OSError, ValueError):
-        if json.loads(note.read_text())["keeper"] == os.getpid():  # and not that of a newer browser
-            note.unlink()
+    if is_mine():
+        note.unlink()
 
 
 if __name__ == "__main__":

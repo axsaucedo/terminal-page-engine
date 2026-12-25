@@ -1174,8 +1174,8 @@ impl<'a> Work<'a> {
             // Auto margins move the item, and Chromium reports them as 0.
             let margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
             let free = Axes::new(width - size.inline - margin.inline(), height - size.block - margin.block());
-            let across = margin.inline_start + self.settle(grid, item, true, free.inline);
-            let down = margin.block_start + self.settle(grid, item, false, free.block);
+            let across = margin.inline_start + self.move_in(grid, item, true, free.inline);
+            let down = margin.block_start + self.move_in(grid, item, false, free.block);
             let place = inner.origin.plus(Axes::new(left + across, top + down));
             let moved = moved(self.style(item.id), grid.flow, Axes::new(Some(width), Some(height)));
             let offset = place.plus(moved);
@@ -1197,7 +1197,8 @@ impl<'a> Work<'a> {
             out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(item.own, layout.size, offset, grid.flow)));
             out.children.push(Placed { id: item.id, offset, moved, margin: grid.flow.edges(margin), layout });
         }
-        out.baselines = firsts.map(|first| first.map(|(_, line)| line));
+        let [first, last] = firsts.map(|first| first.map(|(_, line)| line));
+        out.baselines = [first, last, last];
         out.tracks = Axes::new(
             lines.inline.ends.last().map_or(0.0, |end| end.1),
             lines.block.ends.last().map_or(0.0, |end| end.1),
@@ -1236,7 +1237,7 @@ impl<'a> Work<'a> {
     }
 
     /// How far an item is moved from the start of its area along one axis, if this much is free there. Auto margins take it first.
-    fn settle(&self, grid: &Grid, item: &Item, is_inline: bool, free: f32) -> f32 {
+    fn move_in(&self, grid: &Grid, item: &Item, is_inline: bool, free: f32) -> f32 {
         let (auto, align, shim, is_at_end) = if is_inline {
             ([item.auto.inline_start, item.auto.inline_end], item.align.inline, item.shim.inline, item.is_at_end.inline)
         } else {

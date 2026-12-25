@@ -1,10 +1,12 @@
 //! How wide and how high a box is: lengths, percentages, the words for sizes by content, limits, and the preferred ratio.
 
+use super::floats::{Row, clears};
 use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Frame, Inner, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Px, Size};
+use crate::pictures::Natural;
+use crate::style::properties::{BoxSizing, Computed, Float, Px, Size};
 use crate::style::values::{Length, snap};
 
 /// The preferred width for each pixel of height, in the axes of the box.
@@ -61,7 +63,7 @@ impl Work<'_> {
         let boxed = &self.boxes.boxes[id];
         let layout = &boxed.style.layout;
         let is_free = self.contained(id) == Axes::default();
-        let natural = if let Kind::Replaced(size) = boxed.kind { size.filter(|_| is_free) } else { None };
+        let natural = if let Kind::Replaced(natural) = boxed.kind { natural.ratio.filter(|_| is_free) } else { None };
         let (asked, has_auto) = (&layout.aspect_ratio.ratio, layout.aspect_ratio.has_auto);
         let (width, height) = natural.filter(|_| has_auto).or(*asked)?;
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -72,10 +74,12 @@ impl Work<'_> {
         Some(Ratio { inline: size.inline, block: size.block, of_border_box })
     }
 
-    fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
+    pub fn natural(&self, id: BoxId) -> Option<Axes<f32>> {
         let boxed = &self.boxes.boxes[id];
-        let Kind::Replaced(size) = boxed.kind else { return None };
-        let (width, height) = size.unwrap_or_default();
+        let Kind::Replaced(natural) = boxed.kind else { return None };
+        // With only a ratio it fills the room, and asks for none.
+        let usual = if natural.ratio.is_some() { (0.0, 0.0) } else { (300.0, 150.0) };
+        let (width, height) = natural.size(usual);
         Some(Axes::new(width, height).turned(Flow::of(&boxed.style).is_vertical()))
     }
 
@@ -89,6 +93,21 @@ impl Work<'_> {
             .turned(Flow::of(style).is_vertical());
         let known = |size: Option<Px>| snap(size.map_or(0.0, |Px(px)| px) as f64);
         Axes::new(is_inline.then(|| known(size.inline)), is_all.then(|| known(size.block)))
+    }
+
+    /// Something from outside that has a ratio and no size.
+    pub fn fills(&self, id: BoxId) -> bool {
+        matches!(self.boxes.boxes[id].kind, Kind::Replaced(Natural { width: None, height: None, ratio: Some(_) }))
+    }
+
+    /// In Chromium a control does so only by its width, and one that is a button or a box to tick never.
+    pub fn can_shrink(&self, id: BoxId) -> bool {
+        let is_share = !matches!(self.style(id).layout.width, Size::Length(Length::Px(_)) | Size::Auto);
+        match self.boxes.boxes[id].kind {
+            _ if self.is_page_part(id, n::INPUT) => is_share && super::controls::is_wide(self.tree, self.boxes.boxes[id].node),
+            _ if [n::SELECT, n::TEXTAREA, n::METER, n::PROGRESS].into_iter().any(|name| self.is_page_part(id, name)) => is_share,
+            kind => matches!(kind, Kind::Replaced(_)),
+        }
     }
 
     pub fn has_ratio(&self, id: BoxId) -> bool {
@@ -153,7 +172,7 @@ impl Work<'_> {
         let is_loose = is_word(size) || length(size, space.basis.inline).is_none();
         let wanted = match wanted {
             Some(wanted) => wanted,
-            None if space.stretch.inline && room.is_some() => limited(room.unwrap_or(0.0)),
+            None if (space.stretch.inline || self.fills(id)) && room.is_some() => limited(room.unwrap_or(0.0)),
             None => word(self, &Size::FitContent).unwrap_or(0.0),
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
@@ -198,7 +217,7 @@ impl Work<'_> {
         };
         let contained = self.contained(id).block.map(|size| size + edge);
         let content = content.map(|content| contained.unwrap_or(content));
-        let natural = self.natural(id).filter(|_| contained.is_none()).map(|natural| natural.block + edge);
+        let natural = self.natural(id).filter(|_| contained.is_none() && !self.fills(id)).map(|natural| natural.block + edge);
         let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
         let word = |size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
@@ -355,6 +374,7 @@ impl Work<'_> {
                     least: 0.0,
                     grows: false,
                     joins: (false, false),
+                    at: super::At::default(),
                 };
                 if self.boxes.boxes[id].kind == Kind::Flex {
                     self.width_of_flex(id, &inner, is_widest)
@@ -376,6 +396,9 @@ impl Work<'_> {
             Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
+        // Chromium gives a list that opens whole pixels.
+        let is_menu = self.is_page_part(id, n::SELECT) && self.boxes.boxes[id].children.first().is_some_and(|child| self.boxes.boxes[*child].node.is_none());
+        let widest = if is_menu { widest.ceil() } else { widest };
         self.widths.insert(key, widest);
         widest + edge
     }
@@ -384,12 +407,30 @@ impl Work<'_> {
     fn width_of_blocks(&mut self, id: BoxId, block: [Option<f32>; 2], is_widest: bool) -> f32 {
         let boxes = self.boxes;
         let mut widest = 0.0f32;
+        let flow = Flow::of(self.style(id));
+        let around = &*boxes.boxes[id].style;
+        let mut row = Row::default();
         for &child in &boxes.boxes[id].children {
-            if !is_away(self.style(child)) && !self.is_over() {
-                widest = widest.max(self.outer_width(child, id, block, is_widest));
+            if is_away(self.style(child)) || self.is_over() {
+                continue;
+            }
+            let width = self.outer_width(child, id, block, is_widest);
+            let clears = clears(self.style(child), flow);
+            if boxes.boxes[child].style.layout.float != Float::None {
+                row.add(width, self.is_left(child, flow), clears);
+                widest = widest.max(width);
+            } else {
+                row.clear(clears);
+                // Only a box that starts a formatting context stands beside the floats before it.
+                let (left, right) = if self.starts_context(child, Some(around)) { row.ends() } else { (0.0, 0.0) };
+                widest = widest.max(width + if is_widest { left + right } else { 0.0 });
+                row.clear([true, true]);
             }
         }
-        widest
+        // Chromium counts the marker of a list item that has no lines itself.
+        let marker = boxes.boxes[id].marker.map_or(0.0, |marker| self.width_of_lines(marker, block, true));
+        let legend = boxes.boxes[id].legend.map_or(0.0, |legend| self.outer_width(legend, id, block, is_widest));
+        widest.max(marker).max(legend).max(if is_widest { row.most() } else { 0.0 })
     }
 
     /// What a child adds to the width of its parent: its margin box. The two heights are that of the parent and what percentages are of.
@@ -413,7 +454,8 @@ impl Work<'_> {
             is_loose: false,
             whole: None,
             shift: 0.0,
-            basis: Axes::new(None, basis.or(around)),
+            // A percentage squeezes a picture or a control down to nothing: https://drafts.csswg.org/css-sizing/#replaced-percentage-min-contribution
+            basis: Axes::new((!is_widest && self.can_shrink(child)).then_some(0.0), basis.or(around)),
             parent: flow.mode,
         }
         .turned(is_across);
