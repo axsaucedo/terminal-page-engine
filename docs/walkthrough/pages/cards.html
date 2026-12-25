@@ -1,0 +1,24 @@
+<!doctype html>
+<title>Cards</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px }
+  header { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #a870ff; padding-bottom: 12px }
+  header h1 { margin: 0; font-size: 28px }
+  nav { display: flex; gap: 12px; margin-left: auto }
+  .cards { display: flex; gap: 16px; margin-top: 16px }
+  .card { flex: 1; border: 1px solid #ccc; border-radius: 8px; padding: 12px; display: flex; flex-direction: column }
+  .card.wide { flex: 2 }
+  .card h2 { margin: 0; font-size: 20px }
+  .card a { margin-top: auto }
+  @media (max-width: 600px) {
+    .cards { flex-direction: column }
+    header { flex-wrap: wrap }
+    nav { margin-left: 0; width: 100%; justify-content: space-between }
+  }
+</style>
+<header><h1>Three cards</h1><nav><a href="#">Home</a><a href="#">Report</a><a href="#">Settings</a></nav></header>
+<div class="cards">
+  <div class="card"><h2>One share</h2><p>A short card.</p><a href="#">Open</a></div>
+  <div class="card wide"><h2>Two shares</h2><p>This card is twice as wide, because it takes two shares of the free room. Its text is longer and makes the whole row taller.</p><a href="#">Open</a></div>
+  <div class="card"><h2>One share</h2><p>The links stand on one line at the bottom, whatever the text above them does.</p><a href="#">Open</a></div>
+</div>

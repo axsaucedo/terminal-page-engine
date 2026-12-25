@@ -1,0 +1,22 @@
+<!doctype html>
+<title>Article</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px }
+  aside { float: right; width: 220px; margin: 0 0 12px 20px; padding: 10px; border: 1px solid #a870ff; border-radius: 8px }
+  .drop { float: left; font-size: 60px; line-height: 50px; padding-right: 8px }
+  .note::before { content: "Note: "; font-weight: bold }
+  ol ol { list-style: lower-alpha }
+  footer { clear: both; border-top: 1px solid #ccc }
+</style>
+<h1>Text flows around boxes</h1>
+<aside>This box floats on the right. The lines beside it are shorter, and the lines below it are full again.</aside>
+<p><span class="drop">A</span> large letter floats on the left, and three lines make room for it. Then the text goes back to the edge. A browser does this line by line: each line asks how much room is left at its own height, and takes as many words as fit. One word too many on one line moves everything below it, so a small mistake here is easy to see.</p>
+<p class="note">the bold word in front of this sentence comes from the style sheet and not from the page.</p>
+<ol>
+  <li>First step</li>
+  <li>Second step
+    <ol><li>with a part</li><li>and another part</li></ol>
+  </li>
+  <li>Third step</li>
+</ol>
+<footer>This line stands below both floats.</footer>
