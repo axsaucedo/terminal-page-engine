@@ -199,7 +199,19 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
         }
     }
     groups.sort_by_key(|(place, _)| *place);
-    let mut starts: Vec<bool> = vec![true; columns];
+    // A column that nothing starts in counts if it says how wide it is.
+    let has_width = |column: &Column| {
+        let own = |id: BoxId| *asked(&boxes.boxes[id].style).inline[0] != Size::Auto;
+        own(column.id) || column.group.is_some_and(|group| own(grid.columns[group].id))
+    };
+    let mut starts: Vec<bool> = vec![false; columns];
+    let mut has_column = vec![false; columns];
+    for column in &grid.columns {
+        has_column[column.columns.clone()].fill(true);
+        if has_width(column) {
+            starts[column.columns.clone()].fill(true);
+        }
+    }
     for (_, group) in groups {
         let first = grid.rows.len();
         let rows: Vec<BoxId> = children(group).filter(|row| !is_away(&boxes.boxes[*row].style)).collect();
@@ -230,6 +242,9 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
                     .is_some_and(|e| e.name == n::TD || e.name == n::TH);
                 let span = |name| number(tree, boxes, cell, name).filter(|_| is_cell).unwrap_or(1);
                 let columns = column..column + span(n::COLSPAN).clamp(1, 1000);
+                for column in columns.clone().take_while(|column| *column < has_column.len()) {
+                    starts[column] = true;
+                }
                 let rows = match span(n::ROWSPAN) {
                     0 => end - row,
                     rows => rows.min(end - row),
@@ -264,7 +279,10 @@ fn is_fixed(style: &Computed) -> bool {
 /// The widest border wins at each edge between two cells, and one that is hidden wins over all. Each side takes half of it.
 fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f32; 4]>) {
     let flow = Flow::of(&boxes.boxes[id].style);
-    let (rows, columns) = (grid.rows.len(), grid.is_merged.len());
+    // What nothing starts in at the end is no part of the table.
+    let columns = grid.is_merged.iter().rposition(|is_merged| !is_merged).map_or(0, |last| last + 1);
+    let rows = grid.rows.len();
+    let within = |c: &Range<usize>| c.start.min(columns)..c.end.min(columns);
     // A width of infinity stands for hidden.
     let sides = |id: BoxId| {
         let b = &boxes.boxes[id].style.border;
@@ -298,7 +316,7 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     };
     put(id, &(0..rows), &(0..columns));
     for column in &grid.columns {
-        put(column.id, &(0..rows), &column.columns);
+        put(column.id, &(0..rows), &within(&column.columns));
     }
     for group in &grid.groups {
         put(group.id, &group.rows, &(0..columns));
@@ -307,17 +325,18 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
         put(row.id, &(at..at + 1), &(0..columns));
     }
     for cell in &grid.cells {
-        put(cell.id, &cell.rows, &cell.columns);
+        put(cell.id, &cell.rows, &within(&cell.columns));
     }
     // Chromium takes an end of a row that has no border for the start of the next row. That is a fault of it, but every page with borders only at
     // the start of its cells is laid out by it.
+    let mut ends = along.clone();
     for row in 1..rows {
         let (end, start) = ((row - 1) * (columns + 1) + columns, row * (columns + 1));
         let is_long = |cell: &Cell| {
-            cell.columns.end == columns && cell.rows.contains(&(row - 1)) && cell.rows.len() + cell.columns.len() > 2
+            cell.columns.end >= columns && cell.rows.contains(&(row - 1)) && cell.rows.len() + cell.columns.len() > 2
         };
         if along[end] == 0.0 && !grid.cells.iter().any(is_long) {
-            along[end] = along[start];
+            ends[end] = along[start];
         }
     }
     let half = |widths: &mut dyn Iterator<Item = f32>| {
@@ -325,12 +344,12 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     };
     let edges = |r: &Range<usize>, sides: &Range<usize>, c: &Range<usize>| super::geometry::Sides {
         inline_start: half(&mut sides.clone().map(|row| along[row * (columns + 1) + c.start])),
-        inline_end: half(&mut sides.clone().map(|row| along[row * (columns + 1) + c.end])),
+        inline_end: half(&mut sides.clone().map(|row| ends[row * (columns + 1) + c.end])),
         block_start: half(&mut c.clone().map(|column| across[r.start * columns + column])),
         block_end: half(&mut c.clone().map(|column| across[r.end * columns + column])),
     };
     for cell in &grid.cells {
-        out.insert(cell.id, flow.edges(edges(&cell.rows, &cell.rows, &cell.columns)));
+        out.insert(cell.id, flow.edges(edges(&cell.rows, &cell.rows, &within(&cell.columns))));
     }
     let own = if rows == 0 || columns == 0 { [0.0; 4] } else { flow.edges(edges(&(0..rows), &(0..rows), &(0..columns))) };
     out.insert(id, own);
@@ -397,7 +416,7 @@ fn share(tracks: &[Track], width: f32, span: Option<bool>) -> Vec<f32> {
     let part = |at: usize| percents[at].unwrap_or(0.0);
     let weights = match span {
         None => pick(&of(false)).or_else(|| pick(&of(true))).or_else(|| pick(&part)).or_else(|| pick(&open)),
-        Some(_) => pick(&of(false)).or_else(|| pick(&open)).or_else(|| pick(&part)).or_else(|| pick(&of(true))),
+        Some(_) => pick(&of(false)).or_else(|| pick(&part)).or_else(|| pick(&open)).or_else(|| pick(&of(true))),
     };
     if span == Some(false) && tracks.iter().all(|track| track.percent.is_none() && track.is_fixed) {
         return sizes;
@@ -642,7 +661,7 @@ impl Work<'_> {
             let least = share(&inside, own.least - gaps, Some(true));
             inside.iter_mut().zip(least).for_each(|(track, least)| track.least = track.least.max(least));
             inside.iter_mut().for_each(|track| track.most = track.most.max(track.least));
-            let most = share(&inside, own.most - gaps, Some(false));
+            let most = share(&inside, own.most - gaps, Some(own.is_fixed));
             inside.iter_mut().zip(most).for_each(|(track, most)| track.most = track.most.max(most));
             columns.into_iter().zip(inside).for_each(|(at, track)| tracks[at] = track);
         }
@@ -792,6 +811,8 @@ impl Work<'_> {
                     return Rc::default();
                 }
                 let width = full.span(&cell.columns).1;
+                // Percentages count the outer gaps here, and later they do not.
+                let basis = inline - edge.inline();
                 let layout = self.cell(cell.id, flow, Axes::new(Some(width), None), basis, true, 0.0);
                 let is_across = Flow::of(self.style(cell.id)).is_across(flow);
                 let natural = if is_across { layout.size.inline } else { layout.natural };
