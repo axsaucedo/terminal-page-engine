@@ -16,10 +16,12 @@ git-rebase order
 git-rebase place
 lua-manual null
 lua-manual order
+lua-manual place
 man7-open null
 man7-open order
 nginx-guide null
 nginx-guide order
+nginx-guide place
 openbsd-ls null
 openbsd-ls order
 postgres-select null
@@ -39,9 +41,11 @@ rfc8259 order
 rfc8259 place
 rust-book null
 rust-book order
+rust-book place
 rustdoc-vec null
 rustdoc-vec order
 sqlite-select null
 sqlite-select order
+sqlite-select place
 wikipedia-box null
 wikipedia-box order
