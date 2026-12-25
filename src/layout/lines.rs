@@ -284,7 +284,8 @@ impl Work<'_> {
             for item in std::mem::take(&mut beside.pending) {
                 beside.place(self, item, base + top);
             }
-            let ended = line.pieces.iter().rfind(|piece| content.items[piece.item].part != Part::Close).map(|piece| content.items[piece.item]);
+            // In Chromium it clears nothing if a box ends on the line behind it.
+            let ended = line.pieces.last().map(|piece| content.items[piece.item]);
             if let Some(ended) = ended.filter(|item| item.part == Part::Break) {
                 top = top.max(beside.floats.cleared(clears(self.style(ended.id), inner.flow)) - base);
             }
