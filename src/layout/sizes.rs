@@ -7,15 +7,6 @@ use crate::parse::names as n;
 use crate::style::properties::{BoxSizing, Computed, Overflow, Px, Size};
 use crate::style::values::{Length, snap};
 
-/// What a width of auto means.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Auto {
-    /// All the room there is.
-    Stretch,
-    /// As much as the content wants, within the room.
-    Fit,
-}
-
 /// The preferred width for each pixel of height, in the axes of the box.
 #[derive(Clone, Copy)]
 struct Ratio {
@@ -106,8 +97,12 @@ impl Work<'_> {
         Axes::new(is_inline.then(|| known(size.inline)), is_all.then(|| known(size.block)))
     }
 
+    pub fn has_ratio(&self, id: BoxId) -> bool {
+        self.ratio(id).is_some()
+    }
+
     /// The width of the border box.
-    pub fn inline_size(&mut self, id: BoxId, space: &Space, frame: &Frame, auto: Auto) -> f32 {
+    pub fn inline_size(&mut self, id: BoxId, space: &Space, frame: &Frame) -> f32 {
         let boxes = self.boxes;
         let style = &boxes.boxes[id].style;
         let [size, least, most] = asked(style).inline;
@@ -154,11 +149,13 @@ impl Work<'_> {
             Size::Stretch => room,
             size => length(size, space.basis.inline).map(outer),
         };
-        let wanted = word(self, size).or(by_ratio);
+        // Two sides that are told to fill the room do so, whatever the ratio says.
+        let fills = space.stretch == Axes::new(true, true) && *size == Size::Auto;
+        let wanted = word(self, if fills { &Size::Stretch } else { size }).or(by_ratio);
         let is_loose = is_word(size) || length(size, space.basis.inline).is_none();
         let wanted = match wanted {
             Some(wanted) => wanted,
-            None if auto == Auto::Stretch && room.is_some() => limited(room.unwrap_or(0.0)),
+            None if space.stretch.inline && room.is_some() => limited(room.unwrap_or(0.0)),
             None => word(self, &Size::FitContent).unwrap_or(0.0),
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
@@ -186,6 +183,7 @@ impl Work<'_> {
         }
         let style = self.style(id);
         let [size, least, most] = asked(style).block;
+        let size = if space.stretch.block && *size == Size::Auto { &Size::Stretch } else { size };
         let edge = frame.edge.block();
         let outer = |length: f32| {
             if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
@@ -306,6 +304,7 @@ impl Work<'_> {
                 block.or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
+            stretch: Axes::default(),
             basis: Axes::new(None, basis.or(around)),
             parent: flow.mode,
         }
@@ -314,7 +313,7 @@ impl Work<'_> {
         if is_across {
             self.lay(child, &space).size.block + frame.margin.block()
         } else {
-            self.inline_size(child, &space, &frame, Auto::Fit) + frame.margin.inline()
+            self.inline_size(child, &space, &frame) + frame.margin.inline()
         }
     }
 

@@ -1,11 +1,11 @@
 //! Blocks below each other, and the margins that collapse between them.
 
 use super::geometry::{Axes, Flow};
-use super::sizes::Auto;
-use super::tree::{BoxId, Kind, is_away, is_out_of_flow};
-use super::{Available, Frame, Inner, Layout, Placed, Space, Waiting, Work, lifted, scrolls};
+use super::position::{Edge, Waiting, edge, moved};
+use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
+use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, AlignWord, Computed, Direction, Display, TextAlign};
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, TextAlign};
 use crate::style::values::snap;
 use std::rc::Rc;
 
@@ -122,16 +122,69 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and(end))
             }
         };
+        let shift = self.content_shift(id, block - edge.block() - reach);
+        if shift != 0.0 {
+            content.children.iter_mut().for_each(|child| child.offset.block += shift);
+            content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
+            content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
+        }
+        let border = inner.flow.sides(frame.border);
+        let room = (
+            Axes::new(border.inline_start, border.block_start),
+            Axes::new(inline - border.inline(), block - border.block()),
+        );
+        let waiting = self.place_waiting(Some(id), inner.flow, room, content.waiting, &mut content.children);
         let layout = Layout {
             size,
             baselines: content.baselines,
-            overflow: Axes::new(inline, block.max(edge.block_start + reach)),
+            reach: edge.block_start + shift + reach,
             children: content.children,
-            waiting: content.waiting,
+            waiting,
             border: frame.border,
             padding: frame.padding,
         };
         Flowed { layout: Rc::new(layout), rise, is_through, open }
+    }
+
+    /// How far align-content moves the whole content down, if this much is free below it.
+    fn content_shift(&self, id: BoxId, free: f32) -> f32 {
+        use AlignWord::*;
+        let align = self.style(id).flex.align_content;
+        let edge = match align.word {
+            Center | SpaceAround | SpaceEvenly => Edge::Center,
+            End | FlowEnd => Edge::End,
+            _ => return 0.0,
+        };
+        if free < 0.0 && align.is_safe != Some(false) { 0.0 } else { edge.along(free) }
+    }
+
+    /// What justify-self says of a block, or justify-items of the box around it.
+    fn justified(&self, id: BoxId, around: Option<&Computed>) -> Align {
+        let own = self.style(id).flex.justify_self;
+        // The items of a grid have an area of their own for it.
+        if self.style(id).layout.is_item {
+            return Align::NORMAL;
+        }
+        if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own }
+    }
+
+    /// Where an absolute box would stand among the blocks, from the start of the lines.
+    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Edge) {
+        let style = self.style(id);
+        if let Some(edge) = edge(self.justified(id, around).word, inner.flow, Flow::of(style), true) {
+            return (edge.along(inner.inline), edge);
+        }
+        // What was inline before it became absolute stands where a line would start.
+        let is_inline = is_inline_level(style.layout.own_display);
+        let align = around.filter(|_| is_inline).map_or(TextAlign::Start, |around| around.text.text_align);
+        let edge = match align {
+            TextAlign::Center | TextAlign::WebkitCenter => Edge::Center,
+            TextAlign::End => Edge::End,
+            TextAlign::Left | TextAlign::WebkitLeft => Edge::Start.flipped(inner.flow.is_rtl),
+            TextAlign::Right | TextAlign::WebkitRight => Edge::End.flipped(inner.flow.is_rtl),
+            _ => Edge::Start,
+        };
+        (edge.along(inner.inline), Edge::Start)
     }
 
     /// Blocks one below the other. The box around them is None for the window.
@@ -160,7 +213,9 @@ impl Work<'_> {
             let start = inner.origin.block + out.block;
             if is_away(self.style(id)) {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
-                out.waiting.push(Waiting { id, offset: Axes::new(inner.origin.inline, start + gap) });
+                let (at, edge) = self.static_place(id, around_style, inner);
+                let offset = Axes::new(inner.origin.inline + at, start + gap);
+                out.waiting.push(Waiting { id, offset, edge: Axes::new(edge, Edge::Start) });
                 continue;
             }
             let own = Flow::of(self.style(id));
@@ -179,11 +234,14 @@ impl Work<'_> {
                 _ if usual.block_start => out.open.and_usual(margin.block_start),
                 _ => out.open.and(margin.block_start),
             };
+            let justified = self.justified(id, around_style);
+            space.stretch.inline = !is_across
+                && match justified.word {
+                    AlignWord::Stretch => !is_out_of_flow(self.style(id)),
+                    AlignWord::Normal | AlignWord::Auto => !self.shrinks(id),
+                    _ => false,
+                };
             let flowed = if self.starts_context(id, around_style) {
-                if !is_across {
-                    let auto = if self.shrinks(id) { Auto::Fit } else { Auto::Stretch };
-                    space.forced.inline = Some(self.inline_size(id, &space, &frame, auto));
-                }
                 Flowed {
                     layout: self.lay(id, &space),
                     rise: open.sum(),
@@ -191,25 +249,31 @@ impl Work<'_> {
                     open: Margins::default().and(margin.block_end),
                 }
             } else {
-                let inline = self.inline_size(id, &space, &frame, Auto::Stretch);
+                let inline = self.inline_size(id, &space, &frame);
                 self.boxed(id, &space, &frame, inline, Some(open))
             };
             let size = flowed.layout.size.turned(is_across);
-            let (inline, margin) = self.across(id, around_style, inner, size.inline, margin);
+            let (inline, margin) = self.across(id, around_style, inner, size.inline, margin, justified);
             let top = if out.rise.is_none() { 0.0 } else { flowed.rise };
-            let offset = Axes::new(inline, start + top);
+            let mut moved = moved(self.style(id), inner.flow, Axes::new(Some(inner.inline), inner.basis));
+            for &around in &boxes.boxes[id].inside {
+                let basis = Axes::new(Some(inner.inline), inner.basis);
+                moved = moved.plus(super::position::moved(self.style(around), inner.flow, basis));
+            }
+            let place = Axes::new(inline, start + top);
+            let offset = place.plus(moved);
             if !flowed.is_through {
                 out.rise.get_or_insert(flowed.rise);
                 out.block += top + size.block;
             }
             out.open = flowed.open;
             if !is_across {
-                let [first, last] = flowed.layout.baselines.map(|line| line.map(|line| offset.block + line));
+                let [first, last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
                 out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1])];
             }
-            let away = lifted(&flowed.layout, own, offset, inner.flow);
-            out.waiting.extend(away);
-            out.children.push(Placed { id, offset, margin: inner.flow.edges(margin), layout: flowed.layout });
+            let layout = flowed.layout;
+            out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));
+            out.children.push(Placed { id, offset, moved, margin: inner.flow.edges(margin), layout });
         }
         out
     }
@@ -237,6 +301,7 @@ impl Work<'_> {
                 inner.block.or(around).map_or(Available::Max, Available::Length),
             ),
             forced: Axes::default(),
+            stretch: Axes::default(),
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }
@@ -251,6 +316,7 @@ impl Work<'_> {
         inner: &Inner,
         width: f32,
         mut margin: super::geometry::Sides<f32>,
+        justified: Align,
     ) -> (f32, super::geometry::Sides<f32>) {
         let l = &self.style(id).layout;
         let is_auto = |margin: &properties::Auto<_>| *margin == properties::Auto::Auto;
@@ -264,6 +330,9 @@ impl Work<'_> {
             }
             (true, false) => margin.inline_start = free.max(0.0),
             (false, true) => margin.inline_end = free,
+            (false, false) if let Some(edge) = edge(justified.word, inner.flow, Flow::of(self.style(id)), true) => {
+                shift = if free < 0.0 && justified.is_safe != Some(false) { 0.0 } else { edge.along(free) };
+            }
             // The old attributes place the boxes too.
             (false, false) => {
                 let free = free.max(0.0);
@@ -280,12 +349,12 @@ impl Work<'_> {
     }
 
     /// Without a width of their own these are as wide as what is in them, not as what is around them.
-    fn shrinks(&self, id: BoxId) -> bool {
+    pub fn shrinks(&self, id: BoxId) -> bool {
         let boxed = &self.boxes.boxes[id];
         matches!(boxed.kind, Kind::Table | Kind::Replaced(_))
             || self.is_page_part(id, n::BUTTON)
             // STAND-IN for phase 5b: a float is a block as wide as its content.
-            || is_out_of_flow(&boxed.style)
+            || boxed.style.layout.float != properties::Float::None
     }
 
     /// Whether a block keeps the margins and floats in it to itself.
