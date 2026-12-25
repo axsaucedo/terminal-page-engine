@@ -2,9 +2,9 @@
 
 use super::geometry::{Axes, Flow};
 use super::tree::{BoxId, Kind, is_away};
-use super::{Available, Frame, Space, Work, bits, scrolls};
+use super::{Available, Frame, Space, Work, bits};
 use crate::parse::names as n;
-use crate::style::properties::{BoxSizing, Computed, Size};
+use crate::style::properties::{BoxSizing, Computed, Overflow, Size};
 use crate::style::values::{Length, snap};
 
 /// What a width of auto means.
@@ -48,6 +48,12 @@ fn asked(style: &Computed) -> Axes<[&Size; 3]> {
     let l = &style.layout;
     Axes::new([&l.width, &l.min_width, &l.max_width], [&l.height, &l.min_height, &l.max_height])
         .turned(Flow::of(style).is_vertical())
+}
+
+/// The axes in which what does not fit can be scrolled to.
+fn scrolled(style: &Computed) -> Axes<bool> {
+    let scrolls = |overflow| !matches!(overflow, Overflow::Visible | Overflow::Clip);
+    Axes::new(scrolls(style.layout.overflow_x), scrolls(style.layout.overflow_y)).turned(Flow::of(style).is_vertical())
 }
 
 /// A length, or None if it is a word or a percentage of nothing known.
@@ -151,8 +157,9 @@ impl Work<'_> {
         };
         let mut least_size = length_or_zero(least, space.basis.inline).map(outer).or_else(|| word(self, least));
         let most_size = word(self, most);
+        let scrolls = scrolled(style);
         let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
-        if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls(style) && !is_replaced {
+        if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
         }
@@ -178,9 +185,10 @@ impl Work<'_> {
             if style.layout.box_sizing == BoxSizing::BorderBox { length.max(edge) } else { length + edge }
         };
         let content = if self.is_contained(id).block { content.map(|_| edge) } else { content };
+        let natural = self.natural(id).map(|natural| natural.block + edge);
         let by_ratio = self.ratio(id).zip(inline).map(|(ratio, inline)| ratio.to_block(inline, frame));
         let word = |size: &Size| match size {
-            Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(content),
+            Size::MinContent | Size::MaxContent | Size::FitContent => by_ratio.or(natural).or(content),
             Size::Stretch => match space.available.block {
                 Available::Length(room) => Some((room - frame.margin.block()).max(edge)),
                 _ => None,
@@ -188,11 +196,11 @@ impl Work<'_> {
             size => length(size, space.basis.block).map(outer),
         };
         let is_word = matches!(size, Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent);
-        let natural = self.natural(id).map(|natural| natural.block + edge);
+        let scrolls = scrolled(style);
         let wanted = word(size).or(by_ratio).or(content.map(|content| natural.unwrap_or(content)))?;
         let most = word(most).unwrap_or(f32::INFINITY);
         let mut least_size = length_or_zero(least, space.basis.block).map(outer).or_else(|| word(least)).unwrap_or(0.0);
-        if *least == Size::Auto && by_ratio.is_some() && is_word && !scrolls(style) && natural.is_none() {
+        if *least == Size::Auto && by_ratio.is_some() && is_word && !scrolls.block && natural.is_none() {
             // The content still counts, unless it can be scrolled to.
             least_size = content.unwrap_or(0.0).min(most);
         }
