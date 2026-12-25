@@ -138,6 +138,8 @@ impl Work<'_> {
         let word = |work: &mut Self, size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent if by_ratio.is_some() => by_ratio,
             Size::MinContent => Some(limited(work.content_size(id, space, frame, false))),
+            // The word asks for less than a table takes by itself: the percentages of its columns count nothing.
+            Size::MaxContent if boxes.boxes[id].kind == Kind::Table => Some(work.width_of_table(id, true, false) + edge),
             Size::MaxContent => Some(limited(work.content_size(id, space, frame, true))),
             Size::FitContent => Some(limited(fit(work))),
             Size::Stretch => room,
@@ -161,6 +163,9 @@ impl Work<'_> {
         if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
+        }
+        if boxes.boxes[id].kind == Kind::Table {
+            least_size = Some(least_size.unwrap_or(0.0).max(self.content_size(id, space, frame, false)));
         }
         wanted.min(most_size.unwrap_or(f32::INFINITY)).max(least_size.unwrap_or(0.0)).max(edge)
     }
@@ -350,7 +355,8 @@ impl Work<'_> {
                 };
                 self.width_of_flex(id, &inner, is_widest)
             }
-            // STAND-IN for the phases 6b and 7a, as in Work::content.
+            Kind::Table => self.width_of_table(id, is_widest, true),
+            // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
         self.widths.insert(key, widest);
@@ -389,6 +395,7 @@ impl Work<'_> {
             stretch: Axes::default(),
             is_loose: false,
             whole: None,
+            shift: 0.0,
             basis: Axes::new(None, basis.or(around)),
             parent: flow.mode,
         }

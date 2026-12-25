@@ -47,6 +47,8 @@ pub enum Kind {
     Flex,
     Grid,
     Table,
+    /// A row, a group of rows, a column or a group of columns. Only the table around it lays it out.
+    TablePart,
     /// Something from outside, such as a picture, with its own width and height.
     Replaced(Option<(f32, f32)>),
     /// An inline element. It stands only in lines.
@@ -132,6 +134,42 @@ struct Children {
     line: Vec<BoxId>,
     /// The inline boxes that are open at this point, outermost first.
     open: Vec<BoxId>,
+    /// The table or the part of one that nobody wrote, around parts that stand where they cannot, and white space that may stand between two of them.
+    stray: Option<std::boxed::Box<Children>>,
+    between: Vec<BoxId>,
+}
+
+/// What is looking for its place among the children of a box.
+#[derive(Clone, Copy, PartialEq)]
+enum Child {
+    Box(Display),
+    /// An absolute box, whatever its display.
+    Away,
+    /// A text of nothing but white space.
+    White,
+}
+
+impl Children {
+    fn new(of: BoxId, style: Rc<Computed>) -> Children {
+        Children { of, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new(), stray: None, between: Vec::new() }
+    }
+
+    /// The box that must stand between this one and a child with that display. None if the child can stand right in it.
+    fn missing(&self, child: Display) -> Option<Display> {
+        use Display::*;
+        use std::option::Option::None;
+        let is_part = is_table_part(child);
+        match self.style.layout.display {
+            Table | InlineTable if matches!(child, TableCell | TableRow) || !is_part => Some(TableRowGroup),
+            TableRowGroup | TableHeaderGroup | TableFooterGroup if child != TableRow => Some(TableRow),
+            TableRow if child != TableCell => Some(TableCell),
+            Table | InlineTable | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableRow => None,
+            TableColumnGroup | TableColumn => None,
+            _ if is_part && self.open.is_empty() => Some(Table),
+            _ if is_part => Some(InlineTable),
+            _ => None,
+        }
+    }
 }
 
 impl Builder<'_> {
@@ -155,14 +193,73 @@ impl Builder<'_> {
             return id;
         }
         let before = self.hold(&style, Holder { block: id, inline: None });
-        let mut content = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+        let mut content = Children::new(id, style);
         self.children(node, &mut content);
         self.holders = before;
         self.fill(id, content);
         id
     }
 
+    /// The children among which something belongs, with the parts of a table around it that are missing. None if it has no place at all.
+    fn place<'c>(&mut self, content: &'c mut Children, child: Child) -> Option<&'c mut Children> {
+        use Display::*;
+        use std::option::Option::None;
+        let around = content.style.layout.display;
+        let is_table = matches!(around, Table | InlineTable | TableRow | TableRowGroup | TableHeaderGroup | TableFooterGroup);
+        if around == TableColumn || around == TableColumnGroup && child != Child::Box(TableColumn) {
+            return None;
+        }
+        let Child::Box(display) = child else {
+            // Neither of these two makes a part of a table, but a cell that is open takes them.
+            return match content.stray.is_some() && is_table {
+                true => self.place(content.stray.as_mut()?, child),
+                false => (!is_table || child == Child::Away).then_some(content),
+            };
+        };
+        let Some(missing) = content.missing(display) else {
+            self.close(content);
+            return Some(content);
+        };
+        if content.stray.as_ref().is_none_or(|stray| stray.style.layout.display != missing) {
+            self.close(content);
+            let mut style = Computed::child_of(&content.style, &self.first);
+            Rc::make_mut(&mut style.layout).display = missing;
+            let style = Rc::new(style);
+            let id = self.add(style.clone(), None, kind_of(missing));
+            content.stray = Some(std::boxed::Box::new(Children::new(id, style)));
+        }
+        content.between.clear();
+        self.place(content.stray.as_mut()?, child)
+    }
+
+    /// A text among the children. White space between the parts of a table is nothing.
+    fn text(&mut self, id: BoxId, content: &mut Children) {
+        let is_white = match self.boxes[id].kind {
+            Kind::Text(node) => matches!(&self.tree[node].data, Data::Text(text) if text.chars().all(|c| c.is_ascii_whitespace())),
+            _ => generated(&self.boxes[id].style).chars().all(|c| c.is_ascii_whitespace()),
+        };
+        let child = if is_white { Child::White } else { Child::Box(Display::Inline) };
+        match self.place(content, child) {
+            Some(content) if content.stray.is_some() => content.between.push(id),
+            Some(content) => self.put(id, content),
+            None => {}
+        }
+    }
+
+    /// Ends what is open around stray parts of a table.
+    fn close(&mut self, content: &mut Children) {
+        if let Some(stray) = content.stray.take() {
+            let id = stray.of;
+            self.fill(id, *stray);
+            self.whole(id, content);
+        }
+        for id in std::mem::take(&mut content.between) {
+            self.put(id, content);
+        }
+    }
+
     fn fill(&mut self, id: BoxId, mut content: Children) {
+        self.close(&mut content);
         if content.blocks.is_empty() && self.boxes[id].kind == Kind::Block && !self.is_blank(&content.line) {
             self.boxes[id].kind = Kind::Lines;
             self.boxes[id].children = content.line;
@@ -195,7 +292,7 @@ impl Builder<'_> {
             (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
             let style = Rc::new(style);
             let id = self.add(style.clone(), None, Kind::Block);
-            let mut closed = Children { of: id, style, blocks: Vec::new(), line: Vec::new(), open: Vec::new() };
+            let mut closed = Children::new(id, style);
             self.some(tree.children(parent).filter(|node| Some(*node) != summary), parent, &mut closed);
             self.fill(id, closed);
             self.whole(id, content);
@@ -212,11 +309,19 @@ impl Builder<'_> {
             }
             let Some(style) = self.styles.get(node).cloned() else {
                 if let (Data::Text(_), Some(style)) = (&self.tree[node].data, self.styles.get(parent)) {
-                    let text = self.add(style.clone(), None, Kind::Text(node));
-                    self.put(text, content);
+                    let id = self.add(style.clone(), None, Kind::Text(node));
+                    self.text(id, content);
                 }
                 continue;
             };
+            let place = match style.layout.display {
+                Display::None | Display::Contents => Some(&mut *content),
+                _ if is_away(&style) => self.place(content, Child::Away),
+                // What comes from outside is no part of a table, whatever it says.
+                _ if matches!(self.kind(node, &style), Kind::Replaced(_)) => self.place(content, Child::Box(Display::Inline)),
+                display => self.place(content, Child::Box(display)),
+            };
+            let Some(content) = place else { continue };
             match style.layout.display {
                 Display::None => {}
                 _ if self.tree.element(node).is_some_and(|e| e.name == n::WBR) => {
@@ -233,6 +338,7 @@ impl Builder<'_> {
                     self.put(id, content);
                     content.open.push(id);
                     self.children(node, content);
+                    self.close(content);
                     content.open.pop();
                     self.holders = before;
                 }
@@ -252,7 +358,10 @@ impl Builder<'_> {
         // Among items everything but text is a block, whatever stands before it.
         if content.style.layout.blockifies {
             self.block(id, content);
-        } else if is_inline_level(style.layout.display) || is_out_of_flow(style) && is_in_line {
+        } else if is_inline_level(style.layout.display)
+            || is_out_of_flow(style) && is_in_line
+            || matches!(self.boxes[id].kind, Kind::Replaced(_)) && is_table_part(style.layout.display)
+        {
             self.put(id, content);
         } else {
             self.block(id, content);
@@ -262,8 +371,12 @@ impl Builder<'_> {
     /// The box of ::before or ::after. STAND-IN for phase 5b: only its texts are in it, and no counters, quotes or pictures.
     fn generated(&mut self, parent: NodeId, which: Pseudo, content: &mut Children) {
         let Some(style) = self.styles.pseudo.get(&(parent, which)).cloned() else { return };
+        let child = if is_away(&style) { Child::Away } else { Child::Box(style.layout.display) };
+        if matches!(style.layout.display, Display::None | Display::Contents) {
+            return;
+        }
+        let Some(content) = self.place(content, child) else { return };
         match style.layout.display {
-            Display::None | Display::Contents => {}
             Display::Inline => {
                 let text = self.add(style.clone(), None, Kind::Generated);
                 let id = self.add(style, None, Kind::Inline);
@@ -273,15 +386,11 @@ impl Builder<'_> {
             display => {
                 let holder = self.holders[(style.layout.position == Position::Fixed) as usize];
                 let text = self.add(style.clone(), None, Kind::Generated);
-                let mut kind = kind_of(display);
-                if kind == Kind::Block && !self.is_blank(&[text]) {
-                    kind = Kind::Lines;
-                }
-                let id = self.add(style, None, kind);
+                let id = self.add(style.clone(), None, kind_of(display));
                 self.boxes[id].holder = holder;
-                if kind == Kind::Lines {
-                    self.boxes[id].children.push(text);
-                }
+                let mut inside = Children::new(id, style);
+                self.text(text, &mut inside);
+                self.fill(id, inside);
                 self.whole(id, content);
             }
         }
@@ -360,8 +469,15 @@ fn kind_of(display: Display) -> Kind {
         Flex | InlineFlex => Kind::Flex,
         Grid | InlineGrid => Kind::Grid,
         Table | InlineTable => Kind::Table,
+        TableRow | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableColumn | TableColumnGroup => Kind::TablePart,
         _ => Kind::Block,
     }
+}
+
+/// Whether a box with this display stands only in a table.
+pub fn is_table_part(display: Display) -> bool {
+    use Display::*;
+    matches!(display, TableCell | TableCaption) || kind_of(display) == Kind::TablePart
 }
 
 /// For a details element that is not open, the child that still shows, if there is one.

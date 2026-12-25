@@ -312,6 +312,7 @@ impl Work<'_> {
             forced: Axes::default(),
             is_loose: false,
             whole: None,
+            shift: 0.0,
             basis: Axes::new(Some(around.inline), Some(around.block)),
             stretch,
             parent: flow.mode,

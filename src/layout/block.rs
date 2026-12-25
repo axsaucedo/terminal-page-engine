@@ -6,7 +6,7 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign};
+use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, VerticalAlign};
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
@@ -128,7 +128,7 @@ impl Work<'_> {
             }
         };
         let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
-        let shift = if is_flex { 0.0 } else { self.content_shift(id, block - edge.block() - reach.max(0.0)) };
+        let shift = if is_flex { 0.0 } else { self.content_shift(id, space, block - edge.block() - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -184,9 +184,18 @@ impl Work<'_> {
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.
-    fn content_shift(&self, id: BoxId, free: f32) -> f32 {
+    fn content_shift(&self, id: BoxId, space: &Space, free: f32) -> f32 {
         use AlignWord::*;
         let align = self.style(id).flex.align_content;
+        if self.style(id).layout.display == Display::TableCell && align.word == Normal {
+            return match self.style(id).layout.vertical_align {
+                _ if space.forced.block.is_none() => 0.0,
+                VerticalAlign::Top => 0.0,
+                VerticalAlign::Middle => Edge::Center.along(free.max(0.0)),
+                VerticalAlign::Bottom => free.max(0.0),
+                _ => space.shift,
+            };
+        }
         let edge = match align.word {
             Center | SpaceAround | SpaceEvenly => Edge::Center,
             End | FlowEnd => Edge::End,
@@ -344,6 +353,7 @@ impl Work<'_> {
             stretch: Axes::default(),
             is_loose: false,
             whole: None,
+            shift: 0.0,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
             parent: inner.flow.mode,
         }

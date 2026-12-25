@@ -7,7 +7,7 @@ use crate::layout::tree::{BoxTree, holds, is_away};
 use crate::layout::{self, place::Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Quirks, Tree};
-use crate::style::properties::{Display, Position, WritingMode};
+use crate::style::properties::{BorderCollapse, Display, Position, WritingMode};
 use crate::style::values::print_px;
 use crate::style::{self, Styles};
 use std::collections::HashSet;
@@ -42,14 +42,24 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
         let (left, top) = if place.is_some() { offset(tree, styles, &found, node, b) } else { (0.0, 0.0) };
         let is_window = element.name == n::HTML && tree.quirks != Quirks::Yes
             || element.name == n::BODY && tree.quirks == Quirks::Yes;
+        let is_table = matches!(style.layout.display, Display::Table | Display::InlineTable);
         let client = match () {
             _ if is_window => view,
             _ if b.is_inline => (0.0, 0.0),
-            _ => (b.flat.width() - side(b, 1) - side(b, 3), b.flat.height() - side(b, 0) - side(b, 2)),
+            _ if is_table => (b.flat.width(), b.flat.height()),
+            _ => {
+                let size = (b.flat.width() - side(b, 1) - side(b, 3), b.flat.height() - side(b, 0) - side(b, 2));
+                (size.0.max(0.0), size.1.max(0.0))
+            }
         };
         let scroll = match () {
             _ if is_window && !(b.is_scroller && element.name == n::BODY) => page,
             _ if b.is_inline => (0.0, 0.0),
+            // Where borders collapse only those at the start are left out, in whole pixels.
+            _ if is_table && style.list.border_collapse == BorderCollapse::Collapse => (
+                b.scroll.0.max(b.flat.width() - side(b, 3).floor()),
+                b.scroll.1.max(b.flat.height() - side(b, 0).floor()),
+            ),
             _ => b.scroll,
         };
         let (client_left, client_top) = if b.is_inline { (0.0, 0.0) } else { (side(b, 3), side(b, 0)) };

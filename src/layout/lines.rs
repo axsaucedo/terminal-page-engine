@@ -229,6 +229,7 @@ impl Work<'_> {
                         parent: mode,
                         is_loose: false,
                         whole: None,
+                        shift: 0.0,
                     };
                     edge(&self.inline_frame(item.id, &space), item.part)
                 }
