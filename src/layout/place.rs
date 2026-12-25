@@ -300,15 +300,16 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
     // From the outside in: the place of each box on the page.
     let mut out: Vec<Option<Found>> = vec![None; tree.len()];
     let mut join = |node: NodeId, new: Found| match &mut out[node.index()] {
-        // As in Chromium, a piece without any area counts only if there is nothing else.
-        Some(old) if new.flat.width() == 0.0 || new.flat.height() == 0.0 => {
-            if old.flat.width() == 0.0 && old.flat.height() == 0.0 {
-                // A block without a height is as wide as it is for offsetWidth all the same.
-                old.flat = old.flat.around_both(new.flat);
-            }
+        Some(old) => {
+            let is_empty = |rect: Rect| rect.width() == 0.0 || rect.height() == 0.0;
+            // As in Chromium, a piece without any area counts only if there is nothing else, and then the last one does. For offsetWidth all count.
+            old.rect = match (is_empty(old.rect), is_empty(new.rect)) {
+                (true, _) => new.rect,
+                (false, true) => old.rect,
+                _ => old.rect.around_both(new.rect),
+            };
+            old.flat = old.flat.around_both(new.flat);
         }
-        Some(old) if old.flat.width() == 0.0 || old.flat.height() == 0.0 => (old.rect, old.flat) = (new.rect, new.flat),
-        Some(old) => (old.rect, old.flat) = (old.rect.around_both(new.rect), old.flat.around_both(new.flat)),
         empty => *empty = Some(new),
     };
     let mut shown = Vec::new();
