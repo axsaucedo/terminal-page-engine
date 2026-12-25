@@ -2,10 +2,13 @@ bash-params null
 bash-params order
 css21-box null
 css21-box order
+docker-file null
 docker-file order
+docusaurus null
 docusaurus order
 effective-go null
 effective-go order
+ghpages-nlohmann null
 ghpages-nlohmann order
 git-rebase null
 git-rebase order
@@ -19,7 +22,9 @@ openbsd-ls null
 openbsd-ls order
 postgres-select null
 postgres-select order
+python-json null
 python-json order
+redis-set null
 redis-set order
 report-plain null
 report-plain order
@@ -29,9 +34,11 @@ report-tests null
 report-tests order
 rfc8259 null
 rfc8259 order
+rust-book null
 rust-book order
 rustdoc-vec null
 rustdoc-vec order
+sqlite-select null
 sqlite-select order
 wikipedia-box null
 wikipedia-box order
