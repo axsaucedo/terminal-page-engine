@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::null;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 type Ref = *const c_void;
 type CFString = Ref;
@@ -47,11 +48,12 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
     fn CFArrayGetCount(array: Ref) -> isize;
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFDataGetBytes(data: Ref, range: CFRange, buffer: *mut u8);
+    fn CFDataGetLength(data: Ref) -> isize;
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, length: isize) -> CFString;
     fn CFAttributedStringCreate(allocator: Ref, string: CFString, attributes: Ref) -> Ref;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
-    fn CFStringCompare(a: CFString, b: CFString, options: usize) -> isize;
 }
 
 #[link(name = "CoreText", kind = "framework")]
@@ -65,6 +67,14 @@ unsafe extern "C" {
     fn CTFontCopyFullName(font: Ref) -> CFString;
     fn CTFontCopyPostScriptName(font: Ref) -> CFString;
     fn CTFontCopyGraphicsFont(font: Ref, attributes: Ref) -> Ref;
+    fn CTFontCopyTable(font: Ref, tag: u32, options: u32) -> Ref;
+    fn CTFontGetAdvancesForGlyphs(
+        font: Ref,
+        way: u32,
+        glyphs: *const u16,
+        advances: *mut [f64; 2],
+        count: isize,
+    ) -> f64;
     fn CTFontGetAscent(font: Ref) -> f64;
     fn CTFontGetDescent(font: Ref) -> f64;
     fn CTFontGetLeading(font: Ref) -> f64;
@@ -77,6 +87,8 @@ unsafe extern "C" {
         boxes: *mut CGRect,
         count: isize,
     ) -> CGRect;
+    fn CTFontManagerCopyAvailableFontFamilyNames() -> Ref;
+    fn CTFontManagerCopyAvailablePostScriptNames() -> Ref;
     fn CTFontDescriptorCreateWithAttributes(attributes: Ref) -> Ref;
     fn CTFontDescriptorCreateCopyWithAttributes(descriptor: Ref, attributes: Ref) -> Ref;
     fn CTFontDescriptorCreateMatchingFontDescriptors(descriptor: Ref, mandatory: Ref) -> Ref;
@@ -84,6 +96,7 @@ unsafe extern "C" {
     fn CTLineCreateWithAttributedString(string: Ref) -> Ref;
     fn CTLineGetGlyphRuns(line: Ref) -> Ref;
     fn CTRunGetGlyphCount(run: Ref) -> isize;
+    fn CTRunGetGlyphs(run: Ref, range: CFRange, glyphs: *mut u16);
     fn CTRunGetAdvances(run: Ref, range: CFRange, advances: *mut [f64; 2]);
     fn CTRunGetStringIndices(run: Ref, range: CFRange, indices: *mut isize);
     fn CTRunGetAttributes(run: Ref) -> Ref;
@@ -158,30 +171,52 @@ fn dictionary(entries: &[(CFString, Ref)]) -> Option<Owned> {
 /// An installed font of a family, of no size yet.
 pub struct Member {
     descriptor: Owned,
-    /// From -1 to 1, as Core Text counts, with 0 for the usual one.
+    /// From 1 to 1000, as in a style sheet.
     pub weight: f64,
+    /// From -1 to 1, as Core Text counts, with 0 for the usual one.
     pub width: f64,
     pub slant: f64,
 }
 
-/// The fonts of a family, or the one font that has this name of its own. Core Text gives some other font for a name it does not know.
+/// The names of all families and of all fonts on this machine.
+fn installed() -> &'static (Vec<String>, Vec<String>) {
+    static NAMES: OnceLock<(Vec<String>, Vec<String>)> = OnceLock::new();
+    // SAFETY: both lists are owned, and each string in them is retained before it is owned.
+    let read = |names: Ref| unsafe {
+        let Some(names) = own(names) else { return Vec::new() };
+        let name = |i| own(CFRetain(CFArrayGetValueAtIndex(names.0, i))).map(|name| plain(&name));
+        (0..CFArrayGetCount(names.0)).filter_map(name).collect()
+    };
+    // SAFETY: neither call takes anything.
+    NAMES.get_or_init(|| unsafe {
+        (read(CTFontManagerCopyAvailableFontFamilyNames()), read(CTFontManagerCopyAvailablePostScriptNames()))
+    })
+}
+
+/// The fonts of a family, or the one font that has this name of its own.
 pub fn members(name: &str) -> Vec<Member> {
     // SAFETY: every reference is owned or belongs to one that lives longer, and the numbers have room for what is written.
     unsafe {
+        // Core Text waits for ever for a font that it could fetch from Apple, such as STHeiti, so only names that are here are asked for.
+        let (families, fonts) = installed();
         let find = || {
-            let wanted = string(name)?;
-            let font = own(CTFontCreateWithName(wanted.0, 16.0, null()))?;
-            let is_wanted = |found: &Owned| CFStringCompare(found.0, wanted.0, 1) == 0;
-            let family = own(CTFontCopyFamilyName(font.0))?;
-            if !is_wanted(&family) {
-                let names = [CTFontCopyFullName(font.0), CTFontCopyPostScriptName(font.0)];
-                let is_own_name = names.map(own).into_iter().flatten().any(|name| is_wanted(&name));
-                return is_own_name.then(|| own(CTFontCopyFontDescriptor(font.0))).flatten().map(|own| vec![own]);
+            // These two are on every Mac, but macOS leaves them out of its list.
+            let mut families = families.iter().map(String::as_str).chain(["Times", "Courier"]);
+            if let Some(family) = families.find(|family| family.to_lowercase() == name.to_lowercase()) {
+                let family = string(family)?;
+                let asked = dictionary(&[(kCTFontFamilyNameAttribute, family.0)])?;
+                let asked = own(CTFontDescriptorCreateWithAttributes(asked.0))?;
+                let found = own(CTFontDescriptorCreateMatchingFontDescriptors(asked.0, null()))?;
+                let all = (0..CFArrayGetCount(found.0)).map(|i| own(CFRetain(CFArrayGetValueAtIndex(found.0, i))));
+                return Some(all.flatten().collect());
             }
-            let asked = own(CTFontDescriptorCreateWithAttributes(dictionary(&[(kCTFontFamilyNameAttribute, family.0)])?.0))?;
-            let found = own(CTFontDescriptorCreateMatchingFontDescriptors(asked.0, null()))?;
-            let all = (0..CFArrayGetCount(found.0)).map(|i| own(CFRetain(CFArrayGetValueAtIndex(found.0, i))));
-            Some(all.flatten().collect())
+            // Helvetica Neue Light is HelveticaNeue-Light.
+            let bare = |name: &str| name.replace([' ', '-'], "").to_lowercase();
+            let close = string(fonts.iter().find(|font| bare(font) == bare(name))?)?;
+            let font = own(CTFontCreateWithName(close.0, 16.0, null()))?;
+            let names = [CTFontCopyFullName(font.0), CTFontCopyPostScriptName(font.0)];
+            let is_wanted = names.map(own).into_iter().flatten().any(|found| plain(&found).to_lowercase() == name.to_lowercase());
+            is_wanted.then(|| own(CTFontCopyFontDescriptor(font.0))).flatten().map(|own| vec![own])
         };
         let measured = |descriptor: Owned| {
             let traits = own(CTFontDescriptorCopyAttribute(descriptor.0, kCTFontTraitsAttribute));
@@ -194,10 +229,25 @@ pub fn members(name: &str) -> Vec<Member> {
                 value
             };
             let (weight, width, slant) = (read(kCTFontWeightTrait), read(kCTFontWidthTrait), read(kCTFontSlantTrait));
-            Member { descriptor, weight, width, slant }
+            // Chromium goes by the number in the font itself, and a few fonts say there something else than to Core Text.
+            let mut member = Member { descriptor, weight: 0.0, width, slant };
+            let said = Font::of(&member, 16.0).and_then(|font| font.table(b"OS/2")).and_then(|os2| {
+                let weight = u16::from_be_bytes([*os2.get(4)?, *os2.get(5)?]) as f64;
+                (1.0..=1000.0).contains(&weight).then_some(weight)
+            });
+            member.weight = said.unwrap_or_else(|| css_weight(weight));
+            member
         };
         find().unwrap_or_default().into_iter().map(measured).collect()
     }
+}
+
+/// The weight of Core Text for one of a style sheet.
+fn css_weight(weight: f64) -> f64 {
+    const STEPS: [f64; 9] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62];
+    let away = |step: f64| (step - weight).abs();
+    let nearest = (0..STEPS.len()).min_by(|a, b| away(STEPS[*a]).total_cmp(&away(STEPS[*b])));
+    (nearest.unwrap_or(3) + 1) as f64 * 100.0
 }
 
 /// A font at one size.
@@ -214,10 +264,11 @@ pub struct Face {
     pub zero_width: f64,
 }
 
-/// What stands beside each other in one font. The advances are by the place of their first UTF-16 unit in the text.
+/// What stands beside each other in one font.
 pub struct Run {
     pub font: Font,
-    pub advances: Vec<(usize, f64)>,
+    /// The place of the first UTF-16 unit in the text, how wide the glyph is here, and how wide it is alone.
+    pub glyphs: Vec<(usize, f64, f64)>,
 }
 
 impl Font {
@@ -250,6 +301,23 @@ impl Font {
     pub fn family(&self) -> String {
         // SAFETY: the font is alive, and the name is owned.
         own(unsafe { CTFontCopyFamilyName(self.0.0) }).map_or(String::new(), |name| plain(&name))
+    }
+
+    /// A table of the font file.
+    fn table(&self, tag: &[u8; 4]) -> Option<Vec<u8>> {
+        // SAFETY: the font is alive, the table is owned, and the buffer is as long as the range that is asked for.
+        unsafe {
+            let data = own(CTFontCopyTable(self.0.0, u32::from_be_bytes(*tag), 0))?;
+            let length = CFDataGetLength(data.0);
+            let mut bytes = vec![0; length as usize];
+            CFDataGetBytes(data.0, CFRange { location: 0, length }, bytes.as_mut_ptr());
+            Some(bytes)
+        }
+    }
+
+    /// Whether it has only the old table for pairs of letters.
+    pub fn has_old_kerning(&self) -> bool {
+        self.table(b"kern").is_some() && self.table(b"GPOS").is_none()
     }
 
     /// The name that no other font has.
@@ -314,14 +382,17 @@ impl Font {
             let run = |i| {
                 let run = CFArrayGetValueAtIndex(runs, i);
                 let count = CTRunGetGlyphCount(run) as usize;
-                let (mut advances, mut indices) = (vec![[0.0; 2]; count], vec![0; count]);
+                let (mut advances, mut alone) = (vec![[0.0; 2]; count], vec![[0.0; 2]; count]);
+                let (mut indices, mut glyphs) = (vec![0; count], vec![0; count]);
                 let all = || CFRange { location: 0, length: 0 };
                 CTRunGetAdvances(run, all(), advances.as_mut_ptr());
                 CTRunGetStringIndices(run, all(), indices.as_mut_ptr());
                 let font = own(CFRetain(CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName)));
                 let font = font.map_or(self.clone(), |font| Font(Rc::new(font)));
-                let advances = indices.iter().zip(&advances).map(|(at, [advance, _])| (*at as usize, *advance)).collect();
-                Run { font, advances }
+                CTRunGetGlyphs(run, all(), glyphs.as_mut_ptr());
+                CTFontGetAdvancesForGlyphs(font.0.0, 0, glyphs.as_ptr(), alone.as_mut_ptr(), count as isize);
+                let glyphs = (0..count).map(|i| (indices[i] as usize, advances[i][0], alone[i][0])).collect();
+                Run { font, glyphs }
             };
             (0..CFArrayGetCount(runs)).map(run).collect()
         }

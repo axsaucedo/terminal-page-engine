@@ -94,7 +94,9 @@ fn words_in(boxes: &BoxTree, piece: &Shown) -> Vec<Json> {
             start = Some((i, content.width(from, i) + gaps));
         }
         if let (false, Some((first, at))) = (is_word, start) {
-            let width = content.width(first, i);
+            // A soft hyphen shows at the end of a line.
+            let is_hyphen = i == to && content.text[i - 1] == '\u{AD}' && !is_vertical;
+            let width = if is_hyphen { piece.width - at } else { content.width(first, i) };
             let word: String = content.text[first..i].iter().collect();
             let place = if is_vertical { [piece.x, piece.y + at, piece.width, width] } else { [piece.x + at, piece.y, width, piece.height] };
             out.push(Json::List(place.into_iter().map(|v| Json::Number(v as f64)).chain([Json::Text(word)]).collect()));

@@ -23,6 +23,7 @@ pub struct Face {
     pub name: String,
     pub size: f64,
     pub metrics: Metrics,
+    pub has_old_kerning: bool,
     /// Which characters it has, as far as anyone asked.
     known: RefCell<HashMap<char, bool>>,
 }
@@ -96,7 +97,8 @@ impl Fonts {
                 mac::Font::of(nearest(&members, weight as f64, width as f64, is_italic)?, drawn)?
             };
             let metrics = Metrics::of(&font, drawn, if used > 0.0 { 1.0 } else { 0.0 });
-            Some(Rc::new(Face { name: font.name(), font, size: drawn, metrics, known: RefCell::default() }))
+            let (name, has_old_kerning) = (font.name(), font.has_old_kerning());
+            Some(Rc::new(Face { name, font, size: drawn, metrics, has_old_kerning, known: RefCell::default() }))
         };
         let faces: Faces = Rc::new(font.font_family.iter().map(installed).chain(["Times"]).filter_map(face).collect());
         self.chosen.borrow_mut().insert(key, faces.clone());
@@ -109,27 +111,10 @@ impl Fonts {
     }
 }
 
-/// The weight of a style sheet for one of Core Text.
-fn css_weight(weight: f64) -> f64 {
-    const STEPS: [(f64, f64); 9] = [
-        (-0.8, 100.0),
-        (-0.6, 200.0),
-        (-0.4, 300.0),
-        (0.0, 400.0),
-        (0.23, 500.0),
-        (0.3, 600.0),
-        (0.4, 700.0),
-        (0.56, 800.0),
-        (0.62, 900.0),
-    ];
-    let away = |step: &(f64, f64)| (step.0 - weight).abs();
-    STEPS.into_iter().min_by(|a, b| away(a).total_cmp(&away(b))).map_or(400.0, |step| step.1)
-}
-
 /// The font of a family that comes nearest: first by width, then by slant, then by weight, as CSS Fonts 4 says.
 fn nearest(members: &[Member], weight: f64, width: f64, is_italic: bool) -> Option<&Member> {
     let distance = |member: &Member| {
-        let own = css_weight(member.weight);
+        let own = member.weight;
         // Lighter ones come first for light fonts, and bolder ones for bold fonts. 500 stands in for 400 and back.
         let away = match () {
             _ if (400.0..=500.0).contains(&weight) && (weight..=500.0).contains(&own) => own - weight,

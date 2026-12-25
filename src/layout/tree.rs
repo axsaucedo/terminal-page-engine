@@ -18,6 +18,8 @@ pub struct Box {
     pub kind: Kind,
     /// Of the kind Block these are all blocks, and of the kind Lines none is.
     pub children: Vec<BoxId>,
+    /// For an inline box that a block breaks in pieces: whether this one goes on from another, and whether another goes on from it.
+    pub is_cut: [bool; 2],
     /// The inline elements around a block, whose rectangle holds it too.
     pub inside: Vec<NodeId>,
 }
@@ -110,7 +112,7 @@ struct Children {
 
 impl Builder<'_> {
     fn add(&mut self, style: Rc<Computed>, node: Option<NodeId>, kind: Kind) -> BoxId {
-        self.boxes.push(Box { style, node, kind, children: Vec::new(), inside: Vec::new() });
+        self.boxes.push(Box { style, node, kind, children: Vec::new(), is_cut: [false; 2], inside: Vec::new() });
         self.boxes.len() - 1
     }
 
@@ -195,7 +197,9 @@ impl Builder<'_> {
         let mut around: Option<BoxId> = None;
         for open in &mut content.open {
             let (style, node) = (self.boxes[*open].style.clone(), self.boxes[*open].node);
+            self.boxes[*open].is_cut[1] = true;
             *open = self.add(style, node, Kind::Inline);
+            self.boxes[*open].is_cut[0] = true;
             match around {
                 Some(around) => self.boxes[around].children.push(*open),
                 None => content.line.push(*open),

@@ -41,6 +41,8 @@ pub struct Content {
     pub breaks: Vec<bool>,
     /// Where each character ends, as if all stood on one line. Tabs and atomic boxes are 0 wide here.
     pub ends: Vec<f64>,
+    /// What each is wider because of the one before it, and because of the one after it.
+    pub pairs: Vec<[f32; 2]>,
     /// The fonts that stand in for others, from where to where.
     pub others: Vec<(usize, usize, Metrics)>,
 }
@@ -75,6 +77,8 @@ impl Content {
                 }
                 let shaped = shape(fonts, &out.text[item.from..item.to], &boxed.style, language.1);
                 widths.extend(shaped.widths);
+                out.pairs.resize(item.from, [0.0; 2]);
+                out.pairs.extend(shaped.pairs);
                 out.others.extend(shaped.others.iter().map(|(from, to, other)| (from + item.from, to + item.from, *other)));
             } else {
                 widths.resize(item.to, 0.0);
@@ -90,6 +94,7 @@ impl Content {
             out.breaks[i] = (out.breaks[i] || is_kept) && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
         let mut sum = 0.0;
+        out.pairs.resize(out.text.len(), [0.0; 2]);
         out.ends = widths.into_iter().map(|width| {
             sum += width;
             sum

@@ -112,6 +112,19 @@ struct Leaf {
 }
 
 impl Work<'_> {
+    /// The edges of an inline box, or of a piece of it, which has none where another piece goes on.
+    fn inline_frame(&self, id: BoxId, space: &super::Space) -> Frame {
+        let mut frame = self.frame(id, space);
+        let [start, end] = self.boxes.boxes[id].is_cut;
+        if start {
+            (frame.margin.inline_start, frame.edge.inline_start) = (0.0, 0.0);
+        }
+        if end {
+            (frame.margin.inline_end, frame.edge.inline_end) = (0.0, 0.0);
+        }
+        frame
+    }
+
     /// The letters of a box, measured once.
     pub fn inline(&self, id: BoxId) -> Rc<Content> {
         if let Some(known) = self.boxes.inline.borrow().get(&id) {
@@ -176,7 +189,7 @@ impl Work<'_> {
             let (mut width, mut layout) = (0.0, None);
             match item.part {
                 Part::Open | Part::Close => {
-                    let frame = self.frame(item.id, &self.space_in(inner, is_across));
+                    let frame = self.inline_frame(item.id, &self.space_in(inner, is_across));
                     width = edge(&frame, item.part);
                 }
                 Part::Atomic => {
@@ -211,7 +224,7 @@ impl Work<'_> {
                         basis: Axes::default(),
                         parent: mode,
                     };
-                    edge(&self.frame(item.id, &space), item.part)
+                    edge(&self.inline_frame(item.id, &space), item.part)
                 }
                 Part::Atomic => self.outer_width(item.id, id, block, is_widest),
                 _ => 0.0,
@@ -222,7 +235,7 @@ impl Work<'_> {
             let indent = indent(style, 0.0, is_first);
             let room = if is_widest { f32::INFINITY } else { 0.0 };
             let line = self.next_line(&content, &widths, place, indent, room, true);
-            most = most.max(line.width);
+            most = most.max(line.width + indent);
             place = line.next;
             is_first = style.text.text_indent.is_each_line && line.is_ended;
         }
@@ -413,6 +426,8 @@ impl Work<'_> {
             }
             if to < end {
                 (piece.to, piece.width) = (to, content.width(piece.from, to));
+                // The last letter no longer stands close to the space.
+                piece.width -= if to > piece.from { snap(content.pairs[to - 1][1] as f64) } else { 0.0 };
             }
             let kept = to;
             while to > piece.from && hangs(content.text[to - 1], style) {
@@ -476,7 +491,7 @@ impl Work<'_> {
     ) -> Option<f32> {
         let mut nodes = vec![self.node(id, 0, 0.0, Frame::default())];
         for id in around.iter() {
-            let frame = self.frame(*id, &self.space_in(inner, false));
+            let frame = self.inline_frame(*id, &self.space_in(inner, false));
             nodes.push(self.node(*id, nodes.len() - 1, 0.0, frame));
         }
         let style = &*self.boxes.boxes[id].style;
@@ -493,7 +508,7 @@ impl Work<'_> {
             let boxed = &self.boxes.boxes[item.id];
             match item.part {
                 Part::Open => {
-                    let frame = self.frame(item.id, &self.space_in(inner, false));
+                    let frame = self.inline_frame(item.id, &self.space_in(inner, false));
                     is_there |= has_edge(&frame);
                     let mut node = self.node(item.id, current, at + frame.margin.inline_start, frame);
                     node.shift = self.shift(&boxed.style, &nodes[current], node.strut);
@@ -640,8 +655,8 @@ impl Work<'_> {
         let x_height = parent.metrics.x_height as f32;
         let shift = match &style.layout.vertical_align {
             VerticalAlign::Baseline | VerticalAlign::Top | VerticalAlign::Bottom => return 0.0,
-            VerticalAlign::Sub => (size / 5.0 + 1.0).floor(),
-            VerticalAlign::Super => -(size / 3.0 + 1.0).floor(),
+            VerticalAlign::Sub => size / 5.0 + 1.0,
+            VerticalAlign::Super => -(size / 3.0 + 1.0),
             VerticalAlign::TextTop => own.above - parent.metrics.ascent as f32,
             VerticalAlign::TextBottom => parent.metrics.descent as f32 - own.below,
             VerticalAlign::Middle => -x_height / 2.0 + (own.above - own.below) / 2.0,
@@ -795,12 +810,12 @@ pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
     match style.font.line_height {
         LineHeight::Normal => metrics.line(),
         LineHeight::Number(factor) => snap(factor as f64 * style.font.font_size as f64),
-        LineHeight::Px(px) => snap(px as f64),
+        LineHeight::Px(px) => (px * 64.0).round() / 64.0,
     }
 }
 
 fn is_clamped(style: &Computed) -> bool {
-    matches!(style.layout.display, Display::WebkitBox | Display::WebkitInlineBox)
+    matches!(style.layout.display, Display::WebkitBox | Display::WebkitInlineBox | Display::FlowRoot)
         && style.flex.box_orient == BoxOrient::Vertical
 }
 

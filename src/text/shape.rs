@@ -9,6 +9,8 @@ use crate::style::properties::{Computed, Font, FontCaps, FontKerning};
 pub struct Shaped {
     /// A letter that is drawn together with the one before it is 0 wide.
     pub widths: Vec<f64>,
+    /// What each width has because of the character before it, and because of the one after it. At the end of a line that is gone.
+    pub pairs: Vec<[f32; 2]>,
     /// From where to where, and the measures of the other font.
     pub others: Vec<(usize, usize, Metrics)>,
 }
@@ -22,7 +24,7 @@ pub fn is_cut(c: char) -> bool {
 }
 
 pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&str>) -> Shaped {
-    let mut out = Shaped { widths: vec![0.0; text.len()], others: Vec::new() };
+    let mut out = Shaped { widths: vec![0.0; text.len()], pairs: vec![[0.0; 2]; text.len()], others: Vec::new() };
     let font = &*style.font;
     if font.font_size == 0.0 {
         return out;
@@ -103,7 +105,8 @@ fn piece(
     let mut others = Vec::new();
     for run in used.font.shape(&units, language, has_ligatures, has_kerning) {
         let name = run.font.name();
-        let (low, high) = run.advances.iter().fold((usize::MAX, 0), |(low, high), (at, _)| (low.min(places[*at]), high.max(places[*at])));
+        let range = |(low, high): (usize, usize), glyph: &(usize, f64, f64)| (low.min(places[glyph.0]), high.max(places[glyph.0]));
+        let (low, high) = run.glyphs.iter().fold((usize::MAX, 0), range);
         if low == usize::MAX {
             continue;
         }
@@ -111,8 +114,21 @@ fn piece(
         let metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
         // Chromium sets an emoji as wide as its font is high, and Core Text a bit wider.
         let emoji = name.contains("AppleColorEmoji").then(|| metrics.ascent.round());
-        for (at, advance) in &run.advances {
-            out.widths[places[*at]] += if *advance > 0.0 { emoji.unwrap_or(*advance) } else { *advance };
+        for (i, (at, advance, alone)) in run.glyphs.iter().enumerate() {
+            let place = places[*at];
+            out.widths[place] += if *advance > 0.0 { emoji.unwrap_or(*advance) } else { *advance };
+            let pair = advance - alone;
+            if emoji.is_some() || *advance == 0.0 || pair.abs() < 0.001 {
+                continue;
+            }
+            // A pair of letters from the old table moves both of them by half, and one from a newer table only the first.
+            let next = run.glyphs.get(i + 1).map(|next| places[next.0]).filter(|next| *next > place);
+            let half = if used.has_old_kerning && !is_other { pair / 2.0 } else { 0.0 };
+            out.pairs[place][1] += (pair - half) as f32;
+            if let Some(next) = next {
+                (out.widths[place], out.widths[next]) = (out.widths[place] - half, out.widths[next] + half);
+                out.pairs[next][0] += half as f32;
+            }
         }
         if is_other || face > 0 {
             others.push((low, high + 1, metrics));
