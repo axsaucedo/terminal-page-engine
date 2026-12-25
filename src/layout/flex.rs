@@ -316,9 +316,10 @@ impl Work<'_> {
         let edges = Axes::new(frame.edge.inline(), frame.edge.block()).turned(!is_along);
         // Across first, because a ratio can make the main size from it.
         let has_ratio = self.has_ratio(id);
-        // With a ratio a height by content follows from the width, so it is no limit before that is known.
+        // With a ratio a size by content follows from the main size, so it is no limit before that is known.
         let limit = |work: &mut Self, size: &Size| {
             let is_open = has_ratio && is_along && is_content(size);
+            let space = Space { is_loose: !is_along && !is_across, ..space };
             if is_open { None } else { work.resolved(id, &space, &frame, size, !is_along) }
         };
         let least = limit(self, cross_least).unwrap_or(0.0).max(edges.block);
@@ -421,7 +422,13 @@ impl Work<'_> {
             return self.content_size(id, space, frame, false);
         }
         if Flow::of(self.style(id)).is_vertical() != is_vertical(space.parent) {
-            return self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space }).natural;
+            let layout = self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), ..*space });
+            // The only line of a flexbox is as high as the box, so it asks for all of it.
+            let style = self.style(id);
+            let is_line = self.boxes.boxes[id].kind == Kind::Flex
+                && !self.is_column(id)
+                && style.flex.flex_wrap == FlexWrap::Nowrap;
+            return if is_line { layout.size.block } else { layout.natural };
         }
         self.content_block(id, space)
     }
@@ -473,9 +480,10 @@ impl Work<'_> {
                 let (least, most) = item.limits.block;
                 let limits =
                     (if item.fills[1] { room.max(0.0) } else { least }, if item.fills[2] { room.max(0.0) } else { most });
-                let [_, least, most] = asked(self.style(item.id)).block;
-                let by_content = [least, most].map(|size| item.is_along && item.is_stretched && is_content(size));
-                let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, false);
+                let [_, least, most] = asked(self.style(item.id)).turned(!item.is_along).block;
+                let by_ratio = self.by_ratio(item.id, &item.frame, item.size.inline, !item.is_along);
+                let can_hold = item.is_stretched && (item.is_along || by_ratio.is_some());
+                let by_content = [least, most].map(|size| can_hold && is_content(size));
                 let limits = (
                     if by_content[0] { by_ratio.unwrap_or(0.0) } else { limits.0 },
                     if by_content[1] { by_ratio.unwrap_or(f32::INFINITY) } else { limits.1 },
@@ -574,8 +582,8 @@ impl Work<'_> {
             let room = if is_widest { Available::Max } else { Available::Min };
             let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
             self.inline_size(id, &space, &item.frame)
-        } else if self.has_ratio(id) && item.is_stretched && !c.is_multi {
-            // Its lines are as long as the room, and the ratio makes a width from them.
+        } else if item.is_stretched && !c.is_multi {
+            // Its lines are as long as the room, and a ratio can make a width from them.
             self.lay(id, &Space { stretch: Axes::new(true, false), ..item.space }).size.block
         } else {
             self.outer_width(id, around, [inner.block, inner.basis], is_widest) - item.margin.inline()
