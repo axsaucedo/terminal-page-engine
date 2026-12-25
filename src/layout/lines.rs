@@ -863,6 +863,10 @@ impl Work<'_> {
                     }
                     leaves.push(Leaf { node: current, laid: *laid, from: at, width, gap, height, shift: drop, edge: edge_of(&boxed.style) });
                     at += width;
+                    if measured.boxes[piece.item].is_some() {
+                        // With its margin, which can be scrolled to.
+                        out.wide = out.wide.max(start.inline + at);
+                    }
                     continue;
                 }
             }

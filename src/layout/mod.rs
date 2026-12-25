@@ -54,6 +54,8 @@ pub struct Layout {
     pub baselines: [Option<f32>; 2],
     /// From its start to the end of what flows in it, with the last margin. What else sticks out is found once all boxes are placed.
     pub reach: f32,
+    /// How far the lines reach, also out of the box itself. None if there are none.
+    pub lines: Option<Axes<f32>>,
     pub children: Vec<Placed>,
     /// The absolute boxes in it that have not met the box that holds them.
     pub waiting: Vec<Waiting>,

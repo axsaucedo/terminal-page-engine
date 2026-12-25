@@ -46,6 +46,8 @@ pub struct Content {
     pub children: Vec<Placed>,
     pub waiting: Vec<Waiting>,
     pub baselines: [Option<f32>; 2],
+    /// How far its boxes in lines reach along them.
+    pub wide: f32,
 }
 
 /// A block and what its margins do to its neighbours.
@@ -157,6 +159,7 @@ impl Work<'_> {
             size,
             baselines: content.baselines,
             reach: edge.block_start + shift + reach,
+            lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, edge.block_start + shift + content.block)),
             children: content.children,
             waiting,
             border: frame.border,

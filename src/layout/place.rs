@@ -78,7 +78,11 @@ impl Extent {
     fn new(layout: &Layout, flow: Flow) -> Extent {
         let (width, height) = flow.size(layout.size);
         let padding = Rect::new(0.0, 0.0, width as f64, height as f64).grown(layout.border.map(|b| -b as f64));
-        Extent { padding, all: padding, flow: None }
+        let all = layout.lines.map_or(padding, |end| {
+            let (x, y) = flow.place(end, (0.0, 0.0), (width, height));
+            padding.around_both(Rect::new(x as f64, y as f64, 0.0, 0.0))
+        });
+        Extent { padding, all, flow: None }
     }
 
     /// The content of a box that scrolls ends with its padding.
