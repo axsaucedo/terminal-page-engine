@@ -204,3 +204,73 @@ target/release/page-engine boxes docs/walkthrough/pages/font.html span
 
 - **Right:** the first box is exactly 200 by 40. The second has the same word in Helvetica and is 115.59375 wide.
 - **Broken:** both boxes equally wide. Then the font file is not used.
+
+### 12. Pipes
+
+Any program can write HTML into it. Without a command and without a terminal it prints the text.
+
+```sh
+printf '<h1>Hi</h1><p>one<p>two <b>bold</b>' | target/release/page-engine text -
+printf '<h1>Hi</h1><p>one<p>two <b>bold</b>' | target/release/page-engine boxes - p
+target/release/page-engine docs/walkthrough/pages/table.html | cat
+```
+
+![HTML from standard input as text and as boxes, and a page printed through a pipe](docs/walkthrough/12-pipe.svg)
+
+*A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** the paragraphs are closed although the HTML never closes them, and the third command prints the table.
+- **Broken:** `one` and `two bold` on one line.
+
+### 13. Many questions, one process
+
+`serve` reads one JSON request per line and answers each with one line. The checks use it, and so can an agent. It ends when its input ends.
+
+```sh
+echo '{"kind": "tree", "input": "<p>one<p>two"}' | target/release/page-engine serve docs/walkthrough/pages
+echo '{"kind": "url", "input": "../b c?q", "base": "https://a.example/x/y/z"}' | target/release/page-engine serve docs/walkthrough/pages
+echo '{"kind": "boxes", "page": "font.html", "width": 700, "height": 800}' | target/release/page-engine serve docs/walkthrough/pages | cut -c 1-300
+echo 'no json' | target/release/page-engine serve docs/walkthrough/pages
+```
+
+![A tree, an address, the start of a list of boxes and an error, each as one line of JSON](docs/walkthrough/13-serve.svg)
+
+*A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** one line for each request. The bad line gets an `error`, and the program does not stop at it.
+- **Broken:** no answer, or a stack trace. The kinds are `tokens`, `tree`, `url`, `style` and `boxes`.
+
+### 14. Mistakes get one clear line
+
+```sh
+target/release/page-engine text nothere.html; echo "exit $?"
+target/release/page-engine text example.com/a.html; echo "exit $?"
+target/release/page-engine text https://sqlite.org/nothere.html | head -n 1
+target/release/page-engine boxes docs/walkthrough/pages/cards.html h5; echo "exit $?"
+target/release/page-engine boxes docs/walkthrough/pages/cards.html 'h1,,h2'; echo "exit $?"
+target/release/page-engine text --colour docs/walkthrough/pages/cards.html; echo "exit $?"
+target/release/page-engine text docs/walkthrough/pages/cards.html --width 0; echo "exit $?"
+```
+
+![Seven mistakes, each with one line of answer and its exit code](docs/walkthrough/14-errors.svg)
+
+*A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** exit 2 for what cannot be done and exit 1 for a selector that finds nothing. A page with status 404 is shown, with a note.
+- **Broken:** an empty answer with exit 0, or several lines of internals.
+
+### 15. A page in the pane: not yet
+
+This is the main thing still to come.
+
+```sh
+target/release/page-engine docs/walkthrough/pages/cards.html; echo "exit $?"
+target/release/page-engine --help
+```
+
+![The program says that the view in the pane comes later, and then prints its help](docs/walkthrough/15-pane.svg)
+
+*A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window. The shader of ph is not in it.*
+
+- **Right:** it says that the view in the pane comes later, and exits with 2.
+- **Broken:** it hangs or leaves the terminal in a strange state.
