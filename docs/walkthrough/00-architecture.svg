@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1034" height="494" viewBox="0 0 1034 494"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="1032" height="492" rx="10" fill="#12081c" stroke="url(#glow)"/><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L7 4L1 7" fill="none" stroke="#00b0ff"/></marker>
+<g font-family="Menlo, Consolas, monospace" font-size="12">
+<rect x="638" y="20" width="376" height="74" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="650" y="44" font-size="15" fill="#ff5e87">mac.rs</text>
+<text x="650" y="66" fill="#e6e6e6">Core Text: fonts, glyphs and widths. ImageIO</text>
+<text x="650" y="85" fill="#e6e6e6">and Core Foundation. The only unsafe file.</text>
+<rect x="20" y="130" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="32" y="154" font-size="15" fill="#ff5e87">a page</text>
+<text x="32" y="176" fill="#e6e6e6">a file, an address</text>
+<text x="32" y="195" fill="#e6e6e6">or standard input</text>
+<rect x="226" y="130" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="238" y="154" font-size="15" fill="#ff5e87">load.rs</text>
+<text x="238" y="176" fill="#e6e6e6">bytes to text,</text>
+<text x="238" y="195" fill="#e6e6e6">curl for the web</text>
+<rect x="432" y="130" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="444" y="154" font-size="15" fill="#ff5e87">parse/</text>
+<text x="444" y="176" fill="#e6e6e6">HTML to a tree</text>
+<rect x="638" y="130" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="650" y="154" font-size="15" fill="#ff5e87">style/</text>
+<text x="650" y="176" fill="#e6e6e6">CSS to one style</text>
+<text x="650" y="195" fill="#e6e6e6">for each element</text>
+<rect x="844" y="130" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="856" y="154" font-size="15" fill="#ff5e87">layout/, text/</text>
+<text x="856" y="176" fill="#e6e6e6">boxes and lines, the</text>
+<text x="856" y="195" fill="#e6e6e6">whole page each time</text>
+<path d="M192 170H223" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M398 170H429" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M604 170H635" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M810 170H841" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M723 95V127" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M929 95V127" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M517 211V236Q517 244 525 244H921Q929 244 929 236V211M723 211V244" fill="none" stroke="#00b0ff" stroke-width="1.5"/>
+<text x="532" y="236" fill="#969696">tree</text><text x="731" y="236" fill="#969696">styles</text><text x="937" y="236" fill="#969696">boxes</text>
+<path d="M517 244V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M723 244V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M929 244V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" />
+<path d="M517 244H216Q208 244 208 252V277" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-end="url(#tip)" stroke-dasharray="5 5"/>
+<rect x="20" y="280" width="376" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" stroke-dasharray="5 5"/>
+<text x="32" y="304" font-size="15" fill="#ff5e87">not built</text>
+<text x="32" y="326" fill="#e6e6e6">paint: boxes to pixels</text>
+<text x="32" y="345" fill="#e6e6e6">pane: the page in ph, keys, search, links</text>
+<rect x="432" y="280" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="444" y="304" font-size="15" fill="#ff5e87">serve</text>
+<text x="444" y="326" fill="#e6e6e6">one line of JSON in,</text>
+<text x="444" y="345" fill="#e6e6e6">one line out</text>
+<rect x="638" y="280" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="650" y="304" font-size="15" fill="#ff5e87">text</text>
+<text x="650" y="326" fill="#e6e6e6">words in reading</text>
+<text x="650" y="345" fill="#e6e6e6">order</text>
+<rect x="844" y="280" width="170" height="80" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="856" y="304" font-size="15" fill="#ff5e87">boxes</text>
+<text x="856" y="326" fill="#e6e6e6">JSON: place and size</text>
+<text x="856" y="345" fill="#e6e6e6">of each match</text>
+<path d="M517 363V397" fill="none" stroke="#00b0ff" stroke-width="1.5" marker-start="url(#tip)"  marker-end="url(#tip)"/>
+<rect x="20" y="400" width="994" height="74" rx="8" fill="#a870ff" fill-opacity=".09" stroke="#a870ff" />
+<text x="32" y="424" font-size="15" fill="#ff5e87">suite/, Python, not part of the program</text>
+<text x="32" y="446" fill="#e6e6e6">Asks serve and judges the answers against published tests and against Chromium, run live.</text>
+<text x="32" y="465" fill="#e6e6e6">Its lists of what passes are in suite/passed, its data and browsers in tmp/.</text>
+</g></svg>

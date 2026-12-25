@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Table</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px }
+  table { border-collapse: collapse; width: 100% }
+  caption { text-align: left; font-weight: bold; padding-bottom: 8px }
+  th, td { border: 1px solid #999; padding: 6px 10px; vertical-align: top; text-align: left }
+  td.number { text-align: right }
+</style>
+<table>
+  <caption>Runs of one week</caption>
+  <tr><th rowspan="2">Project</th><th colspan="2">Checks</th><th rowspan="2">What happened</th></tr>
+  <tr><th>Right</th><th>Wrong</th></tr>
+  <tr><td>reader</td><td class="number">1,204</td><td class="number">3</td><td>Quoted values that end with a line break are cut off. The column takes the room that the numbers leave.</td></tr>
+  <tr><td>writer</td><td class="number">87</td><td class="number">0</td><td>Nothing.</td></tr>
+  <tr><td colspan="3">All together</td><td>One project needs a look.</td></tr>
+</table>

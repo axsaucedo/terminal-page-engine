@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="875" height="321" viewBox="0 0 875 321"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="873" height="319" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="29" textLength="640.7" fill="#e6e6e6">target/release/page-engine docs/walkthrough/pages/cards.html; echo &quot;exit $?&quot;</text>
+<text x="16.0" y="46" textLength="101.2" fill="#ff5c6c">page-engine:</text>
+<text x="125.6" y="46" textLength="564.8" fill="#e6e6e6">the view in the pane comes later. Until then: page-engine text PAGE</text>
+<text x="16.0" y="63" textLength="50.6" fill="#e6e6e6">exit 2</text>
+<text x="16.0" y="80" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="80" textLength="278.2" fill="#e6e6e6">target/release/page-engine --help</text>
+<text x="16.0" y="97" textLength="303.5" fill="#e6e6e6">usage: page-engine COMMAND [OPTIONS]</text>
+<text x="32.9" y="131" textLength="8.4" fill="#a870ff">P</text>
+<text x="41.3" y="131" textLength="8.4" fill="#9f73ff">A</text>
+<text x="49.7" y="131" textLength="8.4" fill="#9677ff">G</text>
+<text x="58.1" y="131" textLength="8.4" fill="#8d7aff">E</text>
+<text x="218.3" y="131" textLength="598.5" fill="#e6e6e6">open a page in the pane, or print its text if the output is no terminal</text>
+<text x="32.9" y="148" textLength="8.4" fill="#a870ff">t</text>
+<text x="41.3" y="148" textLength="8.4" fill="#9f73ff">e</text>
+<text x="49.7" y="148" textLength="8.4" fill="#9677ff">x</text>
+<text x="58.1" y="148" textLength="8.4" fill="#8d7aff">t</text>
+<text x="75.0" y="148" textLength="8.4" fill="#7b81ff">P</text>
+<text x="83.4" y="148" textLength="8.4" fill="#7285ff">A</text>
+<text x="91.9" y="148" textLength="8.4" fill="#6988ff">G</text>
+<text x="100.3" y="148" textLength="8.4" fill="#608bff">E</text>
+<text x="218.3" y="148" textLength="202.3" fill="#e6e6e6">print the text of a page</text>
+<text x="32.9" y="165" textLength="8.4" fill="#a870ff">b</text>
+<text x="41.3" y="165" textLength="8.4" fill="#9f73ff">o</text>
+<text x="49.7" y="165" textLength="8.4" fill="#9677ff">x</text>
+<text x="58.1" y="165" textLength="8.4" fill="#8d7aff">e</text>
+<text x="66.6" y="165" textLength="8.4" fill="#847eff">s</text>
+<text x="83.4" y="165" textLength="8.4" fill="#7285ff">P</text>
+<text x="91.9" y="165" textLength="8.4" fill="#6988ff">A</text>
+<text x="100.3" y="165" textLength="8.4" fill="#608bff">G</text>
+<text x="108.7" y="165" textLength="8.4" fill="#578fff">E</text>
+<text x="125.6" y="165" textLength="8.4" fill="#4596ff">S</text>
+<text x="134.0" y="165" textLength="8.4" fill="#3c99ff">E</text>
+<text x="142.4" y="165" textLength="8.4" fill="#339dff">L</text>
+<text x="150.9" y="165" textLength="8.4" fill="#2aa0ff">E</text>
+<text x="159.3" y="165" textLength="8.4" fill="#21a3ff">C</text>
+<text x="167.7" y="165" textLength="8.4" fill="#18a7ff">T</text>
+<text x="176.2" y="165" textLength="8.4" fill="#0faaff">O</text>
+<text x="184.6" y="165" textLength="8.4" fill="#06aeff">R</text>
+<text x="218.3" y="165" textLength="387.8" fill="#e6e6e6">print position and size of every match as JSON</text>
+<text x="32.9" y="182" textLength="8.4" fill="#a870ff">s</text>
+<text x="41.3" y="182" textLength="8.4" fill="#9f73ff">e</text>
+<text x="49.7" y="182" textLength="8.4" fill="#9677ff">r</text>
+<text x="58.1" y="182" textLength="8.4" fill="#8d7aff">v</text>
+<text x="66.6" y="182" textLength="8.4" fill="#847eff">e</text>
+<text x="83.4" y="182" textLength="8.4" fill="#7285ff">R</text>
+<text x="91.9" y="182" textLength="8.4" fill="#6988ff">O</text>
+<text x="100.3" y="182" textLength="8.4" fill="#608bff">O</text>
+<text x="108.7" y="182" textLength="8.4" fill="#578fff">T</text>
+<text x="218.3" y="182" textLength="320.3" fill="#e6e6e6">answer requests, one line of JSON each</text>
+<text x="32.9" y="216" textLength="691.3" fill="#e6e6e6">PAGE is a file, an http, https or file address, or - for HTML from standard input.</text>
+<text x="32.9" y="250" textLength="8.4" fill="#a870ff">-</text>
+<text x="41.3" y="250" textLength="8.4" fill="#9f73ff">-</text>
+<text x="49.7" y="250" textLength="8.4" fill="#9677ff">w</text>
+<text x="58.1" y="250" textLength="8.4" fill="#8d7aff">i</text>
+<text x="66.6" y="250" textLength="8.4" fill="#847eff">d</text>
+<text x="75.0" y="250" textLength="8.4" fill="#7b81ff">t</text>
+<text x="83.4" y="250" textLength="8.4" fill="#7285ff">h</text>
+<text x="100.3" y="250" textLength="8.4" fill="#608bff">N</text>
+<text x="218.3" y="250" textLength="421.5" fill="#e6e6e6">the width of the page in pixels, 1000 if not given</text>
+<text x="32.9" y="267" textLength="8.4" fill="#a870ff">-</text>
+<text x="41.3" y="267" textLength="8.4" fill="#9f73ff">-</text>
+<text x="49.7" y="267" textLength="8.4" fill="#9677ff">h</text>
+<text x="58.1" y="267" textLength="8.4" fill="#8d7aff">e</text>
+<text x="66.6" y="267" textLength="8.4" fill="#847eff">i</text>
+<text x="75.0" y="267" textLength="8.4" fill="#7b81ff">g</text>
+<text x="83.4" y="267" textLength="8.4" fill="#7285ff">h</text>
+<text x="91.9" y="267" textLength="8.4" fill="#6988ff">t</text>
+<text x="108.7" y="267" textLength="8.4" fill="#578fff">N</text>
+<text x="218.3" y="267" textLength="438.4" fill="#e6e6e6">the height of the window in pixels, 800 if not given</text>
+<text x="32.9" y="284" textLength="8.4" fill="#a870ff">-</text>
+<text x="41.3" y="284" textLength="8.4" fill="#9f73ff">-</text>
+<text x="218.3" y="284" textLength="210.8" fill="#e6e6e6">what follows is no option</text>
+<text x="32.9" y="301" textLength="143.3" fill="#e6e6e6">--help, --version</text></g></svg>

@@ -1,0 +1,21 @@
+<!doctype html>
+<title>Form</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px }
+  fieldset { margin-bottom: 12px }
+  textarea { width: 100%; box-sizing: border-box }
+</style>
+<form>
+  <fieldset><legend>Who</legend>
+    <label>Name <input value="Ada"></label>
+    <label>Day <input type="number" value="3" style="width: 60px"></label>
+    <select><option>Morning<option>A longer afternoon</select>
+  </fieldset>
+  <fieldset><legend>What</legend>
+    <label><input type="checkbox" checked> Read</label>
+    <label><input type="radio" checked> Fast</label>
+    <label><input type="radio"> Careful</label>
+    <p><textarea rows="3">Some words</textarea></p>
+  </fieldset>
+  <button>Send</button> <input type="submit" value="Send later"> <progress value="0.4"></progress>
+</form>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="959" height="372" viewBox="0 0 959 372"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="957" height="370" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="29" textLength="674.4" fill="#e6e6e6">printf &#x27;&lt;h1&gt;Hi&lt;/h1&gt;&lt;p&gt;one&lt;p&gt;two &lt;b&gt;bold&lt;/b&gt;&#x27; | target/release/page-engine text -</text>
+<text x="16.0" y="46" textLength="16.9" fill="#e6e6e6">Hi</text>
+<text x="16.0" y="80" textLength="25.3" fill="#e6e6e6">one</text>
+<text x="16.0" y="114" textLength="67.4" fill="#e6e6e6">two bold</text>
+<text x="16.0" y="131" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="131" textLength="699.7" fill="#e6e6e6">printf &#x27;&lt;h1&gt;Hi&lt;/h1&gt;&lt;p&gt;one&lt;p&gt;two &lt;b&gt;bold&lt;/b&gt;&#x27; | target/release/page-engine boxes - p</text>
+<text x="16.0" y="148" textLength="8.4" fill="#e6e6e6">[</text>
+<text x="16.0" y="165" textLength="927.3" fill="#e6e6e6">{&quot;tag&quot;: &quot;p&quot;, &quot;id&quot;: &quot;&quot;, &quot;class&quot;: &quot;&quot;, &quot;text&quot;: &quot;one&quot;, &quot;box&quot;: {&quot;x&quot;: 8, &quot;y&quot;: 66.4375, &quot;width&quot;: 984, &quot;height&quot;: 18}},</text>
+<text x="16.0" y="182" textLength="927.3" fill="#e6e6e6">{&quot;tag&quot;: &quot;p&quot;, &quot;id&quot;: &quot;&quot;, &quot;class&quot;: &quot;&quot;, &quot;text&quot;: &quot;two bold&quot;, &quot;box&quot;: {&quot;x&quot;: 8, &quot;y&quot;: 100.4375, &quot;width&quot;: 984, &quot;height&quot;:</text>
+<text x="24.4" y="199" textLength="33.7" fill="#e6e6e6">18}}</text>
+<text x="16.0" y="216" textLength="8.4" fill="#e6e6e6">]</text>
+<text x="16.0" y="233" textLength="8.4" fill="#a870ff">$</text>
+<text x="32.9" y="233" textLength="556.4" fill="#e6e6e6">target/release/page-engine docs/walkthrough/pages/table.html | cat</text>
+<text x="16.0" y="250" textLength="134.9" fill="#e6e6e6">Runs of one week</text>
+<text x="16.0" y="267" textLength="118.0" fill="#e6e6e6">Project Checks</text>
+<text x="150.9" y="267" textLength="109.6" fill="#e6e6e6">What happened</text>
+<text x="16.0" y="284" textLength="42.1" fill="#e6e6e6">Right</text>
+<text x="83.4" y="284" textLength="42.1" fill="#e6e6e6">Wrong</text>
+<text x="16.0" y="301" textLength="50.6" fill="#e6e6e6">reader</text>
+<text x="83.4" y="301" textLength="42.1" fill="#e6e6e6">1,204</text>
+<text x="150.9" y="301" textLength="8.4" fill="#e6e6e6">3</text>
+<text x="218.3" y="301" textLength="725.0" fill="#e6e6e6">Quoted values that end with a line break are cut off. The column takes the room that t</text>
+<text x="16.0" y="318" textLength="143.3" fill="#e6e6e6">he numbers leave.</text>
+<text x="16.0" y="335" textLength="50.6" fill="#e6e6e6">writer</text>
+<text x="83.4" y="335" textLength="16.9" fill="#e6e6e6">87</text>
+<text x="150.9" y="335" textLength="8.4" fill="#e6e6e6">0</text>
+<text x="218.3" y="335" textLength="67.4" fill="#e6e6e6">Nothing.</text>
+<text x="16.0" y="352" textLength="101.2" fill="#e6e6e6">All together</text>
+<text x="150.9" y="352" textLength="210.8" fill="#e6e6e6">One project needs a look.</text></g></svg>
