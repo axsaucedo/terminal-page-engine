@@ -824,7 +824,7 @@ impl<'a> Work<'a> {
     ) -> f32 {
         let style = self.style(item.id);
         let sizes = asked(style).turned(item.is_across);
-        let [size, least, _] = if is_inline { sizes.inline } else { sizes.block };
+        let [size, least, most] = if is_inline { sizes.inline } else { sizes.block };
         if !is_of_area(size) {
             return self.asked_in(grid, item, is_inline, other, false);
         }
@@ -851,7 +851,14 @@ impl<'a> Work<'a> {
         let scrolled = self.boxes.boxes[item.id].scrolled.turned(item.is_across);
         let is_scrolled = scrolls(style) && if is_inline { scrolled.inline } else { scrolled.block };
         let has_auto = tracks.iter().any(|track| track.least == Least::Auto);
-        if is_scrolled || !has_auto || tracks.len() > 1 && tracks.iter().any(|track| track.share().is_some()) {
+        // A picture that is a part of its area can shrink to nothing.
+        let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent | Size::Stretch);
+        let shrinks = matches!(self.boxes.boxes[item.id].kind, Kind::Replaced(_)) && (is_part(size) || is_part(most));
+        if is_scrolled
+            || is_inline && shrinks
+            || !has_auto
+            || tracks.len() > 1 && tracks.iter().any(|track| track.share().is_some())
+        {
             return nothing;
         }
         // Tracks that cannot grow over a length hold back what the content asks for.
