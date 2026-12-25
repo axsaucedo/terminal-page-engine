@@ -22,10 +22,14 @@ openbsd-ls boxes
 openbsd-ls lines
 postgres-select boxes
 postgres-select lines
+python-json boxes
+python-json lines
 redis-set boxes
 redis-set lines
 report-plain boxes
 report-plain lines
+report-review boxes
+report-review lines
 report-tests boxes
 report-tests lines
 rfc8259 boxes

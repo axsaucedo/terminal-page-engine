@@ -36,6 +36,7 @@ postgres-select order
 postgres-select place
 python-json null
 python-json order
+python-json place
 redis-set null
 redis-set order
 redis-set place
@@ -44,6 +45,7 @@ report-plain order
 report-plain place
 report-review null
 report-review order
+report-review place
 report-tests null
 report-tests order
 report-tests place
