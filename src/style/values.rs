@@ -394,7 +394,8 @@ impl Math<'_, '_> {
             _ => None,
         };
         if op == Some(Op::Round) {
-            let ways = [("nearest", Op::Round), ("up", Op::RoundUp), ("down", Op::RoundDown), ("to-zero", Op::RoundToZero)];
+            let ways =
+                [("nearest", Op::Round), ("up", Op::RoundUp), ("down", Op::RoundDown), ("to-zero", Op::RoundToZero)];
             if let Some((_, way)) = ways.iter().find(|(word, _)| c.keyword(word)) {
                 op = Some(*way);
                 c.eat(&Token::Comma).then_some(())?;
@@ -988,10 +989,22 @@ impl Color {
             return;
         }
         let name = SPACES.iter().find(|(_, space)| *space == self.space).map_or("", |(name, _)| name);
-        let is_function = !matches!(self.space, Space::Srgb | Space::SrgbLinear | Space::DisplayP3 | Space::DisplayP3Linear
-            | Space::A98 | Space::ProPhoto | Space::Rec2020 | Space::XyzD50 | Space::XyzD65);
+        let is_function = !matches!(
+            self.space,
+            Space::Srgb
+                | Space::SrgbLinear
+                | Space::DisplayP3
+                | Space::DisplayP3Linear
+                | Space::A98
+                | Space::ProPhoto
+                | Space::Rec2020
+                | Space::XyzD50
+                | Space::XyzD65
+        );
         let _ = if is_function { write!(out, "{name}(") } else { write!(out, "color({name} ") };
-        let percent = |i: usize| if matches!(self.space, Space::Hsl | Space::Hwb) && i > 0 && part(i) != "none" { "%" } else { "" };
+        let percent = |i: usize| {
+            if matches!(self.space, Space::Hsl | Space::Hwb) && i > 0 && part(i) != "none" { "%" } else { "" }
+        };
         let _ = write!(out, "{} {}{} {}{}", part(0), part(1), percent(1), part(2), percent(2));
         if self.alpha != 1.0 || self.missing & 8 != 0 {
             let _ = write!(out, " / {}", part(3));
@@ -1002,7 +1015,11 @@ impl Color {
     /// The nearest whole numbers, in the form of the old notations.
     fn to_old(self) -> Color {
         let color = self.to(Space::Rgb);
-        Color { parts: color.parts.map(|part| ((part as f64 + 1e-4).clamp(0.0, 255.0) + 0.5).floor().min(255.0) as f32), missing: 0, ..color }
+        Color {
+            parts: color.parts.map(|part| ((part as f64 + 1e-4).clamp(0.0, 255.0) + 0.5).floor().min(255.0) as f32),
+            missing: 0,
+            ..color
+        }
     }
 }
 
@@ -1036,13 +1053,24 @@ pub fn named(name: &str, is_dark: bool) -> Option<Color> {
         words.find(|word| *word == name).and_then(|_| words.next()).map(str::to_string)
     };
     let system = SYSTEM.iter().find(|(names, ..)| names.split(' ').any(|word| word == name));
-    system.map(|(_, light, dark)| if is_dark { dark } else { light }).and_then(|text| hex(text)).or_else(|| hex(&find(NAMED)?))
+    system
+        .map(|(_, light, dark)| if is_dark { dark } else { light })
+        .and_then(|text| hex(text))
+        .or_else(|| hex(&find(NAMED)?))
 }
 
 /// The colours of the system by name, light and dark, measured from Chromium's computed values.
 const SYSTEM: &[(&str, &str, &str)] = &[
-    ("canvas activecaption appworkspace background inactivecaption infobackground menu scrollbar window", "ffffff", "121212"),
-    ("canvastext activeborder buttonborder buttontext captiontext fieldtext inactiveborder infotext menutext threeddarkshadow threedhighlight threedlightshadow threedshadow windowframe windowtext", "000000", "ffffff"),
+    (
+        "canvas activecaption appworkspace background inactivecaption infobackground menu scrollbar window",
+        "ffffff",
+        "121212",
+    ),
+    (
+        "canvastext activeborder buttonborder buttontext captiontext fieldtext inactiveborder infotext menutext threeddarkshadow threedhighlight threedlightshadow threedshadow windowframe windowtext",
+        "000000",
+        "ffffff",
+    ),
     ("linktext -webkit-link", "0000ee", "9e9eff"),
     ("visitedtext", "551a8b", "d0adf0"),
     ("activetext", "ff0000", "ff0000"),
@@ -1090,10 +1118,13 @@ pub fn old_color(text: &str) -> Option<Color> {
     if !is_system && let Some(color) = named(text, false) {
         return Some(color);
     }
-    if text.len() == 4 && let Some(color) = text.strip_prefix('#').and_then(hex) {
+    if text.len() == 4
+        && let Some(color) = text.strip_prefix('#').and_then(hex)
+    {
         return Some(color);
     }
-    let mut digits: Vec<char> = text.chars().flat_map(|c| if c as u32 > 0xFFFF { vec!['0', '0'] } else { vec![c] }).take(128).collect();
+    let mut digits: Vec<char> =
+        text.chars().flat_map(|c| if c as u32 > 0xFFFF { vec!['0', '0'] } else { vec![c] }).take(128).collect();
     if digits.first() == Some(&'#') {
         digits.remove(0);
     }
@@ -1129,9 +1160,12 @@ impl Context<'_> {
                 if name.eq_ignore_ascii_case("currentcolor") {
                     return Some(self.color);
                 }
-                named(name, self.is_dark).or_else(|| if self.quirks { hex(name).filter(|_| matches!(name.len(), 3 | 6)) } else { None })
+                named(name, self.is_dark)
+                    .or_else(|| if self.quirks { hex(name).filter(|_| matches!(name.len(), 3 | 6)) } else { None })
             }
-            token @ (Token::Number(number) | Token::Dimension(number, _)) if self.quirks && number.is_integer && !number.has_sign => {
+            token @ (Token::Number(number) | Token::Dimension(number, _))
+                if self.quirks && number.is_integer && !number.has_sign =>
+            {
                 c.next();
                 let text = format!("{:0>6}", token.to_string());
                 hex(if text.len() == 6 { &text } else { "" })
@@ -1157,7 +1191,11 @@ impl Context<'_> {
             "contrast-color" => {
                 let [r, g, b, _] = self.color(c)?.to_screen().map(|part| curve(Space::Srgb, part as f64, true));
                 let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                return Some(if 1.05 / (light + 0.05) > (light + 0.05) / 0.05 { Color::rgba(255, 255, 255, 1.0) } else { Color::BLACK });
+                return Some(if 1.05 / (light + 0.05) > (light + 0.05) / 0.05 {
+                    Color::rgba(255, 255, 255, 1.0)
+                } else {
+                    Color::BLACK
+                });
             }
             _ => {}
         }
@@ -1181,7 +1219,14 @@ impl Context<'_> {
         let new_space = if from.is_some() && is_srgb(space) { Space::Srgb } else { space };
         let base = from.map(|from| from.to(space));
         let names: [&str; 3] = match space {
-            Space::Rgb | Space::Srgb | Space::SrgbLinear | Space::DisplayP3 | Space::DisplayP3Linear | Space::A98 | Space::ProPhoto | Space::Rec2020 => ["r", "g", "b"],
+            Space::Rgb
+            | Space::Srgb
+            | Space::SrgbLinear
+            | Space::DisplayP3
+            | Space::DisplayP3Linear
+            | Space::A98
+            | Space::ProPhoto
+            | Space::Rec2020 => ["r", "g", "b"],
             Space::XyzD50 | Space::XyzD65 => ["x", "y", "z"],
             Space::Lab | Space::Oklab => ["l", "a", "b"],
             Space::Lch | Space::Oklch => ["l", "c", "h"],
@@ -1189,7 +1234,9 @@ impl Context<'_> {
             Space::Hwb => ["h", "w", "b"],
         };
         let parts: Vec<(&str, f64)> = match &base {
-            Some(base) => (0..3).map(|i| (names[i], base.parts[i] as f64)).chain([("alpha", base.alpha as f64)]).collect(),
+            Some(base) => {
+                (0..3).map(|i| (names[i], base.parts[i] as f64)).chain([("alpha", base.alpha as f64)]).collect()
+            }
             None => Vec::new(),
         };
         let context = Context { parts: &parts, is_own: Cell::new(false), color: self.color, ..*self };
@@ -1229,7 +1276,12 @@ impl Context<'_> {
                 context.number(c)?
             };
         }
-        if has_commas && (missing != 0 || kinds[1] != kinds[2] || (space == Space::Rgb && kinds[0] != kinds[1]) || (space == Space::Hsl && !kinds[1])) {
+        if has_commas
+            && (missing != 0
+                || kinds[1] != kinds[2]
+                || (space == Space::Rgb && kinds[0] != kinds[1])
+                || (space == Space::Hsl && !kinds[1]))
+        {
             return None;
         }
         let mut alpha = base.map_or(1.0, |base| base.alpha as f64);
@@ -1243,7 +1295,9 @@ impl Context<'_> {
         let clean = |value: f64| if value.is_nan() { 0.0 } else { value.clamp(-1e9, 1e9) };
         values = values.map(clean);
         match space {
-            Space::Hsl | Space::Hwb if from.is_none() => (values[1], values[2]) = (values[1].clamp(0.0, 100.0), values[2].clamp(0.0, 100.0)),
+            Space::Hsl | Space::Hwb if from.is_none() => {
+                (values[1], values[2]) = (values[1].clamp(0.0, 100.0), values[2].clamp(0.0, 100.0))
+            }
             Space::Hsl => values[1] = values[1].max(0.0),
             Space::Lab | Space::Lch => values[0] = values[0].clamp(0.0, 100.0),
             Space::Oklab | Space::Oklch => values[0] = values[0].clamp(0.0, 1.0),
@@ -1273,7 +1327,8 @@ impl Context<'_> {
             let word = c.ident()?;
             space = SPACES.iter().find(|(name, _)| word.eq_ignore_ascii_case(name))?.1;
             if hue_of(space).is_some()
-                && let Some(found) = ["shorter", "longer", "increasing", "decreasing"].into_iter().find(|way| c.keyword(way))
+                && let Some(found) =
+                    ["shorter", "longer", "increasing", "decreasing"].into_iter().find(|way| c.keyword(way))
             {
                 way = found;
                 c.keyword("hue").then_some(())?;
@@ -1333,7 +1388,11 @@ impl Context<'_> {
             if hue == Some(i) {
                 return mix(a.parts[i], b.parts[i]).rem_euclid(360.0);
             }
-            if alpha == 0.0 { mix(a.parts[i], b.parts[i]) } else { mix(a.parts[i] * a.alpha, b.parts[i] * b.alpha) / alpha }
+            if alpha == 0.0 {
+                mix(a.parts[i], b.parts[i])
+            } else {
+                mix(a.parts[i] * a.alpha, b.parts[i] * b.alpha) / alpha
+            }
         });
         let color = Color { space, parts, alpha: alpha * fade as f32, missing: a.missing & b.missing };
         Some(if is_srgb(space) { color.to(Space::Srgb) } else { color })

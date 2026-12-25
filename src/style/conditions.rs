@@ -61,7 +61,8 @@ fn query(mut c: Cursor, x: &Context) -> Option<bool> {
     if !c.is_done() {
         c.keyword("and").then_some(())?;
         // Behind a type no "or" can stand.
-        let has_or = c.tokens.iter().any(|token| matches!(token, Token::Ident(word) if word.eq_ignore_ascii_case("or")));
+        let has_or =
+            c.tokens.iter().any(|token| matches!(token, Token::Ident(word) if word.eq_ignore_ascii_case("or")));
         let rest = condition(&mut c, &|c| media_part(c, x)).filter(|_| !has_or)?;
         answer = match (answer, rest) {
             (Some(false), _) | (_, Some(false)) => Some(false),
@@ -77,7 +78,9 @@ fn media_part(c: &mut Cursor, x: &Context) -> Option<Answer> {
     if !name.is_empty() {
         return Some(None);
     }
-    if matches!(inside.peek(), Some(Token::Open('('))) || matches!(inside.peek(), Some(Token::Ident(word)) if word.eq_ignore_ascii_case("not")) {
+    if matches!(inside.peek(), Some(Token::Open('(')))
+        || matches!(inside.peek(), Some(Token::Ident(word)) if word.eq_ignore_ascii_case("not"))
+    {
         return condition(&mut inside, &|c| media_part(c, x));
     }
     Some(feature(inside, x))
@@ -119,7 +122,10 @@ fn screen(name: &str, x: &Context) -> Option<Is> {
         "overflow-inline" => Is::Word("scroll", "none scroll"),
         "color-gamut" => Is::Word("srgb", "srgb p3 rec2020"),
         "dynamic-range" | "video-dynamic-range" => Is::Word("standard", "standard high"),
-        "display-mode" => Is::Word("browser", "browser fullscreen standalone minimal-ui window-controls-overlay picture-in-picture tabbed borderless"),
+        "display-mode" => Is::Word(
+            "browser",
+            "browser fullscreen standalone minimal-ui window-controls-overlay picture-in-picture tabbed borderless",
+        ),
         "device-posture" => Is::Word("continuous", "continuous folded"),
         _ => return None,
     })
@@ -145,7 +151,9 @@ fn feature(mut c: Cursor, x: &Context) -> Answer {
         let name = name.to_ascii_lowercase();
         if c.is_done() {
             return Some(match screen(&name, x)? {
-                Is::Px(value) | Is::Ratio(value) | Is::Dppx(value) | Is::Integer(value) | Is::Number(value) => value != 0.0,
+                Is::Px(value) | Is::Ratio(value) | Is::Dppx(value) | Is::Integer(value) | Is::Number(value) => {
+                    value != 0.0
+                }
                 Is::Word(word, _) => !matches!(word, "none" | "no-preference"),
             });
         }
@@ -241,11 +249,26 @@ impl Support<'_, '_> {
             }
             "font-format" => {
                 let known = ["opentype", "truetype", "woff", "woff2", "collection"];
-                Some(Some(inside.ident().is_some_and(|name| known.iter().any(|known| name.eq_ignore_ascii_case(known))) && inside.is_done()))
+                Some(Some(
+                    inside.ident().is_some_and(|name| known.iter().any(|known| name.eq_ignore_ascii_case(known)))
+                        && inside.is_done(),
+                ))
             }
             "font-tech" => {
-                let known = ["features-opentype", "features-aat", "variations", "color-colrv0", "color-colrv1", "color-sbix", "color-cbdt", "palettes"];
-                Some(Some(inside.ident().is_some_and(|name| known.iter().any(|known| name.eq_ignore_ascii_case(known))) && inside.is_done()))
+                let known = [
+                    "features-opentype",
+                    "features-aat",
+                    "variations",
+                    "color-colrv0",
+                    "color-colrv1",
+                    "color-sbix",
+                    "color-cbdt",
+                    "palettes",
+                ];
+                Some(Some(
+                    inside.ident().is_some_and(|name| known.iter().any(|known| name.eq_ignore_ascii_case(known)))
+                        && inside.is_done(),
+                ))
             }
             _ => Some(Some(false)),
         }
@@ -300,9 +323,14 @@ fn is_known_elsewhere(name: &str, value: &[Token], x: &Context) -> bool {
         }
         [Token::Function(name), ..] => {
             let name = name.to_ascii_lowercase();
-            takes(&format!("{name}()")) || (matches!(name.as_str(), "calc" | "min" | "max" | "clamp") && takes("<length>"))
+            takes(&format!("{name}()"))
+                || (matches!(name.as_str(), "calc" | "min" | "max" | "clamp") && takes("<length>"))
         }
-        [Token::Number(number)] => takes("<number>") || (number.value == 0.0 && (takes("<length>") || takes("<zero>"))) || (number.is_integer && takes("<integer>")),
+        [Token::Number(number)] => {
+            takes("<number>")
+                || (number.value == 0.0 && (takes("<length>") || takes("<zero>")))
+                || (number.is_integer && takes("<integer>"))
+        }
         [Token::Dimension(_, unit)] => match unit.to_ascii_lowercase().as_str() {
             "s" | "ms" => takes("<time>"),
             "deg" | "rad" | "turn" | "grad" => takes("<angle>"),

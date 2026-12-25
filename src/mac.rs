@@ -44,9 +44,21 @@ unsafe extern "C" {
     fn CTFontGetDescent(font: Ref) -> f64;
     fn CTFontGetLeading(font: Ref) -> f64;
     fn CTFontGetGlyphsForCharacters(font: Ref, units: *const u16, glyphs: *mut u16, count: isize) -> bool;
-    fn CTFontGetAdvancesForGlyphs(font: Ref, way: u32, glyphs: *const u16, advances: *mut [f64; 2], count: isize) -> f64;
+    fn CTFontGetAdvancesForGlyphs(
+        font: Ref,
+        way: u32,
+        glyphs: *const u16,
+        advances: *mut [f64; 2],
+        count: isize,
+    ) -> f64;
     fn CTFontGetCapHeight(font: Ref) -> f64;
-    fn CTFontGetBoundingRectsForGlyphs(font: Ref, way: u32, glyphs: *const u16, boxes: *mut CGRect, count: isize) -> CGRect;
+    fn CTFontGetBoundingRectsForGlyphs(
+        font: Ref,
+        way: u32,
+        glyphs: *const u16,
+        boxes: *mut CGRect,
+        count: isize,
+    ) -> CGRect;
 }
 
 /// Owns one reference and gives it back at the end.
@@ -90,14 +102,16 @@ pub fn face(name: &str, size: f64, is_bold: bool, is_italic: bool) -> Option<Fac
             let wanted = string(name)?;
             let font = own(CTFontCreateWithName(wanted.0, size, null()))?;
             let names = [CTFontCopyFamilyName(font.0), CTFontCopyFullName(font.0), CTFontCopyPostScriptName(font.0)];
-            let is_wanted = |found: Option<Owned>| found.is_some_and(|found| CFStringCompare(found.0, wanted.0, 1) == 0);
+            let is_wanted =
+                |found: Option<Owned>| found.is_some_and(|found| CFStringCompare(found.0, wanted.0, 1) == 0);
             if !names.map(own).into_iter().any(is_wanted) {
                 return None;
             }
             font
         };
         let traits = is_italic as u32 | (is_bold as u32) << 1;
-        let styled = if traits == 0 { None } else { own(CTFontCreateCopyWithSymbolicTraits(font.0, size, null(), traits, 3)) };
+        let styled =
+            if traits == 0 { None } else { own(CTFontCreateCopyWithSymbolicTraits(font.0, size, null(), traits, 3)) };
         let font = styled.unwrap_or(font);
         // Small letters are as high as the x is drawn, which is not always what the font says. Chromium measures it too.
         let (mut glyphs, mut advances, mut boxes) = ([0; 2], [[0.0; 2]; 2], [CGRect::default(); 2]);

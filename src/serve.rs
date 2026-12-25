@@ -124,8 +124,26 @@ fn url(input: &str, request: &Json) -> Json {
 /// The computed style of every element, in the order of the page. "properties" names others than the usual twenty.
 fn styles(request: &Json, root: &Path) -> Result<Json, String> {
     const USUAL: [&str; 20] = [
-        "display", "position", "float", "clear", "visibility", "boxSizing", "overflowX", "whiteSpace", "color", "backgroundColor", "fontFamily",
-        "fontSize", "fontWeight", "fontStyle", "lineHeight", "textAlign", "textTransform", "textDecorationLine", "listStyleType", "borderTopWidth",
+        "display",
+        "position",
+        "float",
+        "clear",
+        "visibility",
+        "boxSizing",
+        "overflowX",
+        "whiteSpace",
+        "color",
+        "backgroundColor",
+        "fontFamily",
+        "fontSize",
+        "fontWeight",
+        "fontStyle",
+        "lineHeight",
+        "textAlign",
+        "textTransform",
+        "textDecorationLine",
+        "listStyleType",
+        "borderTopWidth",
     ];
     let name = request.get("page").and_then(Json::as_str).ok_or("the request has no page")?;
     let size = |name: &str, usual: u32| match request.get(name) {
@@ -141,7 +159,11 @@ fn styles(request: &Json, root: &Path) -> Result<Json, String> {
     page.root = Some(root);
     let styles = style::compute(&mut page, (size("width", 1000), size("height", 800)));
     // textAlign is text-align.
-    let css_name = |name: &str| name.chars().fold(String::new(), |out, c| if c.is_ascii_uppercase() { out + "-" + &c.to_ascii_lowercase().to_string() } else { out + &c.to_string() });
+    let css_name = |name: &str| {
+        name.chars().fold(String::new(), |out, c| {
+            if c.is_ascii_uppercase() { out + "-" + &c.to_ascii_lowercase().to_string() } else { out + &c.to_string() }
+        })
+    };
     let css_names: Vec<String> = asked.iter().map(|name| css_name(name)).collect();
     let mut out = Vec::new();
     for node in page.tree.descendants(DOCUMENT) {

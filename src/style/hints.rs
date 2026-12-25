@@ -15,7 +15,11 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
         svg(facts, node, &mut out);
         return out;
     }
-    if element.ns != Ns::Html || element.attrs.is_empty() && !matches!(element.name, n::TD | n::TH | n::TABLE | n::BDI) && !is_table_part(element.name) {
+    if element.ns != Ns::Html
+        || element.attrs.is_empty()
+            && !matches!(element.name, n::TD | n::TH | n::TABLE | n::BDI)
+            && !is_table_part(element.name)
+    {
         return out;
     }
     let get = |name: Name| tree.attr(node, name);
@@ -36,7 +40,11 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
         }
     }
     if let Some(hidden) = get(n::HIDDEN) {
-        if hidden.eq_ignore_ascii_case("until-found") { set("content-visibility", "hidden") } else { set("display", "none") }
+        if hidden.eq_ignore_ascii_case("until-found") {
+            set("content-visibility", "hidden")
+        } else {
+            set("display", "none")
+        }
     }
     let takes_size = matches!(name, n::IMG | n::IFRAME | n::EMBED | n::OBJECT | n::VIDEO | n::MARQUEE | n::TABLE)
         || (name == n::INPUT && get(n::TYPE).is_some_and(|kind| kind.eq_ignore_ascii_case("image")));
@@ -49,13 +57,19 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
         }
     }
     if matches!(name, n::IMG | n::VIDEO | n::CANVAS) || (name == n::INPUT && takes_size) {
-        let number = |attr: Name| get(attr).and_then(dimension_number).filter(|(_, is_percent)| !is_percent).map(|(number, _)| number);
+        let number = |attr: Name| {
+            get(attr).and_then(dimension_number).filter(|(_, is_percent)| !is_percent).map(|(number, _)| number)
+        };
         if let (Some(width), Some(height)) = (number(n::WIDTH), number(n::HEIGHT)) {
             set("aspect-ratio", &format!("auto {width} / {height}"));
         }
     }
-    if matches!(name, n::IMG | n::IFRAME | n::EMBED | n::OBJECT | n::VIDEO | n::MARQUEE) || (name == n::INPUT && takes_size) {
-        for (attr, sides) in [(n::HSPACE, ["margin-left", "margin-right"]), (n::VSPACE, ["margin-top", "margin-bottom"])] {
+    if matches!(name, n::IMG | n::IFRAME | n::EMBED | n::OBJECT | n::VIDEO | n::MARQUEE)
+        || (name == n::INPUT && takes_size)
+    {
+        for (attr, sides) in
+            [(n::HSPACE, ["margin-left", "margin-right"]), (n::VSPACE, ["margin-top", "margin-bottom"])]
+        {
             if let Some(size) = get(attr).filter(|_| name != n::VIDEO).and_then(|value| dimension(value, false)) {
                 sides.iter().for_each(|side| set(side, &size));
             }
@@ -114,10 +128,12 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
             background(&mut set);
             color(&mut set, get(n::BGCOLOR), "background-color");
             color(&mut set, get(n::TEXT), "color");
-            for (attrs, sides) in
-                [(["marginheight", "topmargin"], ["margin-top", "margin-bottom"]), (["marginwidth", "leftmargin"], ["margin-left", "margin-right"])]
-            {
-                if let Some(size) = attrs.iter().find_map(|attr| other(attr)).and_then(|value| dimension(value, false)) {
+            for (attrs, sides) in [
+                (["marginheight", "topmargin"], ["margin-top", "margin-bottom"]),
+                (["marginwidth", "leftmargin"], ["margin-left", "margin-right"]),
+            ] {
+                if let Some(size) = attrs.iter().find_map(|attr| other(attr)).and_then(|value| dimension(value, false))
+                {
                     sides.iter().for_each(|side| set(side, &size));
                 }
             }
@@ -125,7 +141,8 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
         // The colour of all links of a page stands at its body.
         n::A if get(n::HREF).is_some() => {
             let body = tree.children(crate::parse::tree::DOCUMENT).find(|id| tree.element(*id).is_some());
-            let body = body.and_then(|html| tree.children(html).find(|id| tree.element(*id).is_some_and(|e| e.name == n::BODY)));
+            let body = body
+                .and_then(|html| tree.children(html).find(|id| tree.element(*id).is_some_and(|e| e.name == n::BODY)));
             color(&mut set, body.and_then(|body| tree.attr(body, n::LINK)), "color");
         }
         n::FONT => {
@@ -185,7 +202,10 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
                 "i" => "lower-roman",
                 "I" => "upper-roman",
                 "1" => "decimal",
-                _ => ["disc", "circle", "square", "none"].into_iter().find(|word| kind.eq_ignore_ascii_case(word)).unwrap_or(""),
+                _ => ["disc", "circle", "square", "none"]
+                    .into_iter()
+                    .find(|word| kind.eq_ignore_ascii_case(word))
+                    .unwrap_or(""),
             };
             if !style.is_empty() {
                 set("list-style-type", style);
@@ -232,7 +252,10 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
             {
                 set("width", &width);
             }
-            if let Some(height) = get(n::HEIGHT).filter(|_| !matches!(name, n::COL | n::COLGROUP)).and_then(|value| dimension(value, is_cell)) {
+            if let Some(height) = get(n::HEIGHT)
+                .filter(|_| !matches!(name, n::COL | n::COLGROUP))
+                .and_then(|value| dimension(value, is_cell))
+            {
                 set("height", &height);
             }
             if is_cell && get(n::NOWRAP).is_some() {
@@ -315,13 +338,18 @@ fn table_part(facts: &Facts, node: NodeId, set: &mut dyn FnMut(&str, &str)) {
     let tree = facts.tree;
     let Some(name) = tree.element(node).map(|e| e.name) else { return };
     let mut table = facts.parent(node);
-    while let Some(id) = table && tree.element(id).is_some_and(|e| is_table_part(e.name)) {
+    while let Some(id) = table
+        && tree.element(id).is_some_and(|e| is_table_part(e.name))
+    {
         table = facts.parent(id);
     }
     if let Some(color) = attr_color(facts, node, "bordercolor") {
         set("border-color", &color);
     }
-    let Some(table) = table.filter(|id| tree.element(*id).is_some_and(|e| e.name == n::TABLE && e.ns == Ns::Html)) else { return };
+    let Some(table) = table.filter(|id| tree.element(*id).is_some_and(|e| e.name == n::TABLE && e.ns == Ns::Html))
+    else {
+        return;
+    };
     let rules = rules_of(facts, table);
     let line = |set: &mut dyn FnMut(&str, &str), sides: &[&str], style: &str| {
         for side in sides {
@@ -365,7 +393,9 @@ fn svg(facts: &Facts, node: NodeId, out: &mut String) {
     for attr in &element.attrs {
         let name = tree.names.text(attr.name);
         let is_size = matches!(name, "width" | "height") && element.name == n::SVG;
-        if (!is_size && !ATTRS.split_ascii_whitespace().any(|known| known == name)) || attr.value.contains([';', '{', '}', '!']) {
+        if (!is_size && !ATTRS.split_ascii_whitespace().any(|known| known == name))
+            || attr.value.contains([';', '{', '}', '!'])
+        {
             continue;
         }
         // Lengths need no unit here.

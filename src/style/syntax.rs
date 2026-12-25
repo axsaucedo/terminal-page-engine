@@ -221,7 +221,9 @@ impl Reader<'_> {
                         return self.bad_url();
                     }
                 }
-                Some('"' | '\'' | '(' | '\\' | '\x01'..='\x08' | '\x0B' | '\x0E'..='\x1F' | '\x7F') => return self.bad_url(),
+                Some('"' | '\'' | '(' | '\\' | '\x01'..='\x08' | '\x0B' | '\x0E'..='\x1F' | '\x7F') => {
+                    return self.bad_url();
+                }
                 Some(c) => {
                     out.push(c);
                     self.next();
@@ -419,7 +421,8 @@ impl Sheet {
         if has_block && words > 1 && !name.starts_with("--") {
             return None;
         }
-        let is_word = |i: usize| matches!(&self.tokens[i], Token::Ident(word) if word.eq_ignore_ascii_case("important"));
+        let is_word =
+            |i: usize| matches!(&self.tokens[i], Token::Ident(word) if word.eq_ignore_ascii_case("important"));
         let important = words > 1 && self.tokens[last[0]] == Token::Delim('!') && is_word(last[1]);
         let value = from..if important { last[0] } else { i.min(end) };
         Some((Item::Declaration { name: name.clone(), value: self.trim(value), important }, i + 1))
@@ -435,7 +438,6 @@ impl Sheet {
         }
         start..end
     }
-
 }
 
 /// Reads the tokens of a value or a prelude from left to right.
@@ -616,7 +618,9 @@ pub fn write_number(out: &mut impl Write, value: f64) -> fmt::Result {
     let rounded = format!("{value:.5e}");
     let (digits, exponent) = rounded.split_once('e').unwrap_or((&rounded, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
-    let short = |text: &str| if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text.to_string() };
+    let short = |text: &str| {
+        if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text.to_string() }
+    };
     if (-4..6).contains(&exponent) {
         out.write_str(&short(&format!("{value:.*}", (5 - exponent) as usize)))
     } else {

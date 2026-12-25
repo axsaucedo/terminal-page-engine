@@ -41,7 +41,8 @@ impl Fonts {
     pub fn metrics(&self, font: &Font) -> Metrics {
         let is_italic = font.font_style != FontStyle::Normal;
         let families = font.font_family.iter().map(installed).chain(["Times"]);
-        let mut found = families.filter_map(|name| self.face(name, font.drawn_size(), font.font_weight >= 600.0, is_italic));
+        let mut found =
+            families.filter_map(|name| self.face(name, font.drawn_size(), font.font_weight >= 600.0, is_italic));
         // Without any font at all these are the usual shares.
         let size = font.drawn_size() as f64;
         found.next().unwrap_or(Metrics {

@@ -5,7 +5,8 @@ use super::declarations::{self, Declaration, Names, Target, Value, Wide};
 use super::font::Fonts;
 use super::hints;
 use super::properties::{
-    Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, Overflow, Position, Prop, Px, TextAlign, WritingMode, font_size, word_size,
+    Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, Overflow, Position, Prop, Px,
+    TextAlign, WritingMode, font_size, word_size,
 };
 use super::selectors::{Facts, Key, Namespaces, Parser, Pseudo, Selector};
 use super::syntax::{Cursor, Item, Range, Sheet, Token};
@@ -316,7 +317,9 @@ impl<'a> Rules<'a> {
                     let place = Place { parent: Some(list.clone()), ..*place };
                     self.body(&place, &items, &Some(list));
                 }
-                Item::At { name, prelude, block } => self.at_rule(place, name, prelude.clone(), block.clone(), selectors),
+                Item::At { name, prelude, block } => {
+                    self.at_rule(place, name, prelude.clone(), block.clone(), selectors)
+                }
                 Item::Declaration { .. } => {}
             }
         }
@@ -329,7 +332,13 @@ impl<'a> Rules<'a> {
         self.blocks.push(Rc::new(block));
         for (index, selector) in list.iter().enumerate() {
             if !selector.is_hopeless() && selector.pseudo != Some(Pseudo::Other) {
-                self.rules.push(Rule { list: list.clone(), index, block: self.blocks.len() - 1, origin: place.origin, layer: place.layer });
+                self.rules.push(Rule {
+                    list: list.clone(),
+                    index,
+                    block: self.blocks.len() - 1,
+                    origin: place.origin,
+                    layer: place.layer,
+                });
             }
         }
     }
@@ -339,7 +348,14 @@ impl<'a> Rules<'a> {
         declarations::read(&self.names, name, tokens, important, self.facts.quirks, &mut self.context(), out);
     }
 
-    fn at_rule(&mut self, place: &Place, name: &str, prelude: Range, block: Option<Range>, selectors: &Option<Rc<[Selector]>>) {
+    fn at_rule(
+        &mut self,
+        place: &Place,
+        name: &str,
+        prelude: Range,
+        block: Option<Range>,
+        selectors: &Option<Rc<[Selector]>>,
+    ) {
         let sheet = place.sheet;
         let tokens = &sheet.tokens[sheet.trim(prelude)];
         let name = name.to_ascii_lowercase();
@@ -373,9 +389,10 @@ impl<'a> Rules<'a> {
             }
             "font-face" if selectors.is_none() => {
                 let descriptors = sheet.items(block, false).into_iter().filter_map(|item| match item {
-                    Item::Declaration { name, value, .. } => {
-                        Some((name.to_ascii_lowercase(), declarations::with_whole_urls(&sheet.tokens[value], place.base)))
-                    }
+                    Item::Declaration { name, value, .. } => Some((
+                        name.to_ascii_lowercase(),
+                        declarations::with_whole_urls(&sheet.tokens[value], place.base),
+                    )),
                     _ => None,
                 });
                 self.font_faces.push(FontFace(descriptors.collect()));
@@ -443,7 +460,9 @@ fn typed(syntax: &str, tokens: &[Token], x: &Context) -> Option<Rc<[Token]>> {
             "<color>" => x.color(c)?.print(&mut text),
             "<number>" => return x.number(c).map(|_| before[..before.len() - c.tokens.len()].to_vec()),
             "<integer>" => return x.integer(c).map(|_| before[..before.len() - c.tokens.len()].to_vec()),
-            "<angle>" | "<time>" | "<resolution>" | "<image>" | "<url>" | "<transform-function>" | "<string>" => return c.component().map(<[Token]>::to_vec),
+            "<angle>" | "<time>" | "<resolution>" | "<image>" | "<url>" | "<transform-function>" | "<string>" => {
+                return c.component().map(<[Token]>::to_vec);
+            }
             "<custom-ident>" => return c.ident().map(|name| vec![Token::Ident(name.clone())]),
             word => return c.keyword(word).then(|| vec![Token::Ident(word.into())]),
         }
@@ -451,10 +470,11 @@ fn typed(syntax: &str, tokens: &[Token], x: &Context) -> Option<Rc<[Token]>> {
     };
     syntax.split('|').find_map(|kind| {
         let (kind, mut c) = (kind.trim(), Cursor::new(tokens));
-        let (kind, many) = match kind.strip_suffix('+').map(|kind| (kind, '+')).or(kind.strip_suffix('#').map(|kind| (kind, '#'))) {
-            Some((kind, mark)) => (kind, Some(mark)),
-            None => (kind, None),
-        };
+        let (kind, many) =
+            match kind.strip_suffix('+').map(|kind| (kind, '+')).or(kind.strip_suffix('#').map(|kind| (kind, '#'))) {
+                Some((kind, mark)) => (kind, Some(mark)),
+                None => (kind, None),
+            };
         let mut out = one(&mut c, kind)?;
         while !c.is_done() {
             match many? {
@@ -495,7 +515,11 @@ impl Rules<'_> {
                 found.entry(key).or_default().push(i as u32);
             }
         }
-        let mut styles = Styles { elements: vec![None; tree.len()], pseudo: HashMap::new(), font_faces: std::mem::take(&mut self.font_faces) };
+        let mut styles = Styles {
+            elements: vec![None; tree.len()],
+            pseudo: HashMap::new(),
+            font_faces: std::mem::take(&mut self.font_faces),
+        };
         let base = load::document_base(self.page);
         let mut texts: HashMap<(bool, String), usize> = HashMap::new();
         // Elements with the same parent style and the same rules have the same style.
@@ -526,8 +550,14 @@ impl Rules<'_> {
                     return Some(*known);
                 }
                 let sheet = Sheet::new(&key.1);
-                let place =
-                    Place { sheet: &sheet, base: &base, origin: Origin::Author, layer: 0, namespaces: &Vec::new(), parent: None };
+                let place = Place {
+                    sheet: &sheet,
+                    base: &base,
+                    origin: Origin::Author,
+                    layer: 0,
+                    namespaces: &Vec::new(),
+                    parent: None,
+                };
                 let mut block = Vec::new();
                 for item in sheet.items(sheet.all(), false) {
                     if let Item::Declaration { name, value, important } = item {
@@ -562,12 +592,20 @@ impl Rules<'_> {
             if parent.is_none() {
                 root_font = Some(style.font.clone());
             }
-            for pseudo in [Pseudo::Before, Pseudo::After, Pseudo::Marker, Pseudo::FirstLetter, Pseudo::FirstLine, Pseudo::Placeholder] {
+            for pseudo in [
+                Pseudo::Before,
+                Pseudo::After,
+                Pseudo::Marker,
+                Pseudo::FirstLetter,
+                Pseudo::FirstLine,
+                Pseudo::Placeholder,
+            ] {
                 let own: Vec<u32> = others.iter().copied().filter(|i| self.pseudo(*i) == Some(pseudo)).collect();
                 if own.is_empty() {
                     continue;
                 }
-                let (part, _) = self.apply(&self.runs(&own, None, None), &style, false, node, root_font.as_ref(), Some(pseudo));
+                let (part, _) =
+                    self.apply(&self.runs(&own, None, None), &style, false, node, root_font.as_ref(), Some(pseudo));
                 let is_empty = matches!(part.extra.content, Content::Normal | Content::None);
                 if !(is_empty && matches!(pseudo, Pseudo::Before | Pseudo::After)) {
                     styles.pseudo.insert((node, pseudo), Rc::new(part));
@@ -591,7 +629,12 @@ impl Rules<'_> {
         let mut out: Vec<Run> = Vec::new();
         let run = |block: usize, important: bool, origin: Origin, layer: i64| {
             let block = &self.blocks[block][..];
-            block.iter().any(|declaration| declaration.important == important).then_some(Run { block, important, origin, layer })
+            block.iter().any(|declaration| declaration.important == important).then_some(Run {
+                block,
+                important,
+                origin,
+                layer,
+            })
         };
         let of_rule = |i: &u32, important: bool| {
             let rule = &self.rules[*i as usize];
@@ -613,7 +656,15 @@ impl Rules<'_> {
     }
 
     /// The style of an element, and whether it hangs on more than its parent and its rules.
-    fn apply(&self, runs: &[Run], parent: &Rc<Computed>, is_root: bool, node: NodeId, root: Option<&Rc<Font>>, pseudo: Option<Pseudo>) -> (Computed, bool) {
+    fn apply(
+        &self,
+        runs: &[Run],
+        parent: &Rc<Computed>,
+        is_root: bool,
+        node: NodeId,
+        root: Option<&Rc<Font>>,
+        pseudo: Option<Pseudo>,
+    ) -> (Computed, bool) {
         let tree = self.facts.tree;
         let mut style = Computed::child_of(parent, &self.first);
         let is_table = tree.element(node).is_some_and(|e| e.name == n::TABLE && e.ns == Ns::Html) && pseudo.is_none();
@@ -623,7 +674,10 @@ impl Rules<'_> {
                 Rc::make_mut(&mut style.text).color = color;
             }
             // The old attributes align a table and not what is in it.
-            if matches!(parent.text.text_align, TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight) {
+            if matches!(
+                parent.text.text_align,
+                TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight
+            ) {
                 Rc::make_mut(&mut style.text).text_align = TextAlign::Start;
             }
         }
@@ -643,7 +697,9 @@ impl Rules<'_> {
                 Value::Wide(wide) => Err(*wide),
                 Value::Tokens(tokens) => Ok(tokens.clone()),
                 Value::Var(short, tokens) => {
-                    let fill = |tokens: &[Token]| substitute(tokens, &mut |name| custom.borrow().get(name).cloned()).ok_or(Wide::Unset);
+                    let fill = |tokens: &[Token]| {
+                        substitute(tokens, &mut |name| custom.borrow().get(name).cloned()).ok_or(Wide::Unset)
+                    };
                     let Some(short) = short else {
                         let tokens = fill(tokens)?;
                         return match declarations::wide(&tokens) {
@@ -694,7 +750,8 @@ impl Rules<'_> {
             if prop == Prop::FontSize && is_monospace(&style.font) != is_monospace(&parent.font) {
                 let font = Rc::make_mut(&mut around);
                 // What is inherited keeps its word, and what an em is measured in does not.
-                Rc::make_mut(&mut style.font).font_size = other_size(font, is_monospace(&style.font), self.facts.quirks);
+                Rc::make_mut(&mut style.font).font_size =
+                    other_size(font, is_monospace(&style.font), self.facts.quirks);
                 font.size_word = None;
                 font.font_size = other_size(font, is_monospace(&style.font), self.facts.quirks);
             }
@@ -755,7 +812,11 @@ impl Rules<'_> {
     }
 
     /// For each property the declaration that counts, and the name under which it was written.
-    fn winners<'b>(&self, runs: &'b [Run<'b>], sides: Option<(WritingMode, super::properties::Direction)>) -> Vec<Option<(Target, &'b Value)>> {
+    fn winners<'b>(
+        &self,
+        runs: &'b [Run<'b>],
+        sides: Option<(WritingMode, super::properties::Direction)>,
+    ) -> Vec<Option<(Target, &'b Value)>> {
         #[derive(Clone, Copy)]
         enum Slot {
             Open,
@@ -837,7 +898,17 @@ impl Rules<'_> {
             }
         }
         let start = out.clone();
-        let mut finder = Finder { wanted: &wanted, start: &start, parent: &parent.custom, rules: self, root, font, done: HashMap::new(), open: Vec::new(), rings: Vec::new() };
+        let mut finder = Finder {
+            wanted: &wanted,
+            start: &start,
+            parent: &parent.custom,
+            rules: self,
+            root,
+            font,
+            done: HashMap::new(),
+            open: Vec::new(),
+            rings: Vec::new(),
+        };
         for name in wanted.keys() {
             match finder.find(name) {
                 Some(tokens) => drop(out.insert((*name).clone(), tokens)),
@@ -850,7 +921,12 @@ impl Rules<'_> {
     /// What hangs on several properties at once, or on the parent.
     fn finish(&self, style: &mut Computed, parent: &Computed, is_root: bool, node: NodeId, pseudo: Option<Pseudo>) {
         let first = &self.first;
-        if !Rc::ptr_eq(&style.layout, &first.layout) || is_root || parent.layout.blockifies || parent.layout.is_hidden || style.text.writing_mode != outer_mode(parent) {
+        if !Rc::ptr_eq(&style.layout, &first.layout)
+            || is_root
+            || parent.layout.blockifies
+            || parent.layout.is_hidden
+            || style.text.writing_mode != outer_mode(parent)
+        {
             let is_away = matches!(style.layout.position, Position::Absolute | Position::Fixed);
             let own = style.layout.display;
             let layout = Rc::make_mut(&mut style.layout);
@@ -865,7 +941,10 @@ impl Rules<'_> {
                 layout.display = as_block(layout.display);
             }
             // The old way to cut a text after some lines makes a box of its own kind.
-            if layout.display == Display::WebkitBox && style.flex.line_clamp.is_some() && style.flex.box_orient == BoxOrient::Vertical {
+            if layout.display == Display::WebkitBox
+                && style.flex.line_clamp.is_some()
+                && style.flex.box_orient == BoxOrient::Vertical
+            {
                 layout.display = Display::FlowRoot;
             }
             // A line cannot hold text that runs another way, but a box can.
@@ -875,7 +954,8 @@ impl Rules<'_> {
             layout.outer_mode = outer_mode(parent);
             layout.is_hidden = parent.layout.is_hidden || layout.display == Display::None;
             let is_in_math = matches!(parent.layout.display, Display::Math | Display::BlockMath);
-            layout.is_item = (parent.layout.blockifies || is_in_math) && !is_away && !layout.is_hidden && own != Display::Contents;
+            layout.is_item =
+                (parent.layout.blockifies || is_in_math) && !is_away && !layout.is_hidden && own != Display::Contents;
             let is_math = self.facts.tree.element(node).is_some_and(|e| e.ns == Ns::Math);
             use Display::*;
             match layout.display {
@@ -899,14 +979,22 @@ impl Rules<'_> {
         }
         let border = &style.border;
         let is_none = |line: Line| matches!(line, Line::None | Line::Hidden);
-        let nones = [border.border_top_style, border.border_right_style, border.border_bottom_style, border.border_left_style].map(is_none);
-        let widths = [border.border_top_width, border.border_right_width, border.border_bottom_width, border.border_left_width];
+        let nones =
+            [border.border_top_style, border.border_right_style, border.border_bottom_style, border.border_left_style]
+                .map(is_none);
+        let widths =
+            [border.border_top_width, border.border_right_width, border.border_bottom_width, border.border_left_width];
         if nones.iter().zip(widths).any(|(is_none, width)| *is_none && width != Px(0.0)) {
             if Rc::ptr_eq(&style.border, &first.border) {
                 style.border = self.no_border.clone();
             } else {
                 let border = Rc::make_mut(&mut style.border);
-                let widths = [&mut border.border_top_width, &mut border.border_right_width, &mut border.border_bottom_width, &mut border.border_left_width];
+                let widths = [
+                    &mut border.border_top_width,
+                    &mut border.border_right_width,
+                    &mut border.border_bottom_width,
+                    &mut border.border_left_width,
+                ];
                 for (width, is_none) in widths.into_iter().zip(nones) {
                     if is_none {
                         *width = Px(0.0);
@@ -918,7 +1006,8 @@ impl Rules<'_> {
             (TextAlign::ThCenter, TextAlign::Start) => TextAlign::Center,
             (TextAlign::ThCenter, of_parent) => of_parent,
             (TextAlign::MatchParent, of_parent) => match (of_parent, parent.text.direction) {
-                (TextAlign::Start, super::properties::Direction::Ltr) | (TextAlign::End, super::properties::Direction::Rtl) => TextAlign::Left,
+                (TextAlign::Start, super::properties::Direction::Ltr)
+                | (TextAlign::End, super::properties::Direction::Rtl) => TextAlign::Left,
                 (TextAlign::Start | TextAlign::End, _) => TextAlign::Right,
                 _ => of_parent,
             },
@@ -936,7 +1025,8 @@ fn outer_mode(parent: &Computed) -> WritingMode {
 fn no_border() -> Rc<Border> {
     let mut border = (*Computed::first().border).clone();
     let none = Px(0.0);
-    (border.border_top_width, border.border_right_width, border.border_bottom_width, border.border_left_width) = (none, none, none, none);
+    (border.border_top_width, border.border_right_width, border.border_bottom_width, border.border_left_width) =
+        (none, none, none, none);
     Rc::new(border)
 }
 
@@ -958,15 +1048,30 @@ fn other_size(font: &Font, is_monospace: bool, is_quirky: bool) -> f32 {
 fn is_without_box(facts: &Facts, node: NodeId) -> bool {
     facts.tree.element(node).is_some_and(|e| {
         let is_other = matches!(facts.tree.names.text(e.name), "audio" | "canvas" | "meter" | "frame");
-        e.ns == Ns::Html && (is_other || matches!(e.name, n::IMG | n::BR | n::WBR | n::INPUT | n::TEXTAREA | n::SELECT | n::IFRAME | n::EMBED | n::OBJECT | n::VIDEO | n::PROGRESS))
+        e.ns == Ns::Html
+            && (is_other
+                || matches!(
+                    e.name,
+                    n::IMG
+                        | n::BR
+                        | n::WBR
+                        | n::INPUT
+                        | n::TEXTAREA
+                        | n::SELECT
+                        | n::IFRAME
+                        | n::EMBED
+                        | n::OBJECT
+                        | n::VIDEO
+                        | n::PROGRESS
+                ))
     })
 }
 
 fn as_block(display: Display) -> Display {
     use Display::*;
     match display {
-        Inline | InlineBlock | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableRow | TableCell | TableColumn | TableColumnGroup
-        | TableCaption | RubyText => Block,
+        Inline | InlineBlock | TableRowGroup | TableHeaderGroup | TableFooterGroup | TableRow | TableCell
+        | TableColumn | TableColumnGroup | TableCaption | RubyText => Block,
         InlineListItem => ListItem,
         InlineBlockListItem => FlowRootListItem,
         InlineFlex => Flex,
@@ -997,7 +1102,9 @@ impl Finder<'_> {
         if let Some(known) = self.done.get(name) {
             return known.clone();
         }
-        let Some((name, (value, _))) = self.wanted.get_key_value(&Rc::from(name)) else { return self.start.get(name).cloned() };
+        let Some((name, (value, _))) = self.wanted.get_key_value(&Rc::from(name)) else {
+            return self.start.get(name).cloned();
+        };
         // Whatever asks for itself has no value, and neither has anything on the way.
         if let Some(at) = self.open.iter().position(|open| open == *name) {
             self.rings.extend_from_slice(&self.open[at..]);

@@ -50,7 +50,13 @@ enum Simple {
     Is(Rc<[Selector]>),
     Not(Rc<[Selector]>),
     Has(Rc<[Selector]>),
-    Nth { step: i32, offset: i32, from_end: bool, of_type: bool, of: Option<Rc<[Selector]>> },
+    Nth {
+        step: i32,
+        offset: i32,
+        from_end: bool,
+        of_type: bool,
+        of: Option<Rc<[Selector]>>,
+    },
     Lang(Vec<String>),
     Dir(bool),
     State(State),
@@ -148,14 +154,16 @@ impl<'a> Facts<'a> {
             for (i, (child, ns, name)) in children.iter().enumerate() {
                 let type_index = types.entry((*ns, *name)).or_default();
                 *type_index += 1;
-                let place = Place { index: i as i32 + 1, count: children.len() as i32, type_index: *type_index, type_count: 0 };
+                let place =
+                    Place { index: i as i32 + 1, count: children.len() as i32, type_index: *type_index, type_count: 0 };
                 facts.places[child.index()] = place;
             }
             for (child, ns, name) in &children {
                 facts.places[child.index()].type_count = types[&(*ns, *name)];
             }
             if tree.element(node).is_some() {
-                facts.ids[node.index()] = tree.attr(node, n::ID).filter(|id| !id.is_empty()).map_or(0, |id| facts.add_word(id));
+                facts.ids[node.index()] =
+                    tree.attr(node, n::ID).filter(|id| !id.is_empty()).map_or(0, |id| facts.add_word(id));
                 facts.classes[node.index()] = tree.classes(node).map(|class| facts.add_word(class)).collect();
             }
         }
@@ -191,7 +199,9 @@ impl<'a> Facts<'a> {
 
     fn previous(&self, node: NodeId) -> Option<NodeId> {
         let mut at = self.tree[node].previous;
-        while let Some(node) = at && self.tree.element(node).is_none() {
+        while let Some(node) = at
+            && self.tree.element(node).is_none()
+        {
             at = self.tree[node].previous;
         }
         at
@@ -206,7 +216,11 @@ impl<'a> Facts<'a> {
     }
 
     fn input_type(&self, node: NodeId) -> String {
-        if self.is_html(node, n::INPUT) { self.tree.attr(node, n::TYPE).unwrap_or("text").to_ascii_lowercase() } else { String::new() }
+        if self.is_html(node, n::INPUT) {
+            self.tree.attr(node, n::TYPE).unwrap_or("text").to_ascii_lowercase()
+        } else {
+            String::new()
+        }
     }
 
     fn above(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -222,7 +236,9 @@ impl<'a> Facts<'a> {
             return true;
         }
         if name == n::OPTION {
-            return self.parent(node).is_some_and(|parent| self.is_html(parent, n::OPTGROUP) && self.has_attr(parent, n::DISABLED));
+            return self
+                .parent(node)
+                .is_some_and(|parent| self.is_html(parent, n::OPTGROUP) && self.has_attr(parent, n::DISABLED));
         }
         // A disabled fieldset spares what stands in its first legend.
         let mut child = node;
@@ -259,7 +275,10 @@ impl<'a> Facts<'a> {
         match self.input_type(node).as_str() {
             "checkbox" => self.has_attr(node, n::CHECKED),
             // The last one of a group that is marked is the one.
-            "radio" => self.has_attr(node, n::CHECKED) && self.group(node).filter(|other| self.has_attr(*other, n::CHECKED)).last() == Some(node),
+            "radio" => {
+                self.has_attr(node, n::CHECKED)
+                    && self.group(node).filter(|other| self.has_attr(*other, n::CHECKED)).last() == Some(node)
+            }
             _ => self.is_html(node, n::OPTION) && self.is_selected(node),
         }
     }
@@ -269,18 +288,23 @@ impl<'a> Facts<'a> {
         let form = |node: NodeId| self.above(node).find(|above| self.is_html(*above, n::FORM));
         let (name, own) = (self.tree.attr(node, n::NAME).unwrap_or(""), form(node));
         let all = self.tree.all().filter(move |other| self.input_type(*other) == "radio");
-        all.filter(move |other| *other == node || (!name.is_empty() && self.tree.attr(*other, n::NAME) == Some(name) && form(*other) == own))
+        all.filter(move |other| {
+            *other == node || (!name.is_empty() && self.tree.attr(*other, n::NAME) == Some(name) && form(*other) == own)
+        })
     }
 
     fn is_text_field(&self, node: NodeId) -> bool {
-        const OTHERS: [&str; 10] = ["", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"];
+        const OTHERS: [&str; 10] =
+            ["", "checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"];
         let kind = self.input_type(node);
         self.is_html(node, n::TEXTAREA) || (!OTHERS.contains(&kind.as_str()) && kind != "hidden")
     }
 
     /// Below, in or above what min and max allow. None if there is no limit.
     fn range(&self, node: NodeId) -> Option<bool> {
-        let number = |name: &str| self.tree.names.find(name).and_then(|name| self.tree.attr(node, name)?.trim().parse::<f64>().ok());
+        let number = |name: &str| {
+            self.tree.names.find(name).and_then(|name| self.tree.attr(node, name)?.trim().parse::<f64>().ok())
+        };
         if !matches!(self.input_type(node).as_str(), "number" | "range") || number("min").or(number("max")).is_none() {
             return None;
         }
@@ -292,7 +316,9 @@ impl<'a> Facts<'a> {
     fn validity(&self, node: NodeId) -> Option<bool> {
         let name = self.tree.element(node).filter(|e| e.ns == Ns::Html)?.name;
         if matches!(name, n::FORM | n::FIELDSET) {
-            return Some(self.tree.descendants(node).all(|node| !self.is_field(node) || self.validity(node) != Some(false)));
+            return Some(
+                self.tree.descendants(node).all(|node| !self.is_field(node) || self.validity(node) != Some(false)),
+            );
         }
         let kind = self.input_type(node);
         if !self.is_field(node) || self.is_disabled(node) || matches!(kind.as_str(), "hidden" | "button" | "reset") {
@@ -308,13 +334,20 @@ impl<'a> Facts<'a> {
             "radio" => !self.group(node).any(|other| self.has_attr(other, n::CHECKED)),
             "" if name == n::TEXTAREA => self.tree.text(node).is_empty(),
             "" if name == n::SELECT => {
-                let chosen = self.tree.descendants(node).find(|option| self.is_html(*option, n::OPTION) && self.is_selected(*option));
-                chosen.is_none_or(|option| self.tree.attr(option, n::VALUE).map_or(self.tree.text(option).trim().is_empty(), str::is_empty))
+                let chosen = self
+                    .tree
+                    .descendants(node)
+                    .find(|option| self.is_html(*option, n::OPTION) && self.is_selected(*option));
+                chosen.is_none_or(|option| {
+                    self.tree.attr(option, n::VALUE).map_or(self.tree.text(option).trim().is_empty(), str::is_empty)
+                })
             }
             _ => value.is_empty(),
         };
         let is_required = self.tree.names.find("required").is_some_and(|name| self.has_attr(node, name));
-        let is_wrong = kind == "email" && !value.is_empty() && !value.trim().split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+        let is_wrong = kind == "email"
+            && !value.is_empty()
+            && !value.trim().split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
             || kind == "url" && !value.is_empty() && !value.contains(':');
         Some(!(is_required && is_empty) && !is_wrong && self.range(node) != Some(false))
     }
@@ -325,7 +358,9 @@ impl<'a> Facts<'a> {
 
     fn is_editable(&self, node: NodeId) -> bool {
         let editable = self.tree.names.find("contenteditable");
-        let own = |node: NodeId| editable.and_then(|name| self.tree.attr(node, name)).map(|value| !value.eq_ignore_ascii_case("false"));
+        let own = |node: NodeId| {
+            editable.and_then(|name| self.tree.attr(node, name)).map(|value| !value.eq_ignore_ascii_case("false"))
+        };
         std::iter::once(node).chain(self.above(node)).find_map(own).unwrap_or(false)
     }
 
@@ -333,7 +368,8 @@ impl<'a> Facts<'a> {
         let named = |name: &str| self.tree.names.find(name).is_some_and(|name| self.has_attr(node, name));
         let takes_required = || {
             let kind = self.input_type(node);
-            self.is_html(node, n::TEXTAREA) || self.is_html(node, n::SELECT)
+            self.is_html(node, n::TEXTAREA)
+                || self.is_html(node, n::SELECT)
                 || !matches!(kind.as_str(), "" | "hidden" | "range" | "color" | "submit" | "reset" | "button" | "image")
         };
         match state {
@@ -355,29 +391,51 @@ impl<'a> Facts<'a> {
                             || matches!(self.input_type(node).as_str(), "submit" | "image")
                     };
                     let form = self.above(node).find(|above| self.is_html(*above, n::FORM));
-                    sends(node) && form.is_some_and(|form| self.tree.descendants(form).find(|other| sends(*other)) == Some(node))
+                    sends(node)
+                        && form
+                            .is_some_and(|form| self.tree.descendants(form).find(|other| sends(*other)) == Some(node))
                 }
             },
             State::Disabled => self.is_disabled(node),
             State::Enabled => {
                 let name = self.tree.element(node).filter(|e| e.ns == Ns::Html).map(|e| e.name);
-                name.is_some_and(|name| is_control(name) || matches!(name, n::FIELDSET | n::OPTION | n::OPTGROUP)) && !self.is_disabled(node)
+                name.is_some_and(|name| is_control(name) || matches!(name, n::FIELDSET | n::OPTION | n::OPTGROUP))
+                    && !self.is_disabled(node)
             }
             State::Required => takes_required() && named("required"),
-            State::Optional => (self.is_html(node, n::INPUT) || self.is_html(node, n::TEXTAREA) || self.is_html(node, n::SELECT) || self.is_html(node, n::BUTTON)) && !(takes_required() && named("required")),
+            State::Optional => {
+                (self.is_html(node, n::INPUT)
+                    || self.is_html(node, n::TEXTAREA)
+                    || self.is_html(node, n::SELECT)
+                    || self.is_html(node, n::BUTTON))
+                    && !(takes_required() && named("required"))
+            }
             State::ReadWrite => {
-                if self.is_text_field(node) { !named("readonly") && !self.is_disabled(node) } else { self.is_editable(node) }
+                if self.is_text_field(node) {
+                    !named("readonly") && !self.is_disabled(node)
+                } else {
+                    self.is_editable(node)
+                }
             }
             State::ReadOnly => !self.state(node, State::ReadWrite),
             State::PlaceholderShown => {
-                let has_text = if self.is_html(node, n::TEXTAREA) { !self.tree.text(node).is_empty() } else { self.tree.attr(node, n::VALUE).is_some_and(|value| !value.is_empty()) };
+                let has_text = if self.is_html(node, n::TEXTAREA) {
+                    !self.tree.text(node).is_empty()
+                } else {
+                    self.tree.attr(node, n::VALUE).is_some_and(|value| !value.is_empty())
+                };
                 self.is_text_field(node) && !has_text && named("placeholder")
             }
-            State::Open => (self.is_html(node, n::DETAILS) || self.is_html(node, n::DIALOG)) && self.has_attr(node, n::OPEN),
-            State::Defined => self.tree.element(node).is_some_and(|e| e.ns != Ns::Html || !self.tree.names.text(e.name).contains('-')),
+            State::Open => {
+                (self.is_html(node, n::DETAILS) || self.is_html(node, n::DIALOG)) && self.has_attr(node, n::OPEN)
+            }
+            State::Defined => {
+                self.tree.element(node).is_some_and(|e| e.ns != Ns::Html || !self.tree.names.text(e.name).contains('-'))
+            }
             State::Indeterminate => {
                 self.is_html(node, n::PROGRESS) && !self.has_attr(node, n::VALUE)
-                    || self.input_type(node) == "radio" && !self.group(node).any(|other| self.has_attr(other, n::CHECKED))
+                    || self.input_type(node) == "radio"
+                        && !self.group(node).any(|other| self.has_attr(other, n::CHECKED))
             }
             State::InRange => self.range(node) == Some(true),
             State::OutOfRange => self.range(node) == Some(false),
@@ -429,7 +487,8 @@ impl<'a> Facts<'a> {
                     }
                 }
                 Data::Element(e) => {
-                    let is_apart = matches!(e.name, n::BDI | n::SCRIPT | n::STYLE | n::TEXTAREA) || self.tree.attr(at, n::DIR).is_some();
+                    let is_apart = matches!(e.name, n::BDI | n::SCRIPT | n::STYLE | n::TEXTAREA)
+                        || self.tree.attr(at, n::DIR).is_some();
                     stack.extend(self.tree[at].first_child.filter(|_| !is_apart));
                 }
                 _ => {}
@@ -485,7 +544,8 @@ impl<'a> Facts<'a> {
             Simple::Class(class) => self.classes[node.index()].contains(class),
             Simple::Attr(test) => {
                 let name = if element.ns == Ns::Html { test.small } else { test.name };
-                let fits = |attr: &&crate::parse::tree::Attr| Some(attr.name) == name && (test.any_ns || attr.ns == test.ns);
+                let fits =
+                    |attr: &&crate::parse::tree::Attr| Some(attr.name) == name && (test.any_ns || attr.ns == test.ns);
                 element.attrs.iter().filter(fits).any(|attr| test.fits(&attr.value, element.ns == Ns::Html))
             }
             Simple::Is(list) => self.any(list, node, anchor),
@@ -500,7 +560,9 @@ impl<'a> Facts<'a> {
                         }
                         let near = |id: NodeId| if *from_end { self.tree[id].next } else { self.tree[id].previous };
                         let others = std::iter::successors(near(node), |id| near(*id));
-                        others.filter(|id| self.tree.element(*id).is_some() && self.any(list, *id, anchor)).count() as i32 + 1
+                        others.filter(|id| self.tree.element(*id).is_some() && self.any(list, *id, anchor)).count()
+                            as i32
+                            + 1
                     }
                     (_, true, false) => place.type_index,
                     (_, true, true) => place.type_count - place.type_index + 1,
@@ -528,10 +590,12 @@ impl<'a> Facts<'a> {
             return *known;
         }
         let first = selector.compounds.iter().rev().nth(1).map(|compound| compound.combinator);
-        let fits = |node: NodeId| self.tree.element(node).is_some() && self.walk(selector, 0, node, anchor) == Found::Yes;
+        let fits =
+            |node: NodeId| self.tree.element(node).is_some() && self.walk(selector, 0, node, anchor) == Found::Yes;
         let found = if matches!(first, Some(Combinator::Next | Combinator::Later)) {
             // Only the siblings themselves, unless the rest of the selector leads down from them.
-            let goes_down = selector.compounds.iter().any(|c| matches!(c.combinator, Combinator::Descendant | Combinator::Child));
+            let goes_down =
+                selector.compounds.iter().any(|c| matches!(c.combinator, Combinator::Descendant | Combinator::Child));
             let siblings = std::iter::successors(self.tree[anchor].next, |id| self.tree[*id].next);
             siblings.into_iter().any(|id| fits(id) || (goes_down && self.tree.descendants(id).any(fits)))
         } else {
@@ -568,7 +632,9 @@ fn is_control(name: Name) -> bool {
 /// True for the first letter of a script that runs from right to left, false for one of any other.
 fn first_direction(text: &str) -> Option<bool> {
     text.chars().find_map(|c| match c as u32 {
-        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFC | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF => Some(true).filter(|_| c.is_alphabetic()),
+        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFC | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF => {
+            Some(true).filter(|_| c.is_alphabetic())
+        }
         _ => c.is_alphabetic().then_some(false),
     })
 }
@@ -872,7 +938,9 @@ impl Parser<'_> {
 
     fn attribute(&self, c: &mut Cursor) -> Option<Simple> {
         let bar = Token::Delim('|');
-        let is_prefixed = |c: &Cursor, at: usize| c.tokens.get(at) == Some(&bar) && matches!(c.tokens.get(at + 1), Some(Token::Ident(_)));
+        let is_prefixed = |c: &Cursor, at: usize| {
+            c.tokens.get(at) == Some(&bar) && matches!(c.tokens.get(at + 1), Some(Token::Ident(_)))
+        };
         c.space();
         let (mut any_ns, mut ns) = (false, Some(AttrNs::None));
         if is_prefixed(c, 0) {
@@ -910,7 +978,15 @@ impl Parser<'_> {
         let find = |name: &str| self.facts.tree.names.find(name);
         let Some(ns) = ns else { return Some(Simple::Never) };
         let ignores_case_in_html = LOOSE_ATTRS.split_ascii_whitespace().any(|loose| loose == small);
-        Some(Simple::Attr(Attr { any_ns, ns, name: find(name), small: find(&small), test, ignores_case, ignores_case_in_html }))
+        Some(Simple::Attr(Attr {
+            any_ns,
+            ns,
+            name: find(name),
+            small: find(&small),
+            test,
+            ignores_case,
+            ignores_case_in_html,
+        }))
     }
 
     fn pseudo_element(&self, c: &mut Cursor, before: Option<Pseudo>) -> Option<Pseudo> {
@@ -921,8 +997,19 @@ impl Parser<'_> {
         };
         if let Token::Function(_) = token {
             let (_, inside) = c.block()?;
-            let is_known = matches!(name.as_str(), "cue" | "part" | "slotted" | "highlight" | "picker" | "scroll-button" | "view-transition-group"
-                | "view-transition-old" | "view-transition-new" | "view-transition-image-pair");
+            let is_known = matches!(
+                name.as_str(),
+                "cue"
+                    | "part"
+                    | "slotted"
+                    | "highlight"
+                    | "picker"
+                    | "scroll-button"
+                    | "view-transition-group"
+                    | "view-transition-old"
+                    | "view-transition-new"
+                    | "view-transition-image-pair"
+            );
             return (is_known && !inside.tokens.is_empty() && before.is_none()).then_some(Pseudo::Other);
         }
         c.next();
@@ -958,10 +1045,17 @@ impl Parser<'_> {
                 "first-of-type" => return Some((nth(false, true), ONE_CLASS)),
                 "last-of-type" => return Some((nth(true, true), ONE_CLASS)),
                 "only-child" | "only-of-type" => {
-                    let both = [false, true].map(|from_end| Compound { simples: vec![nth(from_end, name == "only-of-type")], combinator: Combinator::Descendant });
+                    let both = [false, true].map(|from_end| Compound {
+                        simples: vec![nth(from_end, name == "only-of-type")],
+                        combinator: Combinator::Descendant,
+                    });
                     let [first, last] = both;
                     let simples = first.simples.into_iter().chain(last.simples).collect();
-                    let selector = Selector { compounds: vec![Compound { simples, combinator: Combinator::Descendant }], pseudo: None, specificity: ONE_CLASS };
+                    let selector = Selector {
+                        compounds: vec![Compound { simples, combinator: Combinator::Descendant }],
+                        pseudo: None,
+                        specificity: ONE_CLASS,
+                    };
                     return Some((Simple::Is(Rc::new([selector])), ONE_CLASS));
                 }
                 "root" | "scope" => State::Root,
@@ -996,7 +1090,8 @@ impl Parser<'_> {
         let name = name.to_ascii_lowercase();
         Some(match name.as_str() {
             "is" | "where" | "-webkit-any" => {
-                let list = self.inner_list(&mut inside, if name == "-webkit-any" { Kind::Whole } else { Kind::Forgiving })?;
+                let list =
+                    self.inner_list(&mut inside, if name == "-webkit-any" { Kind::Whole } else { Kind::Forgiving })?;
                 let weight = if name == "where" { 0 } else { highest(&list) };
                 (Simple::Is(list), weight)
             }
@@ -1009,7 +1104,11 @@ impl Parser<'_> {
                 let mut out = Vec::new();
                 while let Some(mut part) = inside.part() {
                     // One in another is not valid, and neither is one that comes in by way of :is().
-                    (!part.tokens.iter().any(|token| matches!(token, Token::Function(name) if name.eq_ignore_ascii_case("has")))).then_some(())?;
+                    (!part
+                        .tokens
+                        .iter()
+                        .any(|token| matches!(token, Token::Function(name) if name.eq_ignore_ascii_case("has"))))
+                    .then_some(())?;
                     self.in_has.set(true);
                     let selector = self.complex(&mut part, false, false);
                     self.in_has.set(false);
@@ -1022,7 +1121,11 @@ impl Parser<'_> {
             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
                 let (step, offset) = an_plus_b(&mut inside)?;
                 let of_type = name.ends_with("of-type");
-                let of = if !of_type && inside.keyword("of") { Some(self.inner_list(&mut inside, Kind::Whole)?) } else { None };
+                let of = if !of_type && inside.keyword("of") {
+                    Some(self.inner_list(&mut inside, Kind::Whole)?)
+                } else {
+                    None
+                };
                 inside.is_done().then_some(())?;
                 let weight = ONE_CLASS + of.as_deref().map_or(0, highest);
                 (Simple::Nth { step, offset, from_end: name.contains("last"), of_type, of }, weight)
@@ -1042,7 +1145,9 @@ impl Parser<'_> {
                 };
                 (simple, ONE_CLASS)
             }
-            "host" | "host-context" | "state" | "active-view-transition-type" if !inside.is_done() => (Simple::Never, ONE_CLASS),
+            "host" | "host-context" | "state" | "active-view-transition-type" if !inside.is_done() => {
+                (Simple::Never, ONE_CLASS)
+            }
             _ => return None,
         })
     }
@@ -1087,7 +1192,9 @@ fn an_plus_b(c: &mut Cursor) -> Option<(i32, i32)> {
         _ => return None,
     };
     let rest = rest.strip_prefix('n')?;
-    let digits = |text: &str| Some(text).filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))?.parse::<i32>().ok();
+    let digits = |text: &str| {
+        Some(text).filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))?.parse::<i32>().ok()
+    };
     let plain = |c: &mut Cursor| match c.next()? {
         Token::Number(number) if number.is_integer && !number.has_sign => Some(number.value as i32),
         _ => None,

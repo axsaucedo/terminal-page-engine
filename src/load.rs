@@ -349,7 +349,12 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
     // The first title names the set that counts. Sheets with another title are for a person to choose, and nobody does.
     let is_alternate = |node: NodeId| {
         let is_link = tree.element(node).is_some_and(|e| e.name == n::LINK);
-        is_link && tree.attr(node, n::REL).unwrap_or("").split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("alternate"))
+        is_link
+            && tree
+                .attr(node, n::REL)
+                .unwrap_or("")
+                .split_ascii_whitespace()
+                .any(|w| w.eq_ignore_ascii_case("alternate"))
     };
     let mut wanted: Vec<NodeId> = Vec::new();
     for node in tree.descendants(DOCUMENT) {
@@ -370,15 +375,18 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
         }
         wanted.push(node);
     }
-    let preferred = wanted.iter().filter(|node| !is_alternate(**node)).map(|node| title(*node)).find(|title| !title.is_empty());
+    let preferred =
+        wanted.iter().filter(|node| !is_alternate(**node)).map(|node| title(*node)).find(|title| !title.is_empty());
     wanted.retain(|node| if title(*node).is_empty() { !is_alternate(*node) } else { Some(title(*node)) == preferred });
-    let load = |node: NodeId| match tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK)) {
-        Some(href) => {
-            let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
-            style_sheet(&url, &page.url, page)
-        }
-        None => Ok((base.clone(), tree.text(node))),
-    };
+    let load =
+        |node: NodeId| match tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK))
+        {
+            Some(href) => {
+                let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
+                style_sheet(&url, &page.url, page)
+            }
+            None => Ok((base.clone(), tree.text(node))),
+        };
     // Two at a time.
     let loaded: Vec<Result<(Url, String), String>> = std::thread::scope(|scope| {
         let pairs = wanted.chunks(2).flat_map(|pair| {

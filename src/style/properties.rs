@@ -559,8 +559,15 @@ pub enum Shape {
     Angle(f32),
     /// Right and down are 1, left and up are -1.
     Corner(i8, i8),
-    Radial { is_circle: bool, extent: Extent, at: Option<(Length, Length)> },
-    Conic { from: f32, at: Option<(Length, Length)> },
+    Radial {
+        is_circle: bool,
+        extent: Extent,
+        at: Option<(Length, Length)>,
+    },
+    Conic {
+        from: f32,
+        at: Option<(Length, Length)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -827,7 +834,8 @@ pub fn font_size(c: C, x: &Context, is_monospace: bool) -> Option<NewSize> {
     if let Some(word) = SIZES.iter().position(|size| c.keyword(size)) {
         return Some(NewSize { px: word_size(word, is_monospace, x.quirks), word: Some(word), is_absolute: false });
     }
-    let of_parent = |factor: f32| Some(NewSize { px: x.font.font_size * factor, word: None, is_absolute: x.font.is_absolute });
+    let of_parent =
+        |factor: f32| Some(NewSize { px: x.font.font_size * factor, word: None, is_absolute: x.font.is_absolute });
     if c.keyword("smaller") {
         return of_parent(1.0 / 1.2);
     }
@@ -860,10 +868,24 @@ fn font_weight(c: C, x: &Context) -> Option<f32> {
         return Some(700.0);
     }
     if c.keyword("bolder") {
-        return Some(if parent < 350.0 { 400.0 } else if parent < 550.0 { 700.0 } else { parent.max(900.0) });
+        return Some(if parent < 350.0 {
+            400.0
+        } else if parent < 550.0 {
+            700.0
+        } else {
+            parent.max(900.0)
+        });
     }
     if c.keyword("lighter") {
-        return Some(if parent < 100.0 { parent } else if parent < 550.0 { 100.0 } else if parent < 750.0 { 400.0 } else { 700.0 });
+        return Some(if parent < 100.0 {
+            parent
+        } else if parent < 550.0 {
+            100.0
+        } else if parent < 750.0 {
+            400.0
+        } else {
+            700.0
+        });
     }
     let is_function = matches!(c.peek()?, Token::Function(_));
     let weight = x.number(c)?;
@@ -906,12 +928,23 @@ fn ligatures(c: C) -> Option<Words> {
     if c.keyword("none") {
         return Some(Words::of("none"));
     }
-    let sets = ["common-ligatures no-common-ligatures", "discretionary-ligatures no-discretionary-ligatures", "historical-ligatures no-historical-ligatures", "contextual no-contextual"];
+    let sets = [
+        "common-ligatures no-common-ligatures",
+        "discretionary-ligatures no-discretionary-ligatures",
+        "historical-ligatures no-historical-ligatures",
+        "contextual no-contextual",
+    ];
     words(c, &sets, "normal")
 }
 
 fn numeric(c: C) -> Option<Words> {
-    let sets = ["lining-nums oldstyle-nums", "proportional-nums tabular-nums", "diagonal-fractions stacked-fractions", "ordinal", "slashed-zero"];
+    let sets = [
+        "lining-nums oldstyle-nums",
+        "proportional-nums tabular-nums",
+        "diagonal-fractions stacked-fractions",
+        "ordinal",
+        "slashed-zero",
+    ];
     words(c, &sets, "normal")
 }
 
@@ -976,7 +1009,11 @@ fn scheme(c: C) -> Option<Scheme> {
         } else if has_word("normal inherit initial unset revert revert-layer default", name) {
             return None;
         } else {
-            scheme.words.push(if has_word("light dark", name) { name.to_ascii_lowercase().into() } else { name.clone() });
+            scheme.words.push(if has_word("light dark", name) {
+                name.to_ascii_lowercase().into()
+            } else {
+                name.clone()
+            });
         }
     }
     (!scheme.words.is_empty()).then_some(scheme)
@@ -1049,7 +1086,8 @@ fn counter_style(c: C, with_text: bool) -> Option<CounterStyle> {
         return Some(CounterStyle::Text(text.clone()));
     }
     if let Some(mut inside) = c.function("symbols") {
-        let kind = ["cyclic", "numeric", "alphabetic", "symbolic", "fixed"].into_iter().find(|kind| inside.keyword(kind));
+        let kind =
+            ["cyclic", "numeric", "alphabetic", "symbolic", "fixed"].into_iter().find(|kind| inside.keyword(kind));
         let mut out = kind.filter(|kind| *kind != "symbolic").map_or(String::new(), |kind| format!("{kind} "));
         while let Some(text) = inside.text() {
             let _ = write_text(&mut out, text);
@@ -1058,7 +1096,11 @@ fn counter_style(c: C, with_text: bool) -> Option<CounterStyle> {
         return (inside.is_done() && out.contains('"')).then(|| CounterStyle::Symbols(out.trim_end().into()));
     }
     let name = c.ident().filter(|name| !has_word(WIDE, name))?;
-    Some(CounterStyle::Name(if has_word(COUNTER_STYLES, name) { name.to_ascii_lowercase().into() } else { name.clone() }))
+    Some(CounterStyle::Name(if has_word(COUNTER_STYLES, name) {
+        name.to_ascii_lowercase().into()
+    } else {
+        name.clone()
+    }))
 }
 
 fn quotes(c: C) -> Option<Quotes> {
@@ -1077,7 +1119,9 @@ fn quotes(c: C) -> Option<Quotes> {
 
 fn display(c: C, x: &Context) -> Option<Display> {
     let whole = *c;
-    if let Some(display) = Display::read(c, x) && c.is_done() {
+    if let Some(display) = Display::read(c, x)
+        && c.is_done()
+    {
         return Some(display);
     }
     // The long form: outside, inside and list-item in any order.
@@ -1089,7 +1133,9 @@ fn display(c: C, x: &Context) -> Option<Display> {
             "block" if is_inline.is_none() => is_inline = Some(false),
             "inline" if is_inline.is_none() => is_inline = Some(true),
             "list-item" if !is_item => is_item = true,
-            word @ ("flow" | "flow-root" | "flex" | "grid" | "table" | "ruby" | "math") if inside.is_none() => inside = Some(word.to_string()),
+            word @ ("flow" | "flow-root" | "flex" | "grid" | "table" | "ruby" | "math") if inside.is_none() => {
+                inside = Some(word.to_string())
+            }
             _ => return None,
         }
     }
@@ -1203,8 +1249,13 @@ fn image(c: C, x: &Context) -> Option<Image> {
                     }
                     Some((image, resolution, kind))
                 })?),
-                "image" | "-webkit-linear-gradient" | "-webkit-radial-gradient" | "-webkit-repeating-linear-gradient"
-                | "-webkit-repeating-radial-gradient" | "-webkit-gradient" | "-webkit-cross-fade" => {
+                "image"
+                | "-webkit-linear-gradient"
+                | "-webkit-radial-gradient"
+                | "-webkit-repeating-linear-gradient"
+                | "-webkit-repeating-radial-gradient"
+                | "-webkit-gradient"
+                | "-webkit-cross-fade" => {
                     let mut text = format!("{name}(");
                     computed_text(&mut inside, x, false, &mut text);
                     Image::Other(format!("{text})").into())
@@ -1284,11 +1335,17 @@ fn gradient(c: C, x: &Context, kind: &str, is_repeating: bool) -> Option<Gradien
                 }
             }
             let has_one_radius = matches!(extent, Some(Extent::Radii(_, None)));
-            if is_circle.is_some_and(|is_circle| matches!(extent, Some(Extent::Radii(..))) && is_circle != has_one_radius) {
+            if is_circle
+                .is_some_and(|is_circle| matches!(extent, Some(Extent::Radii(..))) && is_circle != has_one_radius)
+            {
                 return None;
             }
             let at = if c.keyword("at") { Some(position(c, x)?) } else { None };
-            Shape::Radial { is_circle: is_circle.unwrap_or(has_one_radius), extent: extent.unwrap_or(Extent::FarthestCorner), at }
+            Shape::Radial {
+                is_circle: is_circle.unwrap_or(has_one_radius),
+                extent: extent.unwrap_or(Extent::FarthestCorner),
+                at,
+            }
         }
         _ => {
             let from = if c.keyword("from") { x.angle(c, true)? as f32 } else { 0.0 };
@@ -1313,7 +1370,9 @@ fn gradient(c: C, x: &Context, kind: &str, is_repeating: bool) -> Option<Gradien
         }
         stops.push(Stop { ink, at });
         // A second place is the same colour once more.
-        if ink.is_some() && let Some(second) = place(c) {
+        if ink.is_some()
+            && let Some(second) = place(c)
+        {
             stops.push(Stop { ink, at: Some(second) });
         }
         if !c.eat(&Token::Comma) {
@@ -1334,7 +1393,13 @@ fn place(c: C, x: &Context, [start, end]: [&str; 2]) -> Option<Length> {
     if c.keyword("center") {
         return Some(Length::Percent(50.0));
     }
-    let side = if c.keyword(start) { Some(false) } else if c.keyword(end) { Some(true) } else { None };
+    let side = if c.keyword(start) {
+        Some(false)
+    } else if c.keyword(end) {
+        Some(true)
+    } else {
+        None
+    };
     match (side, x.length(c)) {
         (None, length) => length,
         (Some(is_end), None) => Some(Length::Percent(if is_end { 100.0 } else { 0.0 })),
@@ -1360,7 +1425,9 @@ pub fn position(c: C, x: &Context) -> Option<(Length, Length)> {
     }
     let half = Length::Percent(50.0);
     let read = |c: C, with_offset: bool| {
-        for (word, is_x, is_end) in [("left", true, false), ("right", true, true), ("top", false, false), ("bottom", false, true)] {
+        for (word, is_x, is_end) in
+            [("left", true, false), ("right", true, true), ("top", false, false), ("bottom", false, true)]
+        {
             if c.keyword(word) {
                 let edge = Length::Percent(if is_end { 100.0 } else { 0.0 });
                 let length = match if with_offset { x.length(c) } else { None } {
@@ -1437,8 +1504,27 @@ fn transforms(c: C, x: &Context) -> Option<Spaced<Transform>> {
         let (name, mut inside) = c.block()?;
         use TransformKind::*;
         let kinds = [
-            Matrix, Matrix3d, Translate, TranslateX, TranslateY, TranslateZ, Translate3d, Scale, ScaleX, ScaleY, ScaleZ, Scale3d, Rotate, RotateX,
-            RotateY, RotateZ, Rotate3d, Skew, SkewX, SkewY, Perspective,
+            Matrix,
+            Matrix3d,
+            Translate,
+            TranslateX,
+            TranslateY,
+            TranslateZ,
+            Translate3d,
+            Scale,
+            ScaleX,
+            ScaleY,
+            ScaleZ,
+            Scale3d,
+            Rotate,
+            RotateX,
+            RotateY,
+            RotateZ,
+            Rotate3d,
+            Skew,
+            SkewX,
+            SkewY,
+            Perspective,
         ];
         let kind = kinds.into_iter().find(|kind| kind.word().eq_ignore_ascii_case(name))?;
         let mut count = 0;
@@ -1557,7 +1643,11 @@ fn computed_text(c: C, x: &Context, with_lengths: bool, out: &mut String) {
             length.print(out);
         } else if let Some(token) = c.next() {
             let text = token.to_string();
-            out.push_str(&if let Token::Ident(_) | Token::Function(_) = token { text.to_ascii_lowercase() } else { text });
+            out.push_str(&if let Token::Ident(_) | Token::Function(_) = token {
+                text.to_ascii_lowercase()
+            } else {
+                text
+            });
             if *token == Token::Comma {
                 out.push(' ');
             }
@@ -1597,7 +1687,8 @@ fn filters(c: C, x: &Context) -> Option<Option<Rc<str>>> {
                 }
             }
             "brightness" | "contrast" | "saturate" | "grayscale" | "invert" | "opacity" | "sepia" => {
-                let share = if is_empty { 1.0 } else { x.number_or_percent(&mut inside).filter(|share| *share >= 0.0)? };
+                let share =
+                    if is_empty { 1.0 } else { x.number_or_percent(&mut inside).filter(|share| *share >= 0.0)? };
                 let has_end = matches!(name.as_str(), "grayscale" | "invert" | "opacity" | "sepia");
                 print_number(&mut out, if has_end { share.min(1.0) } else { share });
             }
@@ -1632,7 +1723,11 @@ fn will_change(c: C) -> Option<Words> {
     if c.keyword("auto") {
         return Some(Words::of("auto"));
     }
-    let names = c.list(|c| c.ident().filter(|name| !has_word("inherit initial unset revert revert-layer default none all auto will-change", name)))?;
+    let names = c.list(|c| {
+        c.ident().filter(|name| {
+            !has_word("inherit initial unset revert revert-layer default none all auto will-change", name)
+        })
+    })?;
     Some(Words(names.iter().map(|name| name.to_ascii_lowercase()).collect::<Vec<_>>().join(", ").into()))
 }
 
@@ -1644,18 +1739,33 @@ fn align(c: C, x: &Context, plain: &str, places: &str, with_baseline: bool) -> O
     if with_baseline {
         let is_last = c.keyword("last");
         if is_last || c.keyword("first") {
-            return c.keyword("baseline").then_some(Align { word: if is_last { AlignWord::LastBaseline } else { AlignWord::Baseline }, ..Align::NORMAL });
+            return c.keyword("baseline").then_some(Align {
+                word: if is_last { AlignWord::LastBaseline } else { AlignWord::Baseline },
+                ..Align::NORMAL
+            });
         }
         if c.keyword("baseline") {
             return Some(Align { word: AlignWord::Baseline, ..Align::NORMAL });
         }
     }
-    let is_safe = if c.keyword("safe") { Some(true) } else if c.keyword("unsafe") { Some(false) } else { None };
+    let is_safe = if c.keyword("safe") {
+        Some(true)
+    } else if c.keyword("unsafe") {
+        Some(false)
+    } else {
+        None
+    };
     Some(Align { word: word(c, places)?, is_safe, is_legacy: false })
 }
 
 fn align_content(c: C, x: &Context) -> Option<Align> {
-    let align = align(c, x, "normal stretch space-between space-around space-evenly", "center start end flow-start flow-end", true)?;
+    let align = align(
+        c,
+        x,
+        "normal stretch space-between space-around space-evenly",
+        "center start end flow-start flow-end",
+        true,
+    )?;
     (align.word != AlignWord::LastBaseline).then_some(align)
 }
 
@@ -1664,9 +1774,11 @@ fn justify_items(c: C, x: &Context) -> Option<Align> {
     if is_first && c.is_done() {
         return Some(Align::NORMAL);
     }
-    let align = align(c, x, "normal stretch", "center start end self-start self-end flow-start flow-end left right", true)?;
+    let align =
+        align(c, x, "normal stretch", "center start end self-start self-end flow-start flow-end left right", true)?;
     if is_first || c.keyword("legacy") {
-        let fits = align.is_safe.is_none() && matches!(align.word, AlignWord::Left | AlignWord::Right | AlignWord::Center);
+        let fits =
+            align.is_safe.is_none() && matches!(align.word, AlignWord::Left | AlignWord::Right | AlignWord::Center);
         return fits.then_some(Align { is_legacy: true, ..align });
     }
     Some(align)
@@ -1679,12 +1791,17 @@ fn gap(c: C, x: &Context) -> Option<Gap> {
 // Grids.
 
 fn breadth(c: C, x: &Context, with_fr: bool) -> Option<Breadth> {
-    for (word, breadth) in [("auto", Breadth::Auto), ("min-content", Breadth::MinContent), ("max-content", Breadth::MaxContent)] {
+    for (word, breadth) in
+        [("auto", Breadth::Auto), ("min-content", Breadth::MinContent), ("max-content", Breadth::MaxContent)]
+    {
         if c.keyword(word) {
             return Some(breadth);
         }
     }
-    if with_fr && let Some(Token::Dimension(number, unit)) = c.peek() && unit.eq_ignore_ascii_case("fr") {
+    if with_fr
+        && let Some(Token::Dimension(number, unit)) = c.peek()
+        && unit.eq_ignore_ascii_case("fr")
+    {
         c.next();
         return (number.value >= 0.0).then_some(Breadth::Fr(number.value as f32));
     }
@@ -1754,11 +1871,15 @@ fn track_list(c: C, x: &Context, is_subgrid: bool, may_repeat: bool) -> Option<V
     }
     // Beside a repeat that fills the space every track must have a length on one side.
     let is_fixed = |item: &TrackItem| match item {
-        TrackItem::Track(Track::Is(Breadth::Length(_)) | Track::MinMax(Breadth::Length(_), _) | Track::MinMax(_, Breadth::Length(_))) => true,
+        TrackItem::Track(
+            Track::Is(Breadth::Length(_)) | Track::MinMax(Breadth::Length(_), _) | Track::MinMax(_, Breadth::Length(_)),
+        ) => true,
         TrackItem::Names(_) => true,
         _ => false,
     };
-    let all_fixed = items.iter().all(|item| if let TrackItem::Repeat(_, inner) = item { inner.iter().all(is_fixed) } else { is_fixed(item) });
+    let all_fixed = items
+        .iter()
+        .all(|item| if let TrackItem::Repeat(_, inner) = item { inner.iter().all(is_fixed) } else { is_fixed(item) });
     (autos == 0 || (autos == 1 && (all_fixed || is_subgrid))).then_some(items)
 }
 
@@ -1804,7 +1925,8 @@ fn areas_fit(rows: &[Vec<Option<Rc<str>>>]) -> bool {
             let Some(name) = name else { continue };
             match seen.iter_mut().find(|(seen, ..)| *seen == &**name) {
                 Some((_, [left, top, right, bottom], count)) => {
-                    (*left, *top, *right, *bottom, *count) = ((*left).min(x), (*top).min(y), (*right).max(x), (*bottom).max(y), *count + 1);
+                    (*left, *top, *right, *bottom, *count) =
+                        ((*left).min(x), (*top).min(y), (*right).max(x), (*bottom).max(y), *count + 1);
                 }
                 None => seen.push((name, [x, y, x, y], 1)),
             }
@@ -1842,7 +1964,9 @@ fn grid_line(c: C, x: &Context) -> Option<GridLine> {
             // It never stands between the two others.
             line.is_span = true;
             (i != 1 || matches!(c.peek(), None | Some(Token::Delim('/')))).then_some(())?;
-        } else if line.number.is_none() && let Some(number) = x.integer(c) {
+        } else if line.number.is_none()
+            && let Some(number) = x.integer(c)
+        {
             line.number = Some(number);
         } else {
             let name = c.ident().filter(|name| is_line_name(name) && line.name.is_none())?;
@@ -1878,7 +2002,11 @@ fn text_overflow(c: C) -> Option<TextOverflow> {
     if c.keyword("clip") {
         return Some(TextOverflow::Clip);
     }
-    if c.keyword("ellipsis") { Some(TextOverflow::Ellipsis) } else { c.text().map(|text| TextOverflow::Text(text.clone())) }
+    if c.keyword("ellipsis") {
+        Some(TextOverflow::Ellipsis)
+    } else {
+        c.text().map(|text| TextOverflow::Text(text.clone()))
+    }
 }
 
 fn content(c: C, x: &Context) -> Option<Content> {
@@ -1906,7 +2034,12 @@ fn content_part(c: C, x: &Context) -> Option<ContentPart> {
     if let Some(text) = c.text() {
         return Some(ContentPart::Text(text.clone()));
     }
-    for (word, part) in [("open-quote", ContentPart::OpenQuote), ("close-quote", ContentPart::CloseQuote), ("no-open-quote", ContentPart::NoOpenQuote), ("no-close-quote", ContentPart::NoCloseQuote)] {
+    for (word, part) in [
+        ("open-quote", ContentPart::OpenQuote),
+        ("close-quote", ContentPart::CloseQuote),
+        ("no-open-quote", ContentPart::NoOpenQuote),
+        ("no-close-quote", ContentPart::NoCloseQuote),
+    ] {
         if c.keyword(word) {
             return Some(part);
         }
@@ -1920,8 +2053,13 @@ fn content_part(c: C, x: &Context) -> Option<ContentPart> {
     let is_many = matches!(c.peek()?, Token::Function(name) if name.eq_ignore_ascii_case("counters"));
     if let Some(mut inside) = c.function(if is_many { "counters" } else { "counter" }) {
         let name = inside.ident()?.clone();
-        let between = if is_many { inside.eat(&Token::Comma).then(|| inside.text().cloned()).flatten().map(Some)? } else { None };
-        let style = if inside.eat(&Token::Comma) { counter_style(&mut inside, false)? } else { CounterStyle::Name("decimal".into()) };
+        let between =
+            if is_many { inside.eat(&Token::Comma).then(|| inside.text().cloned()).flatten().map(Some)? } else { None };
+        let style = if inside.eat(&Token::Comma) {
+            counter_style(&mut inside, false)?
+        } else {
+            CounterStyle::Name("decimal".into())
+        };
         return inside.is_done().then_some(ContentPart::Counter(name, between, style));
     }
     image(c, x).map(ContentPart::Image)
@@ -2052,8 +2190,12 @@ impl Print for Rc<[Family]> {
             match family {
                 Family::Generic(name) => out.push_str(name),
                 Family::Name(name) => {
-                    let starts_well = !name.starts_with(|c: char| c.is_ascii_digit()) && !name.starts_with("--") && !name.is_empty() && **name != *"-";
-                    let is_ident = starts_well && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii());
+                    let starts_well = !name.starts_with(|c: char| c.is_ascii_digit())
+                        && !name.starts_with("--")
+                        && !name.is_empty()
+                        && **name != *"-";
+                    let is_ident = starts_well
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii());
                     let is_taken = has_word(GENERIC, name) || has_word(WIDE, name);
                     let _ = if is_ident && !is_taken { write_ident(out, name) } else { write_text(out, name) };
                 }
@@ -2260,7 +2402,8 @@ impl Gradient {
             }
             Shape::Corner(right, down) => {
                 if (*right, *down) != (0, 1) {
-                    let words = ["to", ["left", "", "right"][(right + 1) as usize], ["top", "", "bottom"][(down + 1) as usize]];
+                    let words =
+                        ["to", ["left", "", "right"][(right + 1) as usize], ["top", "", "bottom"][(down + 1) as usize]];
                     parts.push(words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "));
                 }
                 "linear"
@@ -2377,7 +2520,9 @@ impl Print for Transform {
                     out.push_str("deg");
                 }
                 (Length::Px(number), Perspective) if number.is_infinite() => out.push_str("none"),
-                (Length::Px(number), Matrix | Matrix3d | Scale | ScaleX | ScaleY | ScaleZ | Scale3d) => number.print(out, style),
+                (Length::Px(number), Matrix | Matrix3d | Scale | ScaleX | ScaleY | ScaleZ | Scale3d) => {
+                    number.print(out, style)
+                }
                 (arg, _) => arg.print(out),
             }
         }
@@ -2419,7 +2564,13 @@ impl Print for Rotation {
 
 impl Print for [f32; 3] {
     fn print(&self, out: &mut String, style: &Computed) {
-        let count = if self[2] != 1.0 { 3 } else if self[1] != self[0] { 2 } else { 1 };
+        let count = if self[2] != 1.0 {
+            3
+        } else if self[1] != self[0] {
+            2
+        } else {
+            1
+        };
         for (i, part) in self[..count].iter().enumerate() {
             out.push_str(if i > 0 { " " } else { "" });
             part.print(out, style);
@@ -2518,7 +2669,13 @@ fn print_items(items: &[TrackItem], out: &mut String, style: &Computed) {
 
 impl Print for Tracks {
     fn print(&self, out: &mut String, style: &Computed) {
-        out.push_str(if self.is_subgrid { "subgrid" } else if self.items.is_empty() { "none" } else { "" });
+        out.push_str(if self.is_subgrid {
+            "subgrid"
+        } else if self.items.is_empty() {
+            "none"
+        } else {
+            ""
+        });
         out.push_str(if self.is_subgrid && !self.items.is_empty() { " " } else { "" });
         print_items(&self.items, out, style);
     }
@@ -2550,7 +2707,11 @@ impl Print for GridLine {
     fn print(&self, out: &mut String, _: &Computed) {
         let mut parts = Vec::new();
         parts.extend(self.is_span.then(|| "span".to_string()));
-        parts.extend(self.number.filter(|number| !(self.is_span && *number == 1 && self.name.is_some())).map(|number| number.to_string()));
+        parts.extend(
+            self.number
+                .filter(|number| !(self.is_span && *number == 1 && self.name.is_some()))
+                .map(|number| number.to_string()),
+        );
         parts.extend(self.name.as_ref().map(|name| Token::Ident(name.clone()).to_string()));
         out.push_str(&if parts.is_empty() { "auto".into() } else { parts.join(" ") });
     }

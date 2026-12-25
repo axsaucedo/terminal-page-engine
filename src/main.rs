@@ -129,7 +129,8 @@ impl Words {
     }
 
     fn add(&mut self, tree: &Tree, styles: &Styles, parent: NodeId) {
-        let is_pre = styles.get(parent).is_some_and(|style| style.text.white_space_collapse == WhiteSpaceCollapse::Preserve);
+        let is_pre =
+            styles.get(parent).is_some_and(|style| style.text.white_space_collapse == WhiteSpaceCollapse::Preserve);
         for node in tree.children(parent) {
             match &tree[node].data {
                 Data::Text(text) => text.chars().for_each(|c| self.add_char(c, is_pre)),
@@ -144,8 +145,19 @@ impl Words {
                     let display = styles.get(node).map_or(Inline, |style| style.layout.display);
                     let is_block = !matches!(
                         display,
-                        Inline | InlineBlock | InlineFlex | InlineGrid | InlineTable | InlineListItem | InlineBlockListItem | WebkitInlineBox
-                            | Contents | TableCell | Ruby | RubyText | Math
+                        Inline
+                            | InlineBlock
+                            | InlineFlex
+                            | InlineGrid
+                            | InlineTable
+                            | InlineListItem
+                            | InlineBlockListItem
+                            | WebkitInlineBox
+                            | Contents
+                            | TableCell
+                            | Ruby
+                            | RubyText
+                            | Math
                     );
                     if is_block {
                         self.end_line();

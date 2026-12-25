@@ -42,7 +42,13 @@ pub enum Wide {
 
 pub fn wide(tokens: &[Token]) -> Option<Wide> {
     let mut c = Cursor::new(tokens);
-    let words = [("initial", Wide::Initial), ("inherit", Wide::Inherit), ("unset", Wide::Unset), ("revert", Wide::Revert), ("revert-layer", Wide::RevertLayer)];
+    let words = [
+        ("initial", Wide::Initial),
+        ("inherit", Wide::Inherit),
+        ("unset", Wide::Unset),
+        ("revert", Wide::Revert),
+        ("revert-layer", Wide::RevertLayer),
+    ];
     let found = words.into_iter().find(|(word, _)| c.keyword(word)).map(|(_, wide)| wide);
     found.filter(|_| c.is_done())
 }
@@ -57,7 +63,12 @@ const INSET: Four = [Prop::Top, Prop::Right, Prop::Bottom, Prop::Left];
 const WIDTHS: Four = [Prop::BorderTopWidth, Prop::BorderRightWidth, Prop::BorderBottomWidth, Prop::BorderLeftWidth];
 const STYLES: Four = [Prop::BorderTopStyle, Prop::BorderRightStyle, Prop::BorderBottomStyle, Prop::BorderLeftStyle];
 const COLORS: Four = [Prop::BorderTopColor, Prop::BorderRightColor, Prop::BorderBottomColor, Prop::BorderLeftColor];
-const RADII: Four = [Prop::BorderTopLeftRadius, Prop::BorderTopRightRadius, Prop::BorderBottomRightRadius, Prop::BorderBottomLeftRadius];
+const RADII: Four = [
+    Prop::BorderTopLeftRadius,
+    Prop::BorderTopRightRadius,
+    Prop::BorderBottomRightRadius,
+    Prop::BorderBottomLeftRadius,
+];
 const SIZE: Four = [Prop::Width, Prop::Height, Prop::Width, Prop::Height];
 const MIN_SIZE: Four = [Prop::MinWidth, Prop::MinHeight, Prop::MinWidth, Prop::MinHeight];
 const MAX_SIZE: Four = [Prop::MaxWidth, Prop::MaxHeight, Prop::MaxWidth, Prop::MaxHeight];
@@ -181,12 +192,58 @@ const WITH_WEBKIT: &str = "align-content align-items align-self appearance backg
     font-feature-settings justify-content mask-image opacity order perspective transform transform-origin writing-mode";
 
 const SHORTHANDS: &[&str] = &[
-    "margin", "padding", "inset", "border-width", "border-style", "border-color", "margin-block", "margin-inline", "padding-block", "padding-inline",
-    "inset-block", "inset-inline", "border-block-width", "border-inline-width", "border-block-style", "border-inline-style", "border-block-color",
-    "border-inline-color", "border", "border-top", "border-right", "border-bottom", "border-left", "border-block", "border-inline",
-    "border-block-start", "border-block-end", "border-inline-start", "border-inline-end", "outline", "columns", "flex-flow", "list-style",
-    "text-decoration", "border-radius", "gap", "overflow", "place-content", "place-items", "place-self", "background", "background-position",
-    "white-space", "text-wrap", "font", "font-variant", "flex", "grid-row", "grid-column", "grid-area", "grid-template", "grid",
+    "margin",
+    "padding",
+    "inset",
+    "border-width",
+    "border-style",
+    "border-color",
+    "margin-block",
+    "margin-inline",
+    "padding-block",
+    "padding-inline",
+    "inset-block",
+    "inset-inline",
+    "border-block-width",
+    "border-inline-width",
+    "border-block-style",
+    "border-inline-style",
+    "border-block-color",
+    "border-inline-color",
+    "border",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "border-block",
+    "border-inline",
+    "border-block-start",
+    "border-block-end",
+    "border-inline-start",
+    "border-inline-end",
+    "outline",
+    "columns",
+    "flex-flow",
+    "list-style",
+    "text-decoration",
+    "border-radius",
+    "gap",
+    "overflow",
+    "place-content",
+    "place-items",
+    "place-self",
+    "background",
+    "background-position",
+    "white-space",
+    "text-wrap",
+    "font",
+    "font-variant",
+    "flex",
+    "grid-row",
+    "grid-column",
+    "grid-area",
+    "grid-template",
+    "grid",
 ];
 
 pub enum Named {
@@ -213,7 +270,9 @@ impl Names {
             return Some(Named::One(Target::Custom(name.into())));
         }
         let small = name.to_ascii_lowercase();
-        let plain = small.strip_prefix("-webkit-").filter(|plain| WITH_WEBKIT.split_ascii_whitespace().any(|known| known == *plain));
+        let plain = small
+            .strip_prefix("-webkit-")
+            .filter(|plain| WITH_WEBKIT.split_ascii_whitespace().any(|known| known == *plain));
         let real = ALIASES.iter().find(|(old, _)| *old == small).map(|(_, new)| *new).or(plain).unwrap_or(&small);
         if real == "all" {
             return Some(Named::One(Target::All));
@@ -239,9 +298,29 @@ pub fn is_quirky(target: &Target) -> bool {
     use Prop::*;
     match target {
         Target::Prop(prop) => {
-            MARGIN.contains(prop) || PADDING.contains(prop) || INSET.contains(prop) || WIDTHS.contains(prop) || COLORS.contains(prop)
-                || matches!(prop, BackgroundColor | Color | BorderSpacing | Clip | FontSize | Width | Height | MinWidth | MinHeight | MaxWidth
-                    | MaxHeight | LetterSpacing | WordSpacing | TextIndent | VerticalAlign)
+            MARGIN.contains(prop)
+                || PADDING.contains(prop)
+                || INSET.contains(prop)
+                || WIDTHS.contains(prop)
+                || COLORS.contains(prop)
+                || matches!(
+                    prop,
+                    BackgroundColor
+                        | Color
+                        | BorderSpacing
+                        | Clip
+                        | FontSize
+                        | Width
+                        | Height
+                        | MinWidth
+                        | MinHeight
+                        | MaxWidth
+                        | MaxHeight
+                        | LetterSpacing
+                        | WordSpacing
+                        | TextIndent
+                        | VerticalAlign
+                )
         }
         _ => false,
     }
@@ -255,7 +334,11 @@ pub fn has_var(tokens: &[Token]) -> bool {
 pub fn with_whole_urls(tokens: &[Token], base: &Url) -> Vec<Token> {
     let whole = |text: &Rc<str>| {
         let is_kept = text.is_empty() || text.starts_with('#');
-        Token::Url(if is_kept { text.clone() } else { url::parse(text, Some(base)).map_or(text.clone(), |url| url.to_string().into()) })
+        Token::Url(if is_kept {
+            text.clone()
+        } else {
+            url::parse(text, Some(base)).map_or(text.clone(), |url| url.to_string().into())
+        })
     };
     let mut out = Vec::with_capacity(tokens.len());
     let mut c = Cursor::new(tokens);
@@ -280,7 +363,15 @@ pub fn with_whole_urls(tokens: &[Token], base: &Url) -> Vec<Token> {
 // From one declaration to its parts.
 
 /// Reads one declaration and adds what it sets, or nothing if it is not valid.
-pub fn read(names: &Names, name: &str, tokens: Vec<Token>, important: bool, quirks: bool, x: &mut Context, out: &mut Vec<Declaration>) -> bool {
+pub fn read(
+    names: &Names,
+    name: &str,
+    tokens: Vec<Token>,
+    important: bool,
+    quirks: bool,
+    x: &mut Context,
+    out: &mut Vec<Declaration>,
+) -> bool {
     let Some(named) = names.find(name) else { return false };
     if tokens.contains(&Token::Bad) {
         return false;
@@ -316,7 +407,11 @@ pub fn read(names: &Names, name: &str, tokens: Vec<Token>, important: bool, quir
             add(target, value);
         }
         Named::Shorthand(short) => {
-            let whole = if let Some(wide) = wide(&tokens) { Some(Value::Wide(wide)) } else { has_var.then(|| Value::Var(Some(short), tokens.clone().into())) };
+            let whole = if let Some(wide) = wide(&tokens) {
+                Some(Value::Wide(wide))
+            } else {
+                has_var.then(|| Value::Var(Some(short), tokens.clone().into()))
+            };
             if let Some(value) = whole {
                 for target in parts(names, short) {
                     add(target, value.clone());
@@ -347,12 +442,25 @@ fn is_valid(target: &Target, tokens: &[Token], x: &Context) -> bool {
 type Parts = Vec<(Target, Option<Vec<Token>>)>;
 
 const FONT_REST: [&str; 8] = [
-    "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-feature-settings",
-    "font-variation-settings", "font-optical-sizing",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-east-asian",
+    "font-variant-position",
+    "font-kerning",
+    "font-feature-settings",
+    "font-variation-settings",
+    "font-optical-sizing",
 ];
 const BACKGROUND: [&str; 9] = [
-    "background-image", "background-position-x", "background-position-y", "background-size", "background-repeat", "background-attachment",
-    "background-origin", "background-clip", "background-color",
+    "background-image",
+    "background-position-x",
+    "background-position-y",
+    "background-size",
+    "background-repeat",
+    "background-attachment",
+    "background-origin",
+    "background-clip",
+    "background-color",
 ];
 const AUTO_GRID: [&str; 3] = ["grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
 
@@ -373,8 +481,15 @@ pub fn parts(names: &Names, short: &str) -> Vec<Target> {
             let both = ["start", "end"].map(|end| parts(names, &format!("{short}-{end}")));
             both.into_iter().flatten().collect()
         }
-        "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block-start" | "border-block-end" | "border-inline-start"
-        | "border-inline-end" | "outline" => ["width", "style", "color"].map(|part| names.target(&format!("{short}-{part}"))).to_vec(),
+        "border-top"
+        | "border-right"
+        | "border-bottom"
+        | "border-left"
+        | "border-block-start"
+        | "border-block-end"
+        | "border-inline-start"
+        | "border-inline-end"
+        | "outline" => ["width", "style", "color"].map(|part| names.target(&format!("{short}-{part}"))).to_vec(),
         "margin-block" | "margin-inline" | "padding-block" | "padding-inline" | "inset-block" | "inset-inline" => {
             ["start", "end"].map(|end| names.target(&format!("{short}-{end}"))).to_vec()
         }
@@ -385,7 +500,12 @@ pub fn parts(names: &Names, short: &str) -> Vec<Target> {
         "columns" => list(&["column-width", "column-count"]),
         "flex-flow" => list(&["flex-direction", "flex-wrap"]),
         "list-style" => list(&["list-style-position", "list-style-image", "list-style-type"]),
-        "text-decoration" => list(&["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"]),
+        "text-decoration" => list(&[
+            "text-decoration-line",
+            "text-decoration-thickness",
+            "text-decoration-style",
+            "text-decoration-color",
+        ]),
         "gap" => list(&["row-gap", "column-gap"]),
         "overflow" => list(&["overflow-x", "overflow-y"]),
         "place-content" => list(&["align-content", "justify-content"]),
@@ -395,11 +515,23 @@ pub fn parts(names: &Names, short: &str) -> Vec<Target> {
         "background" => list(&BACKGROUND),
         "white-space" => list(&["white-space-collapse", "text-wrap-mode"]),
         "text-wrap" => list(&["text-wrap-mode", "text-wrap-style"]),
-        "font-variant" => {
-            list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric", "font-variant-east-asian", "font-variant-position"])
-        }
+        "font-variant" => list(&[
+            "font-variant-ligatures",
+            "font-variant-caps",
+            "font-variant-numeric",
+            "font-variant-east-asian",
+            "font-variant-position",
+        ]),
         "font" => {
-            let mut out = list(&["font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family"]);
+            let mut out = list(&[
+                "font-style",
+                "font-variant-caps",
+                "font-weight",
+                "font-stretch",
+                "font-size",
+                "line-height",
+                "font-family",
+            ]);
             out.extend(list(&FONT_REST));
             out
         }
@@ -473,7 +605,8 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
         "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
             let four = four(&words)?;
             let is_valid = words.iter().all(|word| is_valid(&targets[0], word, x));
-            is_valid.then(|| targets.into_iter().zip(four).map(|(target, word)| (target, Some(word.to_vec()))).collect())
+            is_valid
+                .then(|| targets.into_iter().zip(four).map(|(target, word)| (target, Some(word.to_vec()))).collect())
         }
         "border-radius" => {
             let (first, second) = at_slash(tokens)?;
@@ -489,16 +622,30 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
             is_valid.then(|| targets.into_iter().enumerate().map(|(i, target)| (target, Some(corner(i)))).collect())
         }
         "border" | "border-block" | "border-inline" => {
-            let one = any_order(&[Target::Prop(WIDTHS[0]), Target::Prop(STYLES[0]), Target::Prop(COLORS[0])], tokens, x)?;
+            let one =
+                any_order(&[Target::Prop(WIDTHS[0]), Target::Prop(STYLES[0]), Target::Prop(COLORS[0])], tokens, x)?;
             let kind = |i: usize| if short == "border" { i / 4 } else { i % 3 };
             Some(targets.into_iter().enumerate().map(|(i, target)| (target, one[kind(i)].1.clone())).collect())
         }
-        "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block-start" | "border-block-end" | "border-inline-start"
-        | "border-inline-end" | "outline" => any_order(&targets, tokens, x),
+        "border-top"
+        | "border-right"
+        | "border-bottom"
+        | "border-left"
+        | "border-block-start"
+        | "border-block-end"
+        | "border-inline-start"
+        | "border-inline-end"
+        | "outline" => any_order(&targets, tokens, x),
         "columns" | "flex-flow" | "text-decoration" => any_order(&targets, tokens, x),
         "font-variant" => {
             if words.len() == 1 && is_word(words[0], "none") {
-                return Some(targets.into_iter().enumerate().map(|(i, target)| (target, (i == 0).then(|| ident("none")))).collect());
+                return Some(
+                    targets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, target)| (target, (i == 0).then(|| ident("none"))))
+                        .collect(),
+                );
             }
             if words.len() == 1 && is_word(words[0], "normal") {
                 return Some(targets.into_iter().map(|target| (target, None)).collect());
@@ -506,16 +653,29 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
             // Each word on its own, because the words of one property may stand apart.
             let mut found: Vec<Vec<&[Token]>> = vec![Vec::new(); targets.len()];
             for word in &words {
-                let slot = targets.iter().position(|target| !is_word(word, "normal") && !is_word(word, "none") && is_valid(target, word, x))?;
+                let slot = targets.iter().position(|target| {
+                    !is_word(word, "normal") && !is_word(word, "none") && is_valid(target, word, x)
+                })?;
                 found[slot].push(word);
             }
-            let is_valid = targets.iter().zip(&found).all(|(target, words)| words.is_empty() || is_valid(target, &join(words), x));
-            is_valid.then(|| targets.into_iter().zip(found).map(|(target, words)| (target, (!words.is_empty()).then(|| join(&words)))).collect())
+            let is_valid =
+                targets.iter().zip(&found).all(|(target, words)| words.is_empty() || is_valid(target, &join(words), x));
+            is_valid.then(|| {
+                targets
+                    .into_iter()
+                    .zip(found)
+                    .map(|(target, words)| (target, (!words.is_empty()).then(|| join(&words))))
+                    .collect()
+            })
         }
         "list-style" => {
             // none can mean the picture, the sign or both.
             let (nones, others): (Vec<&[Token]>, Vec<&[Token]>) = words.iter().partition(|word| is_word(word, "none"));
-            let mut out = if others.is_empty() { targets.into_iter().map(|target| (target, None)).collect() } else { any_order(&targets, &join(&others), x)? };
+            let mut out = if others.is_empty() {
+                targets.into_iter().map(|target| (target, None)).collect()
+            } else {
+                any_order(&targets, &join(&others), x)?
+            };
             let free = out[1..].iter().filter(|(_, tokens)| tokens.is_none()).count();
             if nones.len() > free || words.is_empty() {
                 return None;
@@ -525,9 +685,25 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
             }
             Some(out)
         }
-        "gap" | "overflow" | "grid-row" | "grid-column" | "place-content" | "place-items" | "place-self" | "margin-block" | "margin-inline"
-        | "padding-block" | "padding-inline" | "inset-block" | "inset-inline" | "border-block-width" | "border-inline-width" | "border-block-style"
-        | "border-inline-style" | "border-block-color" | "border-inline-color" => two(targets, tokens, &words, short, x),
+        "gap"
+        | "overflow"
+        | "grid-row"
+        | "grid-column"
+        | "place-content"
+        | "place-items"
+        | "place-self"
+        | "margin-block"
+        | "margin-inline"
+        | "padding-block"
+        | "padding-inline"
+        | "inset-block"
+        | "inset-inline"
+        | "border-block-width"
+        | "border-inline-width"
+        | "border-block-style"
+        | "border-inline-style"
+        | "border-block-color"
+        | "border-inline-color" => two(targets, tokens, &words, short, x),
         "grid-area" => {
             let mut lines = vec![at_slash(tokens)?];
             while let Some(rest) = lines[lines.len() - 1].1 {
@@ -552,7 +728,8 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
                 across.push(x_part);
                 down.push(y_part);
             }
-            (!across.is_empty()).then(|| targets.into_iter().zip([Some(with_commas(across)), Some(with_commas(down))]).collect())
+            (!across.is_empty())
+                .then(|| targets.into_iter().zip([Some(with_commas(across)), Some(with_commas(down))]).collect())
         }
         "background" => background(targets, tokens, x),
         "white-space" => {
@@ -607,11 +784,15 @@ fn two(targets: Vec<Target>, tokens: &[Token], words: &[&[Token]], short: &str, 
         if is_valid(&targets[0], tokens, x) && is_valid(&targets[1], tokens, x) {
             (tokens.to_vec(), tokens.to_vec())
         } else {
-            let cut = (1..words.len()).find(|at| is_valid(&targets[0], &join(&words[..*at]), x) && is_valid(&targets[1], &join(&words[*at..]), x));
+            let cut = (1..words.len()).find(|at| {
+                is_valid(&targets[0], &join(&words[..*at]), x) && is_valid(&targets[1], &join(&words[*at..]), x)
+            });
             match cut {
                 Some(at) => (join(&words[..at]), join(&words[at..])),
                 // A baseline has no meaning along the line, where it is the start.
-                None if short == "place-content" && is_valid(&targets[0], tokens, x) => (tokens.to_vec(), ident("start")),
+                None if short == "place-content" && is_valid(&targets[0], tokens, x) => {
+                    (tokens.to_vec(), ident("start"))
+                }
                 None => return None,
             }
         }
@@ -641,7 +822,9 @@ fn split_position(words: &[&[Token]], x: &Context) -> Option<(Vec<Token>, Vec<To
         [a] if is_y(a) => Some((center(), a.to_vec())),
         [a] if is_x(a) || is_center(a) || is_length(a) => Some((a.to_vec(), center())),
         [a, b] => {
-            let fits = |a: &[Token], b: &[Token]| (is_x(a) || is_center(a) || is_length(a)) && (is_y(b) || is_center(b) || is_length(b));
+            let fits = |a: &[Token], b: &[Token]| {
+                (is_x(a) || is_center(a) || is_length(a)) && (is_y(b) || is_center(b) || is_length(b))
+            };
             if fits(a, b) {
                 return Some((a.to_vec(), b.to_vec()));
             }
@@ -686,21 +869,29 @@ fn background(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<Par
             is_valid(&targets[slot], &run, x).then_some(run)
         };
         while at < words.len() {
-            if found[0].is_none() && let Some(run) = try_run(0, at, 1) {
+            if found[0].is_none()
+                && let Some(run) = try_run(0, at, 1)
+            {
                 found[0] = Some(run);
                 at += 1;
             } else if let Some(n) = [2, 1].into_iter().find(|n| found[4].is_none() && try_run(4, at, *n).is_some()) {
                 found[4] = try_run(4, at, n);
                 at += n;
-            } else if found[5].is_none() && let Some(run) = try_run(5, at, 1) {
+            } else if found[5].is_none()
+                && let Some(run) = try_run(5, at, 1)
+            {
                 found[5] = Some(run);
                 at += 1;
-            } else if found[6].is_none() && let Some(run) = try_run(6, at, 1) {
+            } else if found[6].is_none()
+                && let Some(run) = try_run(6, at, 1)
+            {
                 // One box is for both, and a second one is for the clip.
                 found[7] = Some(run.clone());
                 found[6] = Some(run);
                 at += 1;
-            } else if (found[7].is_none() || found[7] == found[6]) && let Some(run) = try_run(7, at, 1) {
+            } else if (found[7].is_none() || found[7] == found[6])
+                && let Some(run) = try_run(7, at, 1)
+            {
                 found[7] = Some(run);
                 at += 1;
             } else if found[1].is_none()
@@ -726,7 +917,9 @@ fn background(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<Par
             return None;
         }
         for (slot, value) in found.into_iter().enumerate() {
-            lists[slot].push(value.unwrap_or_else(|| if usual[slot].is_empty() { vec![Token::Percent(0.0)] } else { ident(usual[slot]) }));
+            lists[slot].push(value.unwrap_or_else(|| {
+                if usual[slot].is_empty() { vec![Token::Percent(0.0)] } else { ident(usual[slot]) }
+            }));
         }
     }
     if lists[0].is_empty() {
@@ -744,7 +937,8 @@ fn flex(targets: Vec<Target>, words: &[&[Token]], x: &Context) -> Option<Parts> 
         [word] if is_word(word, "none") => give(number(0.0), number(0.0), ident("auto")),
         _ => {
             let is_number = |word: &[Token]| is_valid(&targets[0], word, x);
-            let (mut numbers, mut basis, mut was_number): (Vec<&[Token]>, Option<&[Token]>, bool) = (Vec::new(), None, false);
+            let (mut numbers, mut basis, mut was_number): (Vec<&[Token]>, Option<&[Token]>, bool) =
+                (Vec::new(), None, false);
             for &word in words {
                 // The two numbers stand side by side.
                 if is_number(word) && numbers.len() < 2 && (numbers.is_empty() || was_number) {
@@ -840,10 +1034,15 @@ fn grid_template(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<
     let words = components(rows);
     if !words.iter().any(|word| matches!(word, [Token::Text(_)])) {
         let rows = join(&words);
-        return if columns.is_some() && is_valid(&targets[0], &rows, x) { give([Some(rows), columns, None]) } else { None };
+        return if columns.is_some() && is_valid(&targets[0], &rows, x) {
+            give([Some(rows), columns, None])
+        } else {
+            None
+        };
     }
     // Each row has its areas as text, then its size, and names of lines before and after.
-    let (mut areas, mut sizes, mut names): (Vec<&[Token]>, Vec<Vec<Token>>, Vec<Token>) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut areas, mut sizes, mut names): (Vec<&[Token]>, Vec<Vec<Token>>, Vec<Token>) =
+        (Vec::new(), Vec::new(), Vec::new());
     let mut needs_size = false;
     let close_names = |names: &mut Vec<Token>, sizes: &mut Vec<Vec<Token>>| {
         if !names.is_empty() {
@@ -884,8 +1083,13 @@ fn grid_template(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<
     close_names(&mut names, &mut sizes);
     let rows = sizes.join(&Token::Space);
     let areas = join(&areas);
-    let has_repeat = |tokens: &[Token]| tokens.iter().any(|token| matches!(token, Token::Function(name) if name.eq_ignore_ascii_case("repeat")));
-    let fits = is_valid(&targets[2], &areas, x) && is_valid(&targets[0], &rows, x) && !has_repeat(&rows) && !columns.as_deref().is_some_and(has_repeat);
+    let has_repeat = |tokens: &[Token]| {
+        tokens.iter().any(|token| matches!(token, Token::Function(name) if name.eq_ignore_ascii_case("repeat")))
+    };
+    let fits = is_valid(&targets[2], &areas, x)
+        && is_valid(&targets[0], &rows, x)
+        && !has_repeat(&rows)
+        && !columns.as_deref().is_some_and(has_repeat);
     if fits { give([Some(rows), columns, Some(areas)]) } else { None }
 }
 
@@ -903,12 +1107,16 @@ fn grid(targets: Vec<Target>, tokens: &[Token], x: &Context) -> Option<Parts> {
         _ => return None,
     };
     let is_dense = flow.iter().take(2).any(|word| is_word(word, "dense"));
-    let sizes: Vec<&[Token]> = flow.iter().filter(|word| !is_word(word, "auto-flow") && !is_word(word, "dense")).copied().collect();
-    let has_right_start = flow.len() - sizes.len() == 1 + is_dense as usize && !flow.iter().take(1 + is_dense as usize).any(|word| sizes.contains(word));
+    let sizes: Vec<&[Token]> =
+        flow.iter().filter(|word| !is_word(word, "auto-flow") && !is_word(word, "dense")).copied().collect();
+    let has_right_start = flow.len() - sizes.len() == 1 + is_dense as usize
+        && !flow.iter().take(1 + is_dense as usize).any(|word| sizes.contains(word));
     let sizes = (!sizes.is_empty()).then(|| join(&sizes));
     // Rows, columns, areas, flow, automatic rows, automatic columns.
     let (fixed_slot, size_slot) = if is_row { (1, 4) } else { (0, 5) };
-    let fits = has_right_start && is_valid(&targets[fixed_slot], &fixed, x) && sizes.as_ref().is_none_or(|sizes| is_valid(&targets[size_slot], sizes, x));
+    let fits = has_right_start
+        && is_valid(&targets[fixed_slot], &fixed, x)
+        && sizes.as_ref().is_none_or(|sizes| is_valid(&targets[size_slot], sizes, x));
     fits.then_some(())?;
     let mut values: [Option<Vec<Token>>; 6] = Default::default();
     values[fixed_slot] = Some(fixed);
