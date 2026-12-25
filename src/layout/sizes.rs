@@ -112,7 +112,11 @@ impl Work<'_> {
         let fit = |work: &mut Self| match (space.available.inline, room) {
             (Available::Min, _) => work.content_size(id, space, frame, false),
             (_, Some(room)) => {
-                let most = work.content_size(id, space, frame, true);
+                let most = match boxes.boxes[id].kind {
+                    // Where there is room, a table is so wide that the percentages of its columns are right.
+                    Kind::Table => work.width_of_table(id, true, true) + edge,
+                    _ => work.content_size(id, space, frame, true),
+                };
                 // The narrow width is asked for only if it can count.
                 if most <= room { most } else { room.max(work.content_size(id, space, frame, false)) }
             }
@@ -138,8 +142,6 @@ impl Work<'_> {
         let word = |work: &mut Self, size: &Size| match size {
             Size::MinContent | Size::MaxContent | Size::FitContent if by_ratio.is_some() => by_ratio,
             Size::MinContent => Some(limited(work.content_size(id, space, frame, false))),
-            // The word asks for less than a table takes by itself: the percentages of its columns count nothing.
-            Size::MaxContent if boxes.boxes[id].kind == Kind::Table => Some(work.width_of_table(id, true, false) + edge),
             Size::MaxContent => Some(limited(work.content_size(id, space, frame, true))),
             Size::FitContent => Some(limited(fit(work))),
             Size::Stretch => room,
@@ -355,7 +357,7 @@ impl Work<'_> {
                 };
                 self.width_of_flex(id, &inner, is_widest)
             }
-            Kind::Table => self.width_of_table(id, is_widest, true),
+            Kind::Table => self.width_of_table(id, is_widest, false),
             // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };

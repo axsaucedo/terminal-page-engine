@@ -1,11 +1,10 @@
 //! Tables: which cell stands where, how wide the columns are, how high the rows, and which border wins where two meet.
 
-use super::block::Content;
 use super::geometry::{Axes, Flow};
 use super::position::{Edge, Waiting, moved};
 use super::sizes::asked;
 use super::tree::{BoxId, BoxTree, Kind, is_away};
-use super::{Available, Frame, Inner, Layout, Placed, Space, Work};
+use super::{Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
 use crate::parse::tree::Tree;
 use crate::style::properties::{
@@ -322,7 +321,9 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     for cell in &grid.cells {
         out.insert(cell.id, flow.edges(edges(&cell.rows, &cell.rows, &cell.columns)));
     }
-    let own = if rows == 0 || columns == 0 {
+    let own = if columns == 0 && rows > 0 {
+        [0.0; 4]
+    } else if rows == 0 || columns == 0 {
         let own = sides(id);
         let half = |width: f32| if width.is_finite() { width / 2.0 } else { 0.0 };
         flow.edges(super::geometry::Sides {
@@ -436,6 +437,17 @@ fn grow(heights: &mut [Height], rows: &[usize], room: f32, basis: Option<f32>, i
     if room <= 0.0 {
         return;
     }
+    let is_open = |row: &Height| !row.is_fixed && (row.percent.is_none() || basis.is_none());
+    if is_span {
+        // The first row starts this cell itself. Where others start further down, the height may be needed anyway.
+        let starts: Vec<usize> = rows.iter().copied().skip(1).filter(|row| heights[*row].starts_span).collect();
+        if !starts.is_empty() {
+            let mut sizes: Vec<f32> = starts.iter().map(|row| heights[*row].size).collect();
+            spread(&mut sizes, &vec![1.0; starts.len()], room);
+            starts.iter().zip(sizes).for_each(|(row, size)| heights[*row].size = size);
+            return;
+        }
+    }
     let mut pick = |takes: &dyn Fn(&Height) -> f32| {
         let weights: Vec<f32> = rows.iter().map(|row| takes(&heights[*row])).collect();
         let is_any = weights.iter().any(|weight| *weight > 0.0);
@@ -446,9 +458,8 @@ fn grow(heights: &mut [Height], rows: &[usize], room: f32, basis: Option<f32>, i
         }
         is_any
     };
-    let is_open = |row: &Height| !row.is_fixed && (row.percent.is_none() || basis.is_none());
-    let _ = is_span && pick(&|row| if row.starts_span && row.size == 0.0 { 1.0 } else { 0.0 })
-        || pick(&|row| if is_open(row) { row.size } else { 0.0 })
+    let _ = pick(&|row| if is_open(row) { row.size } else { 0.0 })
+        || !is_span && pick(&|row| if is_open(row) { 1.0 } else { 0.0 })
         || pick(&|row| row.size)
         || {
             if is_span {
@@ -523,9 +534,14 @@ impl Work<'_> {
             (least, most) = (least.max(min), most.max(min));
         }
         let percent = if let Size::Length(Length::Percent(percent)) = size { Some(*percent) } else { None };
+        // No part at all is no wish.
+        let percent = percent.filter(|percent| *percent > 0.0);
         let fixed = length(size).map(|size| length(max).map_or(size, |max| size.min(max)));
-        // Where only the first row counts, a percentage is of the content.
-        let least = if percent.is_some() && is_fixed(self.style(table)) && !is_border { edge } else { least };
+        if is_fixed(self.style(table)) {
+            // Only what is given counts, and a percentage is of the content.
+            let edge = if percent.is_some() && !is_border { edge } else { 0.0 };
+            return Track { least: edge, most: fixed.unwrap_or(0.0), percent, is_fixed: fixed.is_some() };
+        }
         Track { least, most: fixed.map_or(most, |fixed| fixed.max(least)), percent, is_fixed: fixed.is_some() }
     }
 
@@ -558,7 +574,7 @@ impl Work<'_> {
                 for track in &mut tracks[cell.columns.clone()] {
                     if !track.is_fixed && track.percent.is_none() && (own.is_fixed || own.percent.is_some()) {
                         *track = Track {
-                            least: if own.percent.is_some() { snap((own.least / count) as f64) } else { 0.0 },
+                            least: if count == 1.0 { own.least } else { 0.0 },
                             most: size,
                             percent: own.percent.map(|percent| percent / count),
                             is_fixed: own.is_fixed,
@@ -697,13 +713,13 @@ impl Work<'_> {
             along(style, flow).block
         };
         let length = |size: &Size| match size {
-            Size::Length(Length::Px(px)) if *px > 0.0 => {
+            Size::Length(Length::Px(px)) => {
                 Some(if is_border { snap(*px as f64) } else { snap(*px as f64) + edge })
             }
             _ => None,
         };
         let percent = if let Size::Length(Length::Percent(percent)) = size { Some(*percent) } else { None };
-        (length(size).into_iter().chain(length(least)).reduce(f32::max), percent)
+        (length(size).into_iter().chain(length(least).filter(|least| *least > 0.0)).reduce(f32::max), percent)
     }
 
     /// Lays out a table of a known width.
@@ -744,9 +760,18 @@ impl Work<'_> {
             grows: true,
             joins: (false, false),
         };
-        let [above, below] = [0, 1].map(|side| self.blocks(&grid.captions[side], Some(id), &around, None));
-        let height_of = |captions: &Content| captions.block + captions.open.sum();
-        let captions = [height_of(&above), height_of(&below)];
+        // Their margins do not touch each other.
+        let [(above, first), (below, second)] = [0, 1].map(|side| {
+            let (mut all, mut height) = (Holding::default(), 0.0);
+            for caption in &grid.captions[side] {
+                let one = self.blocks(&[*caption], Some(id), &around, None);
+                let end = height + one.block + one.open.sum();
+                all.gather(Holding { children: one.children, waiting: one.waiting }, height);
+                height = end;
+            }
+            (all, height)
+        });
+        let captions = [first, second];
         // A height that the parent has settled holds the captions too.
         let mut own_space = *space;
         own_space.forced.block = space.forced.block.map(|block| (block - captions[0] - captions[1]).max(0.0));
@@ -771,6 +796,9 @@ impl Work<'_> {
                 let sides = self.frame(cell.id, &space.turned(is_across)).edge;
                 let sides = if is_across { sides.turned() } else { sides };
                 let (least, percent) = self.part_height(cell.id, flow, sides.block());
+                // A cell that scrolls takes its part of a height that is known, however much is in it.
+                let is_part = percent.is_some() && settled.is_some() && scrolls(self.style(cell.id));
+                let natural = if is_part { sides.block() } else { natural };
                 let is_single = cell.rows.len() == 1;
                 let baseline = self.stands_on_line(cell.id).then(|| {
                     layout.baselines[0].filter(|_| !is_across).unwrap_or(natural - sides.block_end)
@@ -786,9 +814,9 @@ impl Work<'_> {
                         below = below.max(natural - baseline);
                     }
                 } else {
-                    height.starts_span = true;
+                    height.starts_span |= natural > 0.0;
                 }
-                asked_by.push((natural, least, baseline));
+                asked_by.push((natural, least, baseline, sides.block_end));
             }
             height.size = height.size.max(height.baseline.unwrap_or(0.0) + below).max(least.unwrap_or(0.0));
             heights[at] = height;
@@ -800,7 +828,7 @@ impl Work<'_> {
             baseline.map_or(0.0, |own| heights[cell.rows.start].baseline.unwrap_or(own) - own)
         };
         let mut spans: Vec<(&Cell, f32)> = Vec::new();
-        for (cell, (natural, least, baseline)) in grid.cells.iter().zip(&asked_by) {
+        for (cell, (natural, least, baseline, _)) in grid.cells.iter().zip(&asked_by) {
             if cell.rows.len() > 1 {
                 let height = natural + shift_of(&heights, cell, *baseline);
                 spans.push((cell, height.max(least.unwrap_or(0.0))));
@@ -816,7 +844,7 @@ impl Work<'_> {
         for (cell, height) in spans {
             let rows: Vec<usize> = cell.rows.clone().collect();
             let room = height - sum(&heights, &cell.rows);
-            grow(&mut heights, &rows, room, known, true);
+            grow(&mut heights, &rows, room, None, true);
         }
         for group in &grid.groups {
             let (least, percent) = self.part_height(group.id, flow, 0.0);
@@ -824,7 +852,7 @@ impl Work<'_> {
             if let Some(least) = least.into_iter().chain(percent).reduce(f32::max) {
                 let rows: Vec<usize> = group.rows.clone().collect();
                 let room = least - sum(&heights, &group.rows);
-                grow(&mut heights, &rows, room, known, false);
+                grow(&mut heights, &rows, room, Some(least), false);
             }
         }
 
@@ -867,12 +895,7 @@ impl Work<'_> {
         let row_start = if has_columns { row_start } else { 0.0 };
         let part_basis = Axes::new(Some(inline - edge.inline()), known);
         let mut content = Holding::default();
-        let gather = |out: &mut Holding, below: Content, down: f32| {
-            let lower = |offset: Axes<f32>| Axes::new(offset.inline, offset.block + down);
-            out.children.extend(below.children.into_iter().map(|c| Placed { offset: lower(c.offset), ..c }));
-            out.waiting.extend(below.waiting.into_iter().map(|w| Waiting { offset: lower(w.offset), ..w }));
-        };
-        gather(&mut content, above, 0.0);
+        content.gather(above, 0.0);
         let mut column_boxes: Vec<(usize, Holding)> = Vec::new();
         // Columns without rows start where the table does.
         let (rows_start, rows_height) = if grid.rows.is_empty() { (-edge.block_start, 0.0) } else { down.whole() };
@@ -906,13 +929,17 @@ impl Work<'_> {
                 let (top, height) = down.span(&(row..row + 1));
                 let row_offset = Axes::new(0.0, top - group_top);
                 let mut in_row = Holding::default();
-                for (cell, (_, least, baseline)) in cells.by_ref().take(grid.rows[row].cells.len()) {
+                let mut ends = 0.0f32;
+                for (cell, (_, least, baseline, below)) in cells.by_ref().take(grid.rows[row].cells.len()) {
                     let (from, width) = across.span(&cell.columns);
                     let height = if down.is_gone[row] { 0.0 } else { down.span(&cell.rows).1 };
                     let is_loose = known.is_none() && least.is_none();
                     let shift = shift_of(&heights, cell, *baseline);
                     let layout =
                         self.cell(cell.id, flow, Axes::new(Some(width), Some(height)), basis, is_loose, shift);
+                    if cell.rows.len() == 1 {
+                        ends = ends.max(height - below);
+                    }
                     let offset = Axes::new(from - row_start, 0.0);
                     let by = moved(self.style(cell.id), flow, part_basis);
                     in_row.add(self.boxes, flow, Placed { layout, ..placed(cell.id, offset, by, Layout::default()) });
@@ -921,10 +948,9 @@ impl Work<'_> {
                     let at = across.at.get(*column).copied().unwrap_or(across.end);
                     waits(*id, Axes::new(at - row_start, 0.0))
                 }));
-                if let Some(baseline) = heights[row].baseline.or((height > 0.0).then_some(height)) {
-                    let line = origin.block + top + baseline;
-                    baselines = [baselines[0].or((row == 0).then_some(line)), Some(line)];
-                }
+                // Without a line it is where the content of the cells ends.
+                let line = origin.block + top + heights[row].baseline.unwrap_or(ends);
+                baselines = [baselines[0].or(Some(line)), Some(line)];
                 in_group.part(self, grid.rows[row].id, flow, (row_offset, Axes::new(row_width, height)), part_basis, in_row);
             }
             in_group.waiting.extend(group.away.iter().map(|(id, row)| {
@@ -938,7 +964,7 @@ impl Work<'_> {
             let at = row.and_then(|row| down.at.get(row).copied()).unwrap_or(down.end);
             waits(*id, origin.plus(Axes::new(row_start, at)))
         }));
-        gather(&mut content, below, captions[0] + block);
+        content.gather(below, captions[0] + block);
         let border = flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, captions[0] + border.block_start),
@@ -988,6 +1014,13 @@ struct Holding {
 }
 
 impl Holding {
+    /// Takes over what stands in another, so much lower.
+    fn gather(&mut self, other: Holding, down: f32) {
+        let lower = |offset: Axes<f32>| Axes::new(offset.inline, offset.block + down);
+        self.children.extend(other.children.into_iter().map(|c| Placed { offset: lower(c.offset), ..c }));
+        self.waiting.extend(other.waiting.into_iter().map(|w| Waiting { offset: lower(w.offset), ..w }));
+    }
+
     fn add(&mut self, boxes: &BoxTree, flow: Flow, child: Placed) {
         let own = Flow::of(&boxes.boxes[child.id].style);
         let (layout, offset) = (&child.layout, child.offset);

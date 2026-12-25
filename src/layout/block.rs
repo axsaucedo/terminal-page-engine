@@ -317,7 +317,9 @@ impl Work<'_> {
             }
             out.open = flowed.open;
             if !is_across {
-                let [first, last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let [first, mut last] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                // The lines in a table are none of the box around.
+                last = last.filter(|_| boxes.boxes[id].kind != Kind::Table);
                 out.baselines = [out.baselines[0].or(first), last.or(out.baselines[1])];
             }
             let layout = flowed.layout;
