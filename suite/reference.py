@@ -13,6 +13,7 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 MAIN = pathlib.Path(subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()).parent
 PLACE = MAIN / "tmp/browsers"
 IDLE = 20 * 60
+OLD = 2 * 3600  # a Firefox of four hours took connections and opened no page any more
 MOST = 30 * 60  # for one turn. A browser can lose an answer, and Playwright waits for it without end while all other scripts wait too.
 SHARED = "PAGE_ENGINE_HAS_THE_BROWSERS"
 held = 0
@@ -109,14 +110,18 @@ def keep(name):
         part = PLACE / f"{name}.part"
         part.write_text(json.dumps({"address": line, "keeper": os.getpid()}))
         part.rename(note)
+    start = time.time()
     while server.poll() is None:
         time.sleep(1)
         if is_free():
-            if not note.exists() or time.time() - note.stat().st_mtime > IDLE:
+            if not note.exists() or time.time() - note.stat().st_mtime > IDLE or time.time() - start > OLD:
+                note.unlink(missing_ok=True)  # so that the next script starts a new one
                 stop()
         elif note.exists():
             os.utime(note)
-    note.unlink(missing_ok=True)
+    with contextlib.suppress(OSError, ValueError):
+        if json.loads(note.read_text())["keeper"] == os.getpid():  # and not that of a newer browser
+            note.unlink()
 
 
 if __name__ == "__main__":
