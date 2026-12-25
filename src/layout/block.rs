@@ -19,6 +19,8 @@ pub struct Margins {
     /// The largest that comes from the browser. Without a doctype it counts nothing at the start and the end of the page.
     usual: f32,
     is_page_edge: bool,
+    /// They run through a box that was moved below floats, so they stay inside the box around it: https://www.w3.org/TR/CSS2/visuren.html#clearance
+    is_held: bool,
 }
 
 impl Margins {
@@ -130,6 +132,7 @@ impl Work<'_> {
         if !starts_open && content.rise.is_none() {
             content.rise = Some(0.0);
         }
+        let ends_open = ends_open && !(content.open.is_held && content.rise.is_some());
         let mut reach = content.block;
         if !ends_open && content.rise.is_some() {
             reach += Margins { is_page_edge: self.quirks && self.drops_usual(id), ..content.open }.sum();
@@ -386,7 +389,10 @@ impl Work<'_> {
             ..Content::default()
         };
         // Where the content starts in the formatting context, once no open margin can move it.
-        let content_top = |out: &Content| inner.at.top + if open.is_some() { out.rise.unwrap_or(0.0) } else { 0.0 };
+        let content_top = |out: &Content| match out.rise {
+            Some(rise) if open.is_some() => inner.at.top + inner.at.margins.unwrap_or(rise),
+            _ => inner.at.top,
+        };
         for &id in children {
             if self.is_over() {
                 break;
@@ -453,14 +459,15 @@ impl Work<'_> {
                     top = Some(cleared);
                 }
             }
-            if let Some(cleared) = top.filter(|_| !is_context && out.rise.is_some()) {
-                // The margins of what is in it may already bring it below the floats, and only its layout tells.
+            let cleared = self.floats.cleared(clears);
+            if cleared.is_finite() && !is_context && out.rise.is_some() {
+                // The margins of what is in it have a say in where it would stand, and only its layout tells.
                 let count = self.floats.count();
                 let width = self.inline_size(id, &space, &frame);
                 let at = At { left: inner.at.left, top: content_top(&out) + out.block, margins: None };
                 let rise = self.flowed(id, &space, &frame, width, open, at, true).rise;
                 self.floats.truncate(count);
-                top = top.filter(|_| at.top + rise < cleared);
+                top = (at.top + rise <= cleared).then_some(cleared);
             }
             if top.is_some() {
                 // The margins above it end here.
@@ -469,7 +476,7 @@ impl Work<'_> {
                 self.guess(open, inner.at.margins);
             }
             let content = content_top(&out);
-            let own_margin = Margins { most: 0.0, least: 0.0, usual: 0.0, ..open };
+            let own_margin = Margins { is_page_edge: open.is_page_edge, ..Margins::default() };
             let own_margin = if usual.block_start { own_margin.and_usual(margin.block_start) } else { own_margin.and(margin.block_start) };
             let flowed;
             let (inline, margin) = if is_context {
@@ -510,9 +517,9 @@ impl Work<'_> {
                 out.block = down + size.block;
             } else if top.is_some() {
                 // What comes next still collapses with its margins, which start above it.
-                out.block = down - own_margin.sum();
+                out.block = down - flowed.open.sum();
             }
-            out.open = flowed.open;
+            out.open = Margins { is_held: flowed.open.is_held || flowed.is_through && top.is_some(), ..flowed.open };
             if !is_across {
                 let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
                 if boxes.boxes[id].kind == Kind::Table {
