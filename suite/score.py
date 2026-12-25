@@ -85,6 +85,9 @@ def own_checks(o, sets):
         todo["the look of the help"] = [here + "/look.py", "check", DEFAULT, "--help"]
     if "style" in sets:
         todo["computed styles equal Chromium's, at three widths, by parts, by value and at random"] = [here + "/style.py", "--pages", str(o.data / "pages")]
+    if "text" in sets:
+        todo["text and lines equal Chromium's, on a real page, by rule and at random"] = [here + "/text.py", "--pages", str(o.data / "pages")]
+        todo["the table of line breaks is that of the published data"] = [here + "/linebreaks.py", "--check"]
     if "layout" in sets:
         todo["blocks and the command boxes equal Chromium's, on real pages and at random"] = [here + "/blocks.py", "--pages", str(o.data / "pages")]
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
