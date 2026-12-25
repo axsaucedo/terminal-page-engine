@@ -1,6 +1,7 @@
 //! How wide each character of a text is.
 
 use super::breaks::{class, is_joined};
+use crate::mac;
 use super::font::{Faces, Fonts, Metrics};
 use crate::style::values::Length;
 use crate::style::properties::{Computed, Font, FontCaps, FontKerning, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
@@ -14,6 +15,26 @@ pub struct Shaped {
     pub pairs: Vec<[f32; 2]>,
     /// From where to where, and the measures of the other font.
     pub others: Vec<(usize, usize, Metrics)>,
+    /// What is drawn, from left to right in each piece of one font.
+    pub glyphs: Vec<Glyph>,
+}
+
+pub struct Glyph {
+    pub font: mac::Font,
+    pub id: u16,
+    /// The character that it stands for, or the first one of several.
+    pub at: usize,
+    /// From the place of the character, to the right and up.
+    pub off: (f32, f32),
+    pub is_emoji: bool,
+    /// The page asks for a bold or a leaning font, and there is none.
+    pub is_thicker: bool,
+    pub leans: bool,
+}
+
+/// Characters without any width of their own, which nobody sees.
+fn is_silent(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}') || c.is_control()
 }
 
 /// Small capitals that a font does not have are capitals of this size.
@@ -25,7 +46,7 @@ pub fn is_cut(c: char) -> bool {
 }
 
 pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&str>) -> Shaped {
-    let mut out = Shaped { widths: vec![0.0; text.len()], pairs: vec![[0.0; 2]; text.len()], others: Vec::new() };
+    let mut out = Shaped { widths: vec![0.0; text.len()], pairs: vec![[0.0; 2]; text.len()], ..Shaped::default() };
     let font = &*style.font;
     if font.font_size == 0.0 {
         return out;
@@ -143,6 +164,18 @@ fn piece(
         let emoji = emoji.map(|metrics| metrics.ascent);
         let tracking = run.font.tracking(used.size);
         let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
+        // Several glyphs of one character stand side by side from its place on.
+        let mut pen = (usize::MAX, 0.0);
+        for ((at, advance, _), (id, off)) in run.glyphs.iter().zip(&run.drawn) {
+            let at = places[*at];
+            pen = if pen.0 == at { pen } else { (at, 0.0) };
+            if !is_silent(text[at - from]) && text[at - from] != ' ' {
+                let (off, is_emoji) = (((pen.1 + off[0]) as f32, off[1] as f32), emoji.is_some());
+                let font = if is_other { fonts.other(&name, used.size, &run.font) } else { run.font.clone() };
+                out.glyphs.push(Glyph { font, id: *id, at, off, is_emoji, is_thicker: used.is_thicker && !is_emoji, leans: used.leans && !is_emoji });
+            }
+            pen.1 += advance;
+        }
         for (i, (at, advance, alone)) in run.glyphs.iter().enumerate() {
             let place = places[*at];
             // Core Text leaves a space beside an emoji in its font, and Chromium does not.
@@ -181,7 +214,7 @@ fn piece(
     others.sort_by_key(|other| other.0);
     out.others.extend(others);
     for (i, c) in text.iter().enumerate() {
-        if matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}') || c.is_control() {
+        if is_silent(*c) {
             out.widths[from + i] = 0.0;
         }
     }

@@ -26,6 +26,9 @@ pub struct Face {
     pub size: f64,
     pub metrics: Metrics,
     pub has_old_kerning: bool,
+    /// Whether it has to be drawn bolder than it is, or leaning.
+    pub is_thicker: bool,
+    pub leans: bool,
     /// Which characters it has, as far as anyone asked.
     known: RefCell<HashMap<char, bool>>,
     /// The characters that the page uses it for. None for all.
@@ -83,6 +86,8 @@ pub struct Fonts {
     pub failed: RefCell<Vec<String>>,
     chosen: RefCell<HashMap<Key, Faces>>,
     families: RefCell<HashMap<String, Rc<Vec<Member>>>>,
+    /// Those that stood in for one that lacks some letters, by name and size.
+    others: RefCell<HashMap<(String, u64), mac::Font>>,
 }
 
 /// The names that mean another font. Those that Chromium does not know on a Mac are not here and are passed over.
@@ -133,13 +138,13 @@ impl Fonts {
         // Chromium measures whole hundredths of a pixel, found in single precision. Core Text takes a size of nothing for "the usual size".
         let used = (size * 100.0).floor() as f64 / 100.0;
         let drawn = if used > 0.0 { used } else { 1.0 };
-        let face = |font: mac::Font, size, ranges| {
+        let (weight, width) = (weight as f64, width as f64);
+        let face = |font: mac::Font, size, ranges, (own, is_leaning): (f64, bool)| {
             let font = if features.is_empty() { font } else { font.with(size, &features).unwrap_or(font) };
             let metrics = Metrics::of(&font, size, if used > 0.0 { 1.0 } else { 0.0 });
             let (name, has_old_kerning) = (font.name(), font.has_old_kerning());
-            Rc::new(Face { name, font, size, metrics, has_old_kerning, known: RefCell::default(), ranges })
+            Rc::new(Face { name, font, size, metrics, has_old_kerning, is_thicker: weight >= 600.0 && own < 600.0, leans: is_italic && !is_leaning, known: RefCell::default(), ranges })
         };
-        let (weight, width) = (weight as f64, width as f64);
         let mut faces = Vec::new();
         for family in font.font_family.iter().chain([&Family::Name("Times".into())]) {
             let name = installed(family);
@@ -150,7 +155,7 @@ impl Fonts {
                     let member = font.member.get()?.as_ref()?;
                     let is_file = matches!(font.sources.first(), Some(Source::File(_)));
                     let found = if is_file { mac::Font::of_weight(member, own, weight.clamp(font.weights.0, font.weights.1)) } else { mac::Font::of(member, own) }?;
-                    let mut face = face(found, own, font.ranges.clone());
+                    let mut face = face(found, own, font.ranges.clone(), (font.weights.1, font.is_italic));
                     if let Some(face) = Rc::get_mut(&mut face) {
                         let metrics = &mut face.metrics;
                         for (own_share, value) in font.overrides.iter().zip([&mut metrics.ascent, &mut metrics.descent, &mut metrics.leading]) {
@@ -161,12 +166,12 @@ impl Fonts {
                 };
                 faces.extend(web.iter().filter_map(of));
             } else if matches!(name, "system-ui" | "BlinkMacSystemFont") {
-                faces.extend(mac::Font::system(drawn, weight, is_italic).map(|font| face(font, drawn, None)));
+                faces.extend(mac::Font::system(drawn, weight, is_italic).map(|font| face(font, drawn, None, (weight, true))));
             } else {
                 let members = self.members(name);
                 let away = |m: &&Member| distance((m.weight, m.width, m.slant > 0.0), weight, width, is_italic);
                 let nearest = members.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
-                faces.extend(nearest.and_then(|member| mac::Font::of(member, drawn)).map(|font| face(font, drawn, None)));
+                faces.extend(nearest.and_then(|member| Some(face(mac::Font::of(member, drawn)?, drawn, None, (member.weight, member.slant > 0.0)))));
             }
         }
         // The first one gives the line its height, and that is the first one with a space in its range.
@@ -174,6 +179,11 @@ impl Fonts {
         let faces: Faces = Rc::new(faces);
         self.chosen.borrow_mut().insert(key, faces.clone());
         faces
+    }
+
+    /// One and the same font for each name and size, though Core Text makes a new one each time.
+    pub fn other(&self, name: &str, size: f64, font: &mac::Font) -> mac::Font {
+        self.others.borrow_mut().entry((name.to_string(), size.to_bits())).or_insert_with(|| font.clone()).clone()
     }
 
     /// The measures of the font for emoji at a size.

@@ -16,7 +16,7 @@ use std::collections::HashSet;
 pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> Result<Json, String> {
     let (boxes, flow, window) = layout::layout(tree, styles, (view.0 as f32, view.1 as f32))?;
     let view = (view.0 as f64, view.1 as f64);
-    let Page { mut found, shown, scroll: page } = found(tree, &boxes, flow, &window);
+    let Page { mut found, shown, scroll: page, .. } = found(tree, &boxes, flow, &window);
     shapes(tree, styles, &mut found);
     // The tops of the lines, and the words, by the element around the text.
     let mut tops: Vec<HashSet<i64>> = vec![HashSet::new(); tree.len()];

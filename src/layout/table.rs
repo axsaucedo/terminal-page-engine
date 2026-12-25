@@ -11,7 +11,7 @@ use crate::style::properties::{
     BorderCollapse, BoxSizing, CaptionSide, Computed, Display, Line as Stroke, Pair, Px, Size, TableLayout,
     VerticalAlign, Visibility,
 };
-use crate::style::values::{Length, snap};
+use crate::style::values::{Color, Ink, Length, snap};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -139,7 +139,8 @@ pub fn grids(tree: &Tree, boxes: &mut BoxTree) -> (HashMap<BoxId, Rc<Grid>>, Has
         let grid = grid(tree, boxes, id);
         let style = boxes.boxes[id].style.clone();
         if style.list.border_collapse == BorderCollapse::Collapse {
-            collapse(boxes, id, &grid, &mut borders);
+            let edges = collapse(boxes, id, &grid, &mut borders);
+            boxes.edges.extend(edges);
         }
         // All parts run as the table does, whatever they say themselves.
         let parts = grid.groups.iter().map(|group| group.id).chain(grid.rows.iter().map(|row| row.id));
@@ -315,7 +316,7 @@ fn is_fixed(style: &Computed) -> bool {
 }
 
 /// The widest border wins at each edge between two cells, and one that is hidden wins over all. Each side takes half of it.
-fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f32; 4]>) {
+fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f32; 4]>) -> HashMap<BoxId, [Option<super::tree::Edge>; 4]> {
     let flow = Flow::of(&boxes.boxes[id].style);
     // What nothing starts in at the end is no part of the table.
     let columns = grid.is_merged.iter().rposition(|is_merged| !is_merged).map_or(0, |last| last + 1);
@@ -323,17 +324,32 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     let within = |c: &Range<usize>| c.start.min(columns)..c.end.min(columns);
     // A width of infinity stands for hidden.
     let sides = |id: BoxId| {
-        let b = &boxes.boxes[id].style.border;
-        let side = |Px(width): Px, stroke| if stroke == Stroke::Hidden { f32::INFINITY } else { width };
+        let style = &boxes.boxes[id].style;
+        let b = &style.border;
+        let kind = match style.layout.display {
+            Display::TableCell => 5,
+            Display::TableRow => 4,
+            Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup => 3,
+            Display::TableColumn => 2,
+            Display::TableColumnGroup => 1,
+            _ => 0,
+        };
+        let side = |Px(width): Px, line: Stroke, ink: Ink| {
+            let width = if line == Stroke::Hidden { f32::INFINITY } else { width };
+            let order = [Stroke::Inset, Stroke::Groove, Stroke::Outset, Stroke::Ridge, Stroke::Dotted, Stroke::Dashed, Stroke::Solid, Stroke::Double];
+            let rank = order.iter().position(|other| *other == line).map_or(0, |at| at + 1);
+            Winner { width, rank, kind, line, color: ink.color(style.text.color) }
+        };
         flow.sides([
-            side(b.border_top_width, b.border_top_style),
-            side(b.border_right_width, b.border_right_style),
-            side(b.border_bottom_width, b.border_bottom_style),
-            side(b.border_left_width, b.border_left_style),
+            side(b.border_top_width, b.border_top_style, b.border_top_color),
+            side(b.border_right_width, b.border_right_style, b.border_right_color),
+            side(b.border_bottom_width, b.border_bottom_style, b.border_bottom_color),
+            side(b.border_left_width, b.border_left_style, b.border_left_color),
         ])
     };
-    let mut across = vec![0.0f32; (rows + 1) * columns];
-    let mut along = vec![0.0f32; rows * (columns + 1)];
+    const NONE: Winner = Winner { width: 0.0, rank: 0, kind: 0, line: Stroke::None, color: Color::BLACK };
+    let mut across = vec![NONE; (rows + 1) * columns];
+    let mut along = vec![NONE; rows * (columns + 1)];
     let mut put = |id: BoxId, r: &Range<usize>, c: &Range<usize>| {
         if r.is_empty() || c.is_empty() {
             return;
@@ -341,14 +357,12 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
         let sides = sides(id);
         for column in c.clone() {
             for (row, width) in [(r.start, sides.block_start), (r.end, sides.block_end)] {
-                let edge = &mut across[row * columns + column];
-                *edge = edge.max(width);
+                across[row * columns + column].meet(width);
             }
         }
         for row in r.clone() {
             for (column, width) in [(c.start, sides.inline_start), (c.end, sides.inline_end)] {
-                let edge = &mut along[row * (columns + 1) + column];
-                *edge = edge.max(width);
+                along[row * (columns + 1) + column].meet(width);
             }
         }
     };
@@ -373,12 +387,16 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
         let is_long = |cell: &Cell| {
             cell.columns.end >= columns && cell.rows.contains(&(row - 1)) && cell.rows.len() + cell.columns.len() > 2
         };
-        if along[end] == 0.0 && !grid.cells.iter().any(is_long) {
+        if along[end].width == 0.0 && !grid.cells.iter().any(is_long) {
             ends[end] = along[start];
         }
     }
-    let half = |widths: &mut dyn Iterator<Item = f32>| {
-        widths.map(|width| if width.is_finite() { width / 2.0 } else { 0.0 }).fold(0.0, f32::max)
+    let half = |sides: &mut dyn Iterator<Item = Winner>| {
+        sides.map(|side| if side.width.is_finite() { side.width / 2.0 } else { 0.0 }).fold(0.0, f32::max)
+    };
+    let most = |sides: &mut dyn Iterator<Item = Winner>| {
+        let most = sides.reduce(|a, b| if b.width > a.width { b } else { a }).filter(|side| side.width.is_finite() && side.width > 0.0);
+        most.map(|side| super::tree::Edge { width: side.width, line: side.line, color: side.color })
     };
     let edges = |r: &Range<usize>, sides: &Range<usize>, c: &Range<usize>| super::geometry::Sides {
         inline_start: half(&mut sides.clone().map(|row| along[row * (columns + 1) + c.start])),
@@ -386,11 +404,40 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
         block_start: half(&mut c.clone().map(|column| across[r.start * columns + column])),
         block_end: half(&mut c.clone().map(|column| across[r.end * columns + column])),
     };
+    let mut drawn = HashMap::new();
     for cell in &grid.cells {
-        out.insert(cell.id, flow.edges(edges(&cell.rows, &cell.rows, &within(&cell.columns))));
+        let (r, c) = (&cell.rows, &within(&cell.columns));
+        out.insert(cell.id, flow.edges(edges(r, r, c)));
+        drawn.insert(cell.id, flow.edges(super::geometry::Sides {
+            inline_start: most(&mut r.clone().map(|row| along[row * (columns + 1) + c.start])),
+            inline_end: most(&mut r.clone().map(|row| along[row * (columns + 1) + c.end])),
+            block_start: most(&mut c.clone().map(|column| across[r.start * columns + column])),
+            block_end: most(&mut c.clone().map(|column| across[r.end * columns + column])),
+        }));
     }
     let own = if rows == 0 || columns == 0 { [0.0; 4] } else { flow.edges(edges(&(0..rows), &(0..rows), &(0..columns))) };
     out.insert(id, own);
+    drawn
+}
+
+/// A border on its way to win against the others at the same edge.
+#[derive(Clone, Copy)]
+struct Winner {
+    width: f32,
+    /// By the kind of its line, and by the part of the table that it belongs to.
+    rank: usize,
+    kind: usize,
+    line: Stroke,
+    color: Color,
+}
+
+impl Winner {
+    /// The wider one wins, then the stronger line, then the inner part of the table, and then the one that came first.
+    fn meet(&mut self, other: Winner) {
+        if (other.width, other.rank, other.kind) > (self.width, self.rank, self.kind) {
+            *self = other;
+        }
+    }
 }
 
 /// Adds the room to the sizes by weight, in whole 1/64 pixels. The last that takes anything takes the rest.

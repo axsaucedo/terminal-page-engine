@@ -3,7 +3,7 @@
 
 mod align;
 mod block;
-mod controls;
+pub mod controls;
 pub mod counters;
 mod flex;
 mod floats;
@@ -15,7 +15,7 @@ pub mod place;
 mod position;
 mod sizes;
 mod table;
-mod transform;
+pub mod transform;
 pub mod tree;
 
 use crate::parse::names as n;
