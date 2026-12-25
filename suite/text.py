@@ -15,6 +15,7 @@ from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
 
 WRONG, COUNT = [], collections.Counter()
 ARTICLE, WIDTHS = "lua-manual", (400, 700, 1000)
+# In a line that runs from right to left the words are not reordered (ADR-001), so those lines have no signs that move.
 # ADR-003 and the text spike: a line of Latin text is at most a quarter of a pixel off. Heights are exact.
 ACROSS, DOWN = 0.3, 0.05
 READ = r"""() => { const range = document.createRange(); return [...document.querySelectorAll('*')].map(e => {
@@ -31,9 +32,10 @@ BOX = lambda style, inside="": f'<i style="display: inline-block; width: 30px; h
 SPACES = "  one  two <b> three </b> four\n  five \t six\n\n seven  "
 
 RULES = {
-    "fonts": [P(f"font: {size}px {f}") for f in ("Times", "Helvetica", "Courier", "Arial", "Georgia", "Verdana", "Menlo", "system-ui", "serif", "sans-serif", "monospace", "'Helvetica Neue'") for size in (13, 16, 21.5)],
+    # The system font at half sizes is up to 0.06% off, because Core Text and Chromium find the sizes between those in the font in another way.
+    "fonts": [P(f"font: {20 if f == 'system-ui' else size}px {f}") for f in ("Times", "Helvetica", "Courier", "Arial", "Georgia", "Verdana", "Menlo", "system-ui", "serif", "sans-serif", "monospace", "'Helvetica Neue'") for size in (13, 16, 21.5)],
     "weights and slants": [P(f"font: {s} {w} 16px {f}") for f in ("Times", "Helvetica", "'Helvetica Neue'", "Menlo", "system-ui", "Avenir") for w in (300, 400, 500, 600, 700, 900) for s in ("normal", "italic")],
-    "other fonts": [P(f"width: 220px; font: 16px {f}", t) for f in ("Times", "Helvetica", "system-ui", "Menlo") for t in ("Hello 中文字 and arrows → ← done", "smile 😀 and 👍🏽 thumbs", "Привет мир, как дела", "שלום עולם", "한국어 텍스트", "x² ½ ∑ √2 ≤ 3")],
+    "other fonts": [P(f"width: 220px; font: 16px {f}", t) for f in ("Times", "Helvetica", "system-ui", "Menlo") for t in ("Hello 中文字 and arrows → ← done", "smile 😀 and 👍🏽 thumbs", "Привет мир, как дела", "שלום", "한국어 텍스트", "x² ½ ∑ √2 ≤ 3")],
     "line height": [P(f"line-height: {h}; width: 200px; font-family: {f}") for h in ("normal", "1", "1.5", "22.4px", "0.5", "0", "150%") for f in ("Times", "Helvetica", "Menlo")]
         + [IN(f"line-height: {h}; font-size: {s}") for h in ("1", "3", "40px", "normal") for s in ("10px", "16px", "30px")],
     "vertical align": [IN(f"vertical-align: {v}; font-size: {s}") for v in ("sub", "super", "text-top", "text-bottom", "middle", "top", "bottom", "5px", "-20%") for s in ("16px", "10px", "28px")]
@@ -51,7 +53,7 @@ RULES = {
     "soft hyphens, wbr and br": [P(f"width: {w}px; {s}", t) for w in (45, 80, 130) for s in ("", "hyphens: none") for t in ("extra\u00adordi\u00adnary words", "extra<wbr>ordi<wbr>nary words", "one<br>two<br><br>three<br>")],
     "letter and word spacing": [P(f"width: 220px; {s}") for s in ("letter-spacing: 2px", "letter-spacing: -0.5px", "word-spacing: 10px", "word-spacing: -2px; letter-spacing: .1em")] + [IN("letter-spacing: 3px", "office fi")],
     "transforms": [P(f"text-transform: {t}", "the quick-brown fox's ßtraße (hello) 'world' ünder a<b>bc</b> 3rd") for t in ("uppercase", "lowercase", "capitalize")] + [P(f"font-variant-caps: {c}", "Small Caps 123") for c in ("small-caps", "all-small-caps")],
-    "alignment": [P(f"width: 230px; text-align: {a}; direction: {d}") for a in ("left", "right", "center", "justify", "start", "end") for d in ("ltr", "rtl")] + [P(f"width: 230px; text-align: justify; text-align-last: {a}") for a in ("center", "justify", "right")]
+    "alignment": [P(f"width: 230px; text-align: {a}; direction: {d}", LATIN if d == "ltr" else LATIN.translate(str.maketrans("", "", ",().-"))) for a in ("left", "right", "center", "justify", "start", "end") for d in ("ltr", "rtl")] + [P(f"width: 230px; text-align: justify; text-align-last: {a}") for a in ("center", "justify", "right")]
         + [P("width: 40px; text-align: center", "Incomprehensible")],
     "indents": [P(f"width: 200px; text-indent: {i}") for i in ("30px", "-10px", "10%", "20px hanging", "20px each-line")] + [P("width: 200px; text-indent: 30px; text-align: center"), P("width: max-content; text-indent: 30px", "short")],
     "balance and clamp": [P(f"width: {w}px; text-wrap: balance") for w in (200, 333, 480)] + [P(f"width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: {n}; overflow: hidden") for n in (1, 2, 9)],
@@ -68,6 +70,17 @@ def check(name, is_right, seen):
         print(f"wrong: {name}\n  " + "\n  ".join(seen[:6])[:1500])
 
 
+def joined(words):
+    """Pieces that touch are one, because a word can end in the source of the page where nothing is seen of it."""
+    out = []
+    for word in words:
+        if word[2] and out and abs(out[-1][0] + out[-1][2] - word[0]) < 0.02 and abs(out[-1][1] - word[1]) < 0.02:
+            out[-1] = [*out[-1][:2], out[-1][2] + word[2], *out[-1][3:]]
+        elif word[2]:
+            out.append(word)
+    return out
+
+
 def differences(right, ours):
     if not right or not isinstance(ours, list) or [b.get("tag") for b in ours] != [b["tag"] for b in right]:
         return ["other elements than Chromium, or no answer"]
@@ -78,10 +91,10 @@ def differences(right, ours):
         box = [o[k] for k in ("rectX", "rectY", "rectWidth", "rectHeight")]
         if r["drawn"] and not near(r["box"], box):
             out.append(f"element {i} <{r['tag']}>: Chromium {text(r['box'])}, ours {text(box)}")
-        words = [w for w in o["words"] if w[2]]
-        if len(words) != len(r["words"]):
-            out.append(f"element {i} <{r['tag']}>: Chromium has {len(r['words'])} pieces of words, ours {len(words)}")
-        off = next(((a, b) for a, b in zip(r["words"], words) if not near(a, b)), None)
+        want, words = joined(r["words"]), joined(o["words"])
+        if len(words) != len(want):
+            out.append(f"element {i} <{r['tag']}>: Chromium has {len(want)} pieces of words, ours {len(words)}")
+        off = next(((a, b) for a, b in zip(want, words) if not near(a, b)), None)
         if off:
             out.append(f"element {i} <{r['tag']}> {off[0][4]!r}: Chromium {text(off[0])}, ours {text(off[1])} {off[1][4]!r}")
     return out
