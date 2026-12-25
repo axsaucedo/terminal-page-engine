@@ -598,6 +598,11 @@ impl Work<'_> {
         // No part at all is no wish.
         let percent = percent.filter(|percent| *percent > 0.0);
         let fixed = length(size).map(|size| length(max).map_or(size, |max| size.min(max)));
+        // An old page that forbids breaks and gives a width gets it, however little room there is.
+        let has = |name| self.boxes.boxes[id].node.is_some_and(|node| self.tree.attr(node, name).is_some());
+        if let Some(fixed) = fixed.filter(|_| is_cell && has(n::NOWRAP) && has(n::WIDTH)) {
+            least = least.max(fixed);
+        }
         if is_fixed(self.style(table)) {
             // Only what is given counts, and a percentage is of the content.
             let edge = if percent.is_some() && !is_border { edge } else { 0.0 };
@@ -873,7 +878,7 @@ impl Work<'_> {
                         below = below.max(natural - baseline);
                     }
                 } else {
-                    height.starts_span |= natural > 0.0;
+                    height.starts_span = true;
                 }
                 asked_by.push((natural, least, baseline, sides.block_end));
             }
