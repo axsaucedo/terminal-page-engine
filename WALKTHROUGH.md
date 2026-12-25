@@ -46,7 +46,7 @@ Every command below is typed in the root of the clone.
 
 ## Feature tour
 
-In a ph pane the titles and names in our own output have one purple, `#b82cff`, which the shader lights up. In the pictures they turn from purple to blue to pink, as in a terminal without the shader. Text and JSON from a page have no colours yet. Steps 4 to 11 print JSON, and the picture there shows what the numbers mean.
+In a ph pane the titles and names in our own output have one purple, `#b82cff`, which the shader lights up. In the pictures they turn from purple to blue to pink, as in a terminal without the shader. Text and JSON from a page have no colours. Steps 4 to 11 print JSON, and the picture there shows what the numbers mean.
 
 ### 1. Read a live page as text
 
