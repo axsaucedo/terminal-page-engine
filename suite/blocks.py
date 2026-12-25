@@ -107,6 +107,9 @@ def moved_page(rng):
     px = lambda low, high: f"{pick(rng.randint(low, high), rng.randint(low, high), round(rng.uniform(low, high), 2))}px"
     size = lambda: pick(px(0, 200), px(0, 200), px(0, 200), f"{rng.randint(0, 130)}%", "min-content", "fit-content", "stretch")
     place = lambda: pick("", "", "safe ", "unsafe ") + pick("start", "end", "center", "self-start", "self-end", "left", "right")
+    # An absolute box without insets takes left for start and right for end in Chromium, also in rtl, where the open tests of css-align want the side.
+    # So only boxes in the flow ask for a side here.
+    in_place = lambda: re.sub("left|right", "center", place())
     inset = lambda: pick(px(-30, 60), px(-30, 60), f"{rng.randint(-20, 60)}%", "auto")
 
     def style(depth):
@@ -116,7 +119,7 @@ def moved_page(rng):
             ("width", .45, size), ("height", .6, size), ("min-width", .06, size), ("max-width", .06, size), ("min-height", .06, size), ("max-height", .06, size), ("box-sizing", .1, lambda: "border-box"), ("aspect-ratio", .05, lambda: pick("1", "2 / 1")),
             ("margin", .35, lambda: " ".join(pick(px(-20, 30), px(0, 30), "0", "auto") for _ in range(rng.randint(1, 4)))), ("padding", .2, lambda: " ".join(px(0, 20) for _ in range(rng.randint(1, 4)))), ("border", .2, lambda: f"{pick('1px', '2.7px', '8px')} solid"),
             ("overflow", .2, lambda: pick("hidden", "auto", "scroll", "clip", "clip visible", "visible clip")), ("overflow-clip-margin", .04, lambda: pick("10px", "content-box 5px", "border-box")),
-            ("justify-self", .15, place), ("justify-items", .06, place), ("align-self", .12, lambda: pick("start", "end", "center", "safe end", "unsafe center", "stretch")), ("align-content", .1, lambda: pick("center", "end", "safe end", "unsafe center", "space-around", "start")),
+            ("justify-self", .15, place), ("justify-items", .06, in_place), ("align-self", .12, lambda: pick("start", "end", "center", "safe end", "unsafe center", "stretch")), ("align-content", .1, lambda: pick("center", "end", "safe end", "unsafe center", "space-around", "start")),
             ("transform", .1, lambda: pick("translate(10px, 20%)", "rotate(30deg)", "scale(1.5, .5)", "skewX(20deg)", "matrix(1, .2, .3, 1, 5, 6)", "rotateY(40deg)", "translate3d(5px, 10%, 30px) rotate(-90deg)", "perspective(300px) rotateX(30deg)")),
             ("translate", .04, lambda: pick("10px", "-50% 20px")), ("rotate", .03, lambda: pick("45deg", "x 60deg")), ("scale", .03, lambda: pick("2", ".5 1.5")), ("transform-origin", .05, lambda: pick("0 0", "right 10px", "100% 100%")), ("perspective", .03, lambda: "200px"),
             ("direction", .1, lambda: pick("rtl", "ltr")), ("writing-mode", .1, lambda: pick("vertical-rl", "vertical-lr", "horizontal-tb", "sideways-lr")), ("contain", .03, lambda: pick("size", "layout", "paint")), ("will-change", .02, lambda: pick("transform", "position")),
@@ -125,6 +128,8 @@ def moved_page(rng):
                 out.append(f"{name}: {value()}")
         # An inline-block that is not absolute stands in a line, which has its own checks.
         away = any(s in ("position: absolute", "position: fixed") for s in out)
+        if away:
+            out = [re.sub("left|right", "center", s) if s.startswith("justify-self") else s for s in out]
         return "; ".join(s for s in out if away or s != "display: inline-block")
 
     def tree(depth):
