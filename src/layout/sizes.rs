@@ -363,8 +363,8 @@ impl Work<'_> {
         self.calls += 1;
         let widest = match self.boxes.boxes[id].kind {
             Kind::Lines => self.width_of_lines(id, [block, basis], is_widest),
-            Kind::Flex => {
-                let inner = Inner {
+            Kind::Flex | Kind::Grid => {
+                let mut inner = Inner {
                     flow: Flow::of(self.style(id)),
                     origin: Axes::default(),
                     inline: f32::INFINITY,
@@ -376,10 +376,24 @@ impl Work<'_> {
                     joins: (false, false),
                     at: super::At::default(),
                 };
-                self.width_of_flex(id, &inner, is_widest)
+                if self.boxes.boxes[id].kind == Kind::Flex {
+                    self.width_of_flex(id, &inner, is_widest)
+                } else {
+                    let is_border = self.style(id).layout.box_sizing == BoxSizing::BorderBox;
+                    let within = |size: f32, edge: f32| if is_border { (size - edge).max(0.0) } else { size };
+                    // Items can go by the least height, if they have a ratio.
+                    let height = length(asked(self.style(id)).block[1], space.basis.block);
+                    inner.least = height.map_or(0.0, |height| within(height, frame.edge.block()));
+                    let [size, least, most] = asked(self.style(id)).inline.map(|size| match (size, space.available.inline) {
+                        (Size::Stretch, Available::Length(room)) => Some((room - frame.margin.inline() - edge).max(0.0)),
+                        _ => length(size, space.basis.inline).map(|size| within(size, edge)),
+                    });
+                    let least = least.unwrap_or(0.0);
+                    let most = size.map_or(most, |size| Some(size.min(most.unwrap_or(f32::INFINITY))));
+                    self.width_of_grid(id, &inner, (most.map(|most| most.max(least)), least), is_widest)
+                }
             }
             Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
-            // STAND-IN for phase 7a, as in Work::content.
             _ => self.width_of_blocks(id, [block, basis], is_widest),
         };
         // Chromium gives a list that opens whole pixels.

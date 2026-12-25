@@ -7,7 +7,9 @@ use super::sizes::asked;
 use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{At, Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
-use crate::style::properties::{self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, VerticalAlign};
+use crate::style::properties::{
+    self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, TrackItem, VerticalAlign,
+};
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
 
@@ -52,6 +54,8 @@ pub struct Content {
     pub open: Margins,
     pub children: Vec<Placed>,
     pub waiting: Vec<Waiting>,
+    /// Along the lines and down to the end of the tracks of a grid.
+    pub tracks: Axes<f32>,
     pub baselines: [Option<f32>; 3],
     /// How far its boxes in lines reach along them.
     pub wide: f32,
@@ -173,8 +177,8 @@ impl Work<'_> {
                 (if starts_open { rise } else { given.sum() }, open.and_either(end, is_usual))
             }
         };
-        let is_flex = self.boxes.boxes[id].kind == Kind::Flex;
-        let shift = if is_flex { 0.0 } else { self.content_shift(id, space, block - edge.block() - taken - reach.max(0.0)) };
+        let has_items = matches!(self.boxes.boxes[id].kind, Kind::Flex | Kind::Grid);
+        let shift = if has_items { 0.0 } else { self.content_shift(id, space, block - edge.block() - taken - reach.max(0.0)) };
         if shift != 0.0 {
             content.children.iter_mut().for_each(|child| child.offset.block += shift);
             content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -185,7 +189,12 @@ impl Work<'_> {
         }
         content.children.extend(legend.map(|(legend, _)| legend));
         let gap = &self.style(id).flex.row_gap.0;
-        let hangs = is_flex && !matches!(gap, None | Some(Length::Px(_)))
+        // How often rows repeat to fill the height is only known with the height.
+        let rows = &self.style(id).flex.grid_template_rows.items;
+        let has_filled_rows = self.boxes.boxes[id].kind == Kind::Grid
+            && rows.iter().any(|row| matches!(row, TrackItem::Repeat(properties::Times::Fill | properties::Times::Fit, _)));
+        let hangs = has_filled_rows
+            || has_items && !matches!(gap, None | Some(Length::Px(_)))
             || content.children.iter().any(|child| self.hangs(id, child));
         let border = inner.flow.sides(frame.border);
         let room = (
@@ -196,8 +205,9 @@ impl Work<'_> {
         let layout = Layout {
             size,
             baselines: content.baselines,
-            // How far the items of a flexbox reach is seen from where they stand, because they can run in reverse.
-            reach: edge.block_start + if is_flex { 0.0 } else { taken + shift + flowing },
+            tracks: content.tracks,
+            // How far items reach is seen from where they stand, because they can run in reverse.
+            reach: edge.block_start + if has_items { 0.0 } else { taken + shift + flowing },
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
             hangs,
             natural: asked,
@@ -293,9 +303,13 @@ impl Work<'_> {
     /// Whether a box has to be laid out again once its height is settled, because this child takes a size from that height.
     fn hangs(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(around);
-        let is_flex = self.boxes.boxes[around].kind == Kind::Flex;
+        let is_flex = matches!(self.boxes.boxes[around].kind, Kind::Flex | Kind::Grid);
         let is_across = Flow::of(self.style(child.id)).is_across(Flow::of(style));
-        (is_flex || !is_across) && self.is_part(around, child)
+        // A relative box can be moved by a part of that height.
+        let moved_in = |height: f32| moved(self.style(child.id), Flow::of(style), Axes::new(None, Some(height))).block;
+        let is_moved = moved_in(0.0) != moved_in(100.0);
+        is_moved
+            || (is_flex || !is_across) && self.is_part(around, child)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.is_full(Flow::of(style), child))
     }
 
@@ -338,21 +352,16 @@ impl Work<'_> {
     /// What justify-self says of a block, or justify-items of the box around it.
     fn justified(&self, id: BoxId, around: Option<&Computed>) -> Align {
         let own = self.style(id).flex.justify_self;
-        // The items of a grid have an area of their own for it.
-        if self.style(id).layout.is_item {
-            return Align::NORMAL;
-        }
-        if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own }
+        let align =
+            if own.word == AlignWord::Auto { around.map_or(Align::NORMAL, |around| around.flex.justify_items) } else { own };
+        // Blocks share no baseline along their lines, so Chromium leaves them at the start.
+        if align.word == AlignWord::LastBaseline { Align { word: AlignWord::Baseline, ..align } } else { align }
     }
 
     /// Where an absolute box would stand among the blocks, from the start of the lines.
     fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
-        // STAND-IN for phase 7a: the items of a grid stand in their areas.
-        if around.is_some_and(|around| around.layout.blockifies) {
-            return (0.0, Axes::default());
-        }
         if !is_inline_level(style.layout.own_display) {
             let across = edge(style.flex.align_self.word, inner.flow, own, false).unwrap_or_default();
             let along = edge(self.justified(id, around).word, inner.flow, own, true).unwrap_or_default();
@@ -412,7 +421,7 @@ impl Work<'_> {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
-                out.waiting.push(Waiting { id, offset, edge });
+                out.waiting.push(Waiting { id, offset, edge, area: None });
                 continue;
             }
             let own = Flow::of(self.style(id));

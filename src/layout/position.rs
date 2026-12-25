@@ -43,6 +43,8 @@ pub struct Waiting {
     pub id: BoxId,
     pub offset: Axes<f32>,
     pub edge: Axes<Edge>,
+    /// Where the lines of a grid that holds it leave room for it, from the start of the box: the start and the end. None is the edge of the padding.
+    pub area: Option<Axes<[Option<f32>; 2]>>,
 }
 
 impl Waiting {
@@ -52,7 +54,7 @@ impl Waiting {
         let inside = flow.unplace(own.place(self.offset, (0.0, 0.0), around), around);
         let against = own.against(flow);
         let edge = Axes::new(self.edge.inline.flipped(against.inline), self.edge.block.flipped(against.block));
-        Waiting { id: self.id, offset: offset.plus(inside), edge: edge.turned(own.is_across(flow)) }
+        Waiting { id: self.id, offset: offset.plus(inside), edge: edge.turned(own.is_across(flow)), area: None }
     }
 }
 
@@ -209,14 +211,27 @@ impl Work<'_> {
         children: &mut Vec<Placed>,
     ) -> Vec<Waiting> {
         let mut rest = Vec::new();
-        while let Some(next) = waiting.pop() {
+        while let Some(mut next) = waiting.pop() {
             let found = self.boxes.boxes[next.id].holder;
             if found.map(|found| found.block) != holder || self.is_over() {
                 rest.push(next);
                 continue;
             }
             let inline = found.and_then(|found| found.inline);
-            let (start, size) = inline.and_then(|node| self.inline_room(node, flow, children)).unwrap_or(room);
+            let (mut start, mut size) = inline.and_then(|node| self.inline_room(node, flow, children)).unwrap_or(room);
+            if let Some(area) = next.area {
+                let cut = |start: f32, size: f32, area: [Option<f32>; 2]| {
+                    let from = area[0].unwrap_or(start);
+                    (from, (area[1].unwrap_or(start + size) - from).max(0.0))
+                };
+                let (inline, block) = (cut(start.inline, size.inline, area.inline), cut(start.block, size.block, area.block));
+                (start, size) = (Axes::new(inline.0, block.0), Axes::new(inline.1, block.1));
+                // Without insets a child stands in its area.
+                if holder.is_some_and(|holder| self.boxes.boxes[holder].children.contains(&next.id)) {
+                    let edge = next.edge;
+                    next.offset = start.plus(Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)));
+                }
+            }
             let offset = Axes::new(next.offset.inline - start.inline, next.offset.block - start.block);
             let mut placed = self.absolute(&Waiting { offset, ..next }, flow, size);
             placed.offset = placed.offset.plus(start);
