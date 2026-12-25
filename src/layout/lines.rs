@@ -445,6 +445,8 @@ impl Work<'_> {
             let mut end = None;
             match item.part {
                 Part::Away => {}
+                // After a box that is too wide a float starts a new line, and nothing else that follows does.
+                Part::Float if is_boxed && width - tail > room && point.is_some() => end = point,
                 Part::Float => {
                     let fits = |float: f32| point.is_none() && width <= indent || width - tail + float <= room;
                     if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {

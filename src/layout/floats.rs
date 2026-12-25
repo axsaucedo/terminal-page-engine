@@ -117,7 +117,7 @@ impl Floats {
         let mut top = self.all.last().map_or(top, |last| last.top.max(top));
         let (left, right) = loop {
             let (left, right) = self.sides(top, 0.0, ends);
-            if size.inline <= right - left || (left, right) == ends || ends.0 == ends.1 {
+            if size.inline <= right - left || (left, right) == ends {
                 break (left, right);
             }
             let Some(below) = self.below(top) else { break (left, right) };
