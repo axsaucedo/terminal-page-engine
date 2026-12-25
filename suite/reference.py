@@ -7,12 +7,13 @@ The first script that needs a browser starts it, and later ones connect to it. T
 uses the browsers and the others wait for their turn. A script started by the one that has the turn shares it. A browser that nobody has used
 for 20 minutes stops by itself, so a script that is killed leaves nothing behind for long.
 """
-import contextlib, fcntl, json, os, pathlib, signal, socket, subprocess, sys, time
+import contextlib, faulthandler, fcntl, json, os, pathlib, signal, socket, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 MAIN = pathlib.Path(subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()).parent
 PLACE = MAIN / "tmp/browsers"
 IDLE = 20 * 60
+MOST = 30 * 60  # for one turn. A browser can lose an answer, and Playwright waits for it without end while all other scripts wait too.
 SHARED = "PAGE_ENGINE_HAS_THE_BROWSERS"
 held = 0
 
@@ -31,9 +32,11 @@ def turn():
             print("another script uses the browsers, waiting for its end", file=sys.stderr, flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
         held, os.environ[SHARED] = 1, "1"
+        faulthandler.dump_traceback_later(MOST, exit=True)  # says where it hangs and ends with an error
         try:
             yield
         finally:
+            faulthandler.cancel_dump_traceback_later()
             held = 0
             del os.environ[SHARED]
 
