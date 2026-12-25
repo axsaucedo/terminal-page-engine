@@ -320,7 +320,7 @@ WHOLE = "offsetLeft offsetTop offsetWidth offsetHeight clientLeft clientTop clie
 STYLES = "display marginTop marginRight marginBottom marginLeft paddingTop paddingRight paddingBottom paddingLeft".split()
 READ = """([edges, whole, styles, selector]) => [...document.querySelectorAll(selector)].map(e => {
   const r = e.getBoundingClientRect(), s = getComputedStyle(e), drawn = e.getClientRects().length > 0;
-  if (whole.length == 0) return {tag: e.localName, id: e.id, class: e.getAttribute('class') || '', text: e.textContent.trim().slice(0, 80).trim(),
+  if (whole.length == 0) return {tag: e.localName, id: e.id, class: e.getAttribute('class') || '', text: e.textContent.replace(/[ \\t\\n\\f\\r]+/g, ' ').trim().slice(0, 80).trim(),
     box: drawn ? {x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height} : null};
   const o = {tag: e.localName, drawn, rectX: r.x + scrollX, rectY: r.y + scrollY, rectWidth: r.width, rectHeight: r.height};
   for (const k of whole) o[k] = e[k] ?? null;
