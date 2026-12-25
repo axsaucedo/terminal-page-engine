@@ -14,3 +14,10 @@
 - 2026-12-25. `ascent-override`, `descent-override` and `line-gap-override` are shares of the size after `size-adjust`.
 - 2026-12-25. The page rustdoc-vec has two pictures in its styles with quotes inside quotes. They are cut at the second quote, so the warning about them is right.
 - 2026-12-25. Two flexbox subtests passed by luck before floats and missing pictures existed. `make test` counts 35 lost, and only these two were still right when this phase began.
+- 2026-12-25. Correction to the note above on two flexbox subtests: `flex-aspect-ratio-img-row-013` was lost because its picture got its natural size, and not because it was missing. Both are right since flexbox is merged.
+- 2026-12-25. For the least size of an item a picture with a known height is as wide as its ratio makes it, and a percentage of a picture or a field is of nothing. Frames, embeds, videos and canvases keep their percentage in Chromium.
+- 2026-12-25. In a line a block that scrolls gives its lower edge as last baseline, and among items it gives the baseline of its last line. One box needs both.
+- 2026-12-25. Core Text gives the first instance in a font file, and that can be the thinnest. A weight that equals the usual one of the font is dropped when it is set on a font made from that instance. Set on the descriptor of the file it works.
+- 2026-12-25. A break that clears floats does nothing in Chromium if an inline box ends behind it on its line.
+- 2026-12-25. getBoundingClientRect of a span takes its last piece if none has any area, and offsetWidth takes all of them.
+- 2026-12-25. Snippets that name a picture have to stand beside that picture. A folder without it compared the missing picture twice and looked like a wrong rule.
