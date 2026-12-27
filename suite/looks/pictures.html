@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pictures</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px 32px }
+  h1 { font-size: 28px; margin: 0 0 12px }
+  img { vertical-align: top }
+  figure { margin: 0 0 16px; display: inline-block; margin-right: 20px }
+  figcaption { font-size: 13px; color: #555; margin-top: 4px }
+  .framed { border: 1px solid #999; padding: 6px; border-radius: 10px }
+  .round { border-radius: 50% }
+  .beside { float: left; margin: 0 16px 8px 0 }
+  .tiled { clear: both; background: #f4f0fa url(img/tile.png); padding: 20px; border-radius: 12px }
+  .tiled span { background: #ffffff; padding: 4px 8px }
+  .cover { height: 110px; margin-top: 16px; background: url(img/hills.jpg) center / cover; color: #ffffff; padding: 12px 16px; font-weight: bold }
+  .once { margin-top: 16px; padding: 14px 14px 14px 64px; border: 1px solid #c9b8e0; background: url(img/badge.png) no-repeat 12px center / 40px 40px }
+</style>
+<h1>Pictures</h1>
+<figure><img src="img/hills.jpg" width="300" height="200" alt="Hills in the evening"><figcaption>A photograph as JPEG</figcaption></figure>
+<figure><img class="framed" src="img/bars.png" width="240" height="120" alt="Five bars"><figcaption>A chart as PNG, in a frame</figcaption></figure>
+<figure><img class="round" src="img/hills.jpg" width="120" height="120" alt="Hills, cut round"><figcaption>Cut round</figcaption></figure>
+<p><img class="beside" src="img/badge.png" width="96" height="96" alt="A badge">The badge on the left has a clear ground, so the page shows through around it. The text runs beside it and would go on below it if there were more of it. A small one <img src="img/badge.png" width="20" height="20" alt="badge"> stands in the middle of a line.</p>
+<div class="tiled"><span>A small tile fills the ground behind this line.</span></div>
+<div class="cover">The hills again, as large as this box</div>
+<div class="once">One badge on the left, and it is not repeated.</div>
+</html>
