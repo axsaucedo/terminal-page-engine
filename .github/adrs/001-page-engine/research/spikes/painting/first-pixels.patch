@@ -1,0 +1,145 @@
+diff --color -ruN a/src/mac.rs b/src/mac.rs
+--- a/src/mac.rs	2026-12-25 07:47:18
++++ b/src/mac.rs	2026-12-27 16:25:31
+@@ -108,6 +108,7 @@
+     fn CTRunGetPositions(run: Ref, range: CFRange, positions: *mut [f64; 2]);
+     fn CTFontGetSymbolicTraits(font: Ref) -> u32;
+     fn CTFontGetUnderlinePosition(font: Ref) -> f64;
++    fn CTFontGetSize(font: Ref) -> f64;
+     fn CTFontGetUnderlineThickness(font: Ref) -> f64;
+     fn CTFontDrawGlyphs(font: Ref, glyphs: *const u16, places: *const [f64; 2], count: usize, context: Ref);
+     static kCTFontAttributeName: CFString;
+@@ -541,6 +542,10 @@
+     /// Tells one font from another as long as both are alive.
+     pub fn key(&self) -> usize {
+         self.0.0 as usize
++    }
++
++    pub fn size(&self) -> f64 {
++        unsafe { CTFontGetSize(self.0.0) }
+     }
+ 
+     /// How far the middle of an underline is below the baseline, and how thick it is, as the font wants it.
+diff --color -ruN a/src/main.rs b/src/main.rs
+--- a/src/main.rs	2026-12-25 07:47:18
++++ b/src/main.rs	2026-12-27 16:20:21
+@@ -2,6 +2,7 @@
+ mod json;
+ mod layout;
+ mod load;
++mod paint;
+ mod mac;
+ mod parse;
+ mod pictures;
+diff --color -ruN a/src/paint/decor.rs b/src/paint/decor.rs
+--- a/src/paint/decor.rs	2026-12-25 07:47:18
++++ b/src/paint/decor.rs	2026-12-27 16:25:18
+@@ -524,8 +524,8 @@
+ 
+ /// A picture that fills its room.
+ fn whole(area: Rect) -> Ground<'static> {
+-    static SIZE: BackgroundSize = BackgroundSize::Sizes(Some(Length::Percent(100.0)), Some(Length::Percent(100.0)));
+-    Ground { size: &SIZE, x: &Length::ZERO, y: &Length::ZERO, repeat: (Repeat::NoRepeat, Repeat::NoRepeat), area }
++    let size: &'static BackgroundSize = Box::leak(Box::new(BackgroundSize::Sizes(Some(Length::Percent(100.0)), Some(Length::Percent(100.0)))));
++    Ground { size, x: &Length::ZERO, y: &Length::ZERO, repeat: (Repeat::NoRepeat, Repeat::NoRepeat), area }
+ }
+ 
+ /// The four borders of a box.
+diff --color -ruN a/src/paint/mod.rs b/src/paint/mod.rs
+--- a/src/paint/mod.rs	2026-12-25 07:47:18
++++ b/src/paint/mod.rs	2026-12-27 16:25:55
+@@ -410,7 +410,8 @@
+             }
+         };
+         let is_own = |scene: &Self, piece: usize| scene.pieces[piece].id == own.id;
+-        for piece in own.pieces.iter().copied().filter(|piece| is_own(self, *piece) && !is_flat(self, *piece)) {
++        let firsts: Vec<usize> = own.pieces.iter().copied().filter(|piece| is_own(self, *piece) && !is_flat(self, *piece)).collect();
++        for piece in firsts {
+             decor(self, piece, &mut edges);
+         }
+         let below = own.others.iter().take_while(|(z, _)| *z < 0).count();
+@@ -734,7 +735,7 @@
+             }
+             "path" => {
+                 let d = args.rsplit_once('"')?.0.split_once('"')?.1;
+-                Some((svg::path(d).moved(room.left, room.top), args.starts_with("evenodd")))
++                Some((svg::path(d), args.starts_with("evenodd")))
+             }
+             "url" => svg::clip_shape(self.tree, args.trim_matches('"').rsplit_once('#')?.1, room).map(|path| (path, false)),
+             _ => None,
+diff --color -ruN a/src/paint/svg.rs b/src/paint/svg.rs
+--- a/src/paint/svg.rs	1970-01-01 01:00:00
++++ b/src/paint/svg.rs	2026-12-27 16:25:18
+@@ -0,0 +1,11 @@
++//! Spike stub: no drawings.
++use super::brush::Brush;
++use super::image::Picture;
++use super::raster::Path;
++use crate::layout::transform::Rect;
++use crate::parse::tree::{NodeId, Tree};
++use crate::style::Styles;
++pub fn draw(_: &Tree, _: &Styles, _: NodeId, _: &mut Brush, _: Rect, _: bool) {}
++pub fn path(_: &str) -> Path { Path::default() }
++pub fn clip_shape(_: &Tree, _: &str, _: Rect) -> Option<Path> { None }
++pub fn picture(_: &[u8], _: (usize, usize), _: (f64, f64)) -> Option<Picture> { None }
+diff --color -ruN a/src/paint/words.rs b/src/paint/words.rs
+--- a/src/paint/words.rs	2026-12-25 07:47:18
++++ b/src/paint/words.rs	2026-12-27 16:29:23
+@@ -21,6 +21,7 @@
+ #[derive(Default)]
+ pub struct Stamps {
+     known: HashMap<Key, Option<Rc<Drawn>>>,
++    alive: HashMap<usize, crate::mac::Font>,
+ }
+ 
+ struct Drawn {
+@@ -248,7 +249,9 @@
+         let mut stamps = self.stamps.borrow_mut();
+         if stamps.known.len() > MOST_STAMPS {
+             stamps.known.clear();
++            stamps.alive.clear();
+         }
++        stamps.alive.entry(glyph.font.key()).or_insert_with(|| glyph.font.clone());
+         let drawn = stamps.known.entry(key).or_insert_with(|| {
+             let pen = Pen { right, down, at: [part_x as f64 / 4.0, part_y as f64 / 4.0], thicker };
+             let stamp = glyph.font.stamp(glyph.id, &pen)?;
+diff --color -ruN a/src/serve.rs b/src/serve.rs
+--- a/src/serve.rs	2026-12-25 07:47:18
++++ b/src/serve.rs	2026-12-27 16:29:23
+@@ -54,6 +54,7 @@
+             pictures::load(&mut page, &mut styles, view, false);
+             boxes::all(&page.tree, &styles, view, matches!(request.get("words"), Some(Json::Bool(true))))
+         }
++        "paint" => paint(&request, root),
+         _ => Err(format!("unknown kind: {kind}")),
+     }
+ }
+@@ -241,4 +242,28 @@
+             }
+         });
+     }
++}
++
++fn paint(request: &Json, root: &Path) -> Result<Json, String> {
++    let began = std::time::Instant::now();
++    let (mut page, mut styles, view) = open(request, root)?;
++    pictures::load(&mut page, &mut styles, view, true);
++    let (boxes, flow, window) = crate::layout::layout(&page.tree, &styles, (view.0 as f32, view.1 as f32))?;
++    let placed = crate::layout::place::found(&page.tree, &boxes, flow, &window);
++    let laid = began.elapsed();
++    let height = placed.scroll.1;
++    let scene = crate::paint::Scene::new(&page.tree, &styles, &boxes, placed, view);
++    let number = |name: &str, usual: f64| match request.get(name) { Some(Json::Number(n)) => *n, _ => usual };
++    let (scale, top) = (number("scale", 1.0), number("top", 0.0));
++    let y = (top * scale) as i32;
++    let area = crate::paint::Area { x0: 0, y0: y, x1: (view.0 as f64 * scale) as i32, y1: y + (view.1 as f64 * scale) as i32 };
++    let ordered = began.elapsed();
++    let canvas = scene.paint(area, scale);
++    let first = began.elapsed();
++    let _again = scene.paint(area, scale);
++    eprintln!("laid {laid:?} ordered {ordered:?} first {first:?} again {:?}", began.elapsed());
++    let bytes: Vec<u8> = canvas.pixels.iter().flatten().copied().collect();
++    let to = request.get("file").and_then(Json::as_str).ok_or("no file")?;
++    std::fs::write(to, bytes).map_err(|e| e.to_string())?;
++    Ok(Json::Object(vec![("height".into(), Json::Number(height)), ("laid_ms".into(), Json::Number(laid.as_millis() as f64)), ("all_ms".into(), Json::Number(began.elapsed().as_millis() as f64))]))
+ }
