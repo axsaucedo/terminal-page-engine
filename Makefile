@@ -1,5 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup build test score accept compare lint count look stop-browsers
+.PHONY: help setup build run test score accept compare lint count look pictures film stop-browsers clean install start serve tests
+
+install: setup
+start serve: run
+tests: test
 
 # Every worktree shares the Python and the test data in the main checkout.
 MAIN := $(shell dirname "$$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -7,9 +11,9 @@ PY := $(MAIN)/tmp/venv/bin/python
 OPTIONS = $(if $(ENGINE),--engine '$(ENGINE)') $(if $(SETS),--sets $(SETS)) $(if $(DATA),--data $(DATA)) $(if $(PASSED),--passed $(PASSED)) $(if $(RESULTS),--results $(RESULTS)) $(if $(ALL),--all)
 
 help: ## list the targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-setup: $(PY) ## make the Python and the test data if they are missing (LISTS=dir OUT=dir for other lists)
+setup: $(PY) ## make the Python of the checks and fetch the test data, if they are missing (LISTS=dir OUT=dir for other lists)
 	@$(PY) suite/setup.py $(if $(LISTS),--lists $(LISTS)) $(if $(OUT),--out $(OUT))
 
 $(PY):
@@ -18,18 +22,21 @@ $(PY):
 	$(PY) -m playwright install chromium firefox
 
 build: ## build the program
-	@cargo build --release -j 1
+	@cargo build --release
 
-test: ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
+run: build ## print a page as text: PAGE=file or address
+	@target/release/page-engine text '$(or $(PAGE),docs/walkthrough/pages/table.html)'
+
+test: build ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
 	@$(PY) suite/score.py test $(OPTIONS)
 
-score: ## print the counts, what is new and what is lost since the last commit
+score: build ## print the counts, what is new and what is lost since the last commit
 	@$(PY) suite/score.py score $(OPTIONS)
 
 accept: ## add what passes in the last run to suite/passed
 	@$(PY) suite/score.py accept $(OPTIONS)
 
-compare: ## name the boxes that differ from Chromium: PAGE=file or address, ENGINE=firefox, ALL=1
+compare: build ## name the boxes that differ from Chromium: PAGE=file or address, ENGINE=firefox, ALL=1
 	@$(PY) suite/compare.py '$(PAGE)' $(if $(ENGINE),--engine '$(ENGINE)') $(if $(ALL),--all)
 
 lint: ## fail if a forbidden dependency is used
@@ -44,3 +51,12 @@ count: ## commits that touch the product, its checks, or records
 look: ## show the look, and check its colours and that a pipe gets plain text
 	@python3 -I suite/look.py
 	@python3 -I suite/look.py check python3 -I suite/look.py
+
+pictures: build ## draw the pictures of WALKTHROUGH.md again, or only those with PART=name in their name
+	@$(PY) docs/walkthrough/render.py walkthrough $(PART)
+
+film: build ## draw the film of the README again
+	@python3 -I docs/walkthrough/render.py film docs/film.svg
+
+clean: ## remove what was built, but not ./tmp with the test data
+	@cargo clean --quiet
