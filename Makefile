@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup build run test score accept compare lint count look pictures film stop-browsers clean install start serve tests
+.PHONY: help setup build built run test score accept compare lint count look pictures film stop-browsers clean install start serve tests
 
 install: setup
 start serve: run
@@ -24,19 +24,23 @@ $(PY):
 build: ## build the program
 	@cargo build --release
 
-run: build ## print a page as text: PAGE=file or address
+# The same without a word, before the targets that need the program.
+built:
+	@cargo build --release --quiet
+
+run: built ## print a page as text: PAGE=file or address
 	@target/release/page-engine text '$(or $(PAGE),docs/walkthrough/pages/table.html)'
 
-test: build ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
+test: built ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
 	@$(PY) suite/score.py test $(OPTIONS)
 
-score: build ## print the counts, what is new and what is lost since the last commit
+score: built ## print the counts, what is new and what is lost since the last commit
 	@$(PY) suite/score.py score $(OPTIONS)
 
 accept: ## add what passes in the last run to suite/passed
 	@$(PY) suite/score.py accept $(OPTIONS)
 
-compare: build ## name the boxes that differ from Chromium: PAGE=file or address, ENGINE=firefox, ALL=1
+compare: built ## name the boxes that differ from Chromium: PAGE=file or address, ENGINE=firefox, ALL=1
 	@$(PY) suite/compare.py '$(PAGE)' $(if $(ENGINE),--engine '$(ENGINE)') $(if $(ALL),--all)
 
 lint: ## fail if a forbidden dependency is used
@@ -52,10 +56,10 @@ look: ## show the look, and check its colours and that a pipe gets plain text
 	@python3 -I suite/look.py
 	@python3 -I suite/look.py check python3 -I suite/look.py
 
-pictures: build ## draw the pictures of WALKTHROUGH.md again, or only those with PART=name in their name
+pictures: built ## draw the pictures of WALKTHROUGH.md again, or only those with PART=name in their name
 	@$(PY) docs/walkthrough/render.py walkthrough $(PART)
 
-film: build ## draw the film of the README again
+film: built ## draw the film of the README again
 	@python3 -I docs/walkthrough/render.py film docs/film.svg
 
 clean: ## remove what was built, but not ./tmp with the test data

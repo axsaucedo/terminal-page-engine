@@ -33,7 +33,7 @@ def run(command, columns, path=""):
     """What a terminal without ph's shader would get."""
     ours, theirs = pty.openpty()
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
-    clean = {k: v for k, v in os.environ.items() if k != "PH_PANE"}
+    clean = {k: v for k, v in os.environ.items() if k not in ("PH_PANE", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}  # also not what "make pictures" hands down
     clean["PATH"] = path + clean["PATH"]
     process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd=HERE, env=clean, start_new_session=True)
     os.close(theirs)
