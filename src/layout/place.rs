@@ -2,7 +2,7 @@
 
 use super::geometry::{Axes, Flow};
 use super::transform::{self, Matrix, Rect};
-use super::tree::{BoxTree, Kind, is_away};
+use super::tree::{BoxId, BoxTree, Kind, is_away};
 use super::{Layout, Placed, Text, scrolls};
 use crate::parse::tree::{NodeId, Tree};
 use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
@@ -36,8 +36,25 @@ pub struct Shown {
     pub flat: Rect,
 }
 
+/// A box or a piece of one at its place, for painting.
+pub struct Piece {
+    pub id: BoxId,
+    /// The box that it is placed in, by its number among the pieces. It always comes before.
+    pub parent: Option<usize>,
+    /// Before transforms.
+    pub flat: Rect,
+    /// What all transforms make of the page here.
+    pub matrix: Option<Matrix>,
+    pub border: [f32; 4],
+    pub padding: [f32; 4],
+    pub text: Option<Text>,
+    /// From its top to its first baseline.
+    pub ascent: f32,
+}
+
 /// All that is known once each box has its place.
 pub struct Page {
+    pub pieces: Vec<Piece>,
     /// Every element that has a box, by the number of its node.
     pub found: Vec<Option<Found>>,
     pub shown: Vec<Shown>,
@@ -321,6 +338,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         empty => *empty = Some(new),
     };
     let mut shown = Vec::new();
+    let mut pieces = Vec::with_capacity(spots.len());
     let mut places: Vec<Place> = Vec::with_capacity(spots.len());
     for spot in &spots {
         let mut place = Place { x: spot.at.0, y: spot.at.1, all: None, inside: None, scroller: None };
@@ -347,6 +365,16 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         let Layout { border, padding, .. } = *spot.placed.layout;
         let is_inline = matches!(spot.kind, Kind::Inline | Kind::Break);
         let flat = Rect::new(place.x, place.y, spot.size.0 as f64, spot.size.1 as f64);
+        pieces.push(Piece {
+            id: spot.placed.id,
+            parent: spot.parent,
+            flat,
+            matrix: place.all,
+            border,
+            padding,
+            text: spot.placed.layout.text,
+            ascent: spot.placed.layout.baselines[0].unwrap_or(0.0),
+        });
         if let (Kind::Text(node), Some(text)) = (spot.kind, spot.placed.layout.text) {
             shown.push(Shown { node, text, flat });
         }
@@ -388,7 +416,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         }
         places.push(place);
     }
-    Page { found: out, shown, scroll: page.scroll(flow, true) }
+    Page { pieces, found: out, shown, scroll: page.scroll(flow, true) }
 }
 
 /// A box with its place on the page, before transforms.

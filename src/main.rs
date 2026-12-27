@@ -116,7 +116,7 @@ fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
 fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, String> {
     let mut page = load::open(page)?;
     let mut styles = style::compute(&mut page, size);
-    pictures::load(&mut page, &mut styles, size);
+    pictures::load(&mut page, &mut styles, size, false);
     let (text, is_any) = boxes::chosen(&page.tree, &styles, size, selector)?;
     // Which fonts cannot be had shows only when a text wants them.
     for warning in page.warnings.iter().chain(styles.fonts.failed.borrow().iter()) {

@@ -51,7 +51,7 @@ fn request(line: &[u8], root: &Path) -> Result<Json, String> {
         "style" => styles(&request, root),
         "boxes" => {
             let (mut page, mut styles, view) = open(&request, root)?;
-            pictures::load(&mut page, &mut styles, view);
+            pictures::load(&mut page, &mut styles, view, false);
             boxes::all(&page.tree, &styles, view, matches!(request.get("words"), Some(Json::Bool(true))))
         }
         _ => Err(format!("unknown kind: {kind}")),

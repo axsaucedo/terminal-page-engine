@@ -143,6 +143,11 @@ impl Matrix {
         self
     }
 
+    /// What is left of it for a plane, as three rows of three.
+    pub fn plane(self) -> [[f64; 3]; 3] {
+        [0, 1, 3].map(|row: usize| [0, 1, 3].map(|column: usize| self.0[row][column]))
+    }
+
     /// The rectangle around what becomes of this one.
     pub fn rect(self, rect: Rect) -> Rect {
         let point = |x: f64, y: f64| {
