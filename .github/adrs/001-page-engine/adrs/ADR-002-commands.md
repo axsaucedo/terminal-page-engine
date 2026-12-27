@@ -52,6 +52,10 @@ Status: accepted on 2026-12-24.
 
 The page is drawn into strips 8 rows high. Each goes out once as a file, and placeholder characters say where it is. The program asks the terminal first. Without pictures it shows the text view with the same keys.
 
+**Nothing from the web.** In the pane a page from this Mac loads no style sheet, font or picture over http or https. Each counts as missing, and the status line says how many were left out. A link to the web is not opened: the status line shows its address. An address that is typed after `page-engine` is still opened, and `text` and `boxes` load as they always do.
+
+**Links** open with `f` and the letters, or with a click of the mouse.
+
 Keys: `j` `k` and arrows by line, space and `b` by page, `g` `G` to the ends, `/` `n` `N` to search, `f` to put a letter on each link and follow it, `H` back to the page before and its scroll position, `q` quit. A link that cannot be opened, such as `mailto:`, or a load that fails, says so in the status line and the page stays. A change of size lays the page out again and keeps the first visible element in place.
 
 **Sizes.** The page is as wide as the window: columns times the width of a cell in pixels, divided by 2 if a cell is at least 24 pixels high, because then the screen has two pixels per point. A page that is wider is cut off at the right. A line is one row of cells, and a page of scrolling is the view less one row.
