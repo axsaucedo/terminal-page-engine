@@ -1,0 +1,58 @@
+# Engine
+
+Scope: `src/`, `Cargo.toml`, `FORBIDDEN.md`
+
+The engine turns the bytes of a page into a tree, the tree into styles and the styles into boxes. It is for static pages: no scripts, cookies, logins or forms. Chromium is the judge of its answers, so where a standard is silent or browsers differ it does what Chromium does.
+
+## Own code, no crates
+
+Parser, styles and layout are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for the size of pictures, CoreFoundation for rare encodings, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
+
+Why: building the hard part is the point of the project, and with no crates nothing can come in unseen.
+
+## A straight line of steps
+
+Bytes to tree (`src/load.rs`, `src/parse/`), tree to styles (`src/style/`), styles to boxes (`src/layout/`, `src/text/`). Plain functions and data. Each step reads the results before it and changes none of them. A page is laid out whole each time.
+
+Why: nothing has to be kept in step with anything else, and every command reads the result it needs.
+
+## Lengths are whole 64ths of a pixel
+
+Lengths are `f32` pixels that always hold a whole number of 1/64 pixels, as Chromium reports them. They are snapped where a length is born: percentages, `fr` shares and `calc` round down, measured text widths round up.
+
+Why: wrapping is all or nothing, and with plain `f32` three thirds of a width are often a hair more than the whole.
+
+## Directions from the start
+
+Each box is laid out in its own inline and block directions, and one module, `src/layout/geometry.rs`, maps them to left and top. This covers sideways text and `direction: rtl` for boxes. Words of right-to-left scripts are measured and broken into lines but not reordered inside a line.
+
+## One function lays out any box that starts its own formatting context
+
+It takes, for each axis, the available space (a length, min-content or max-content), a forced size if the parent set one, and the percentage basis. It gives back size, baselines, placed children and the absolute boxes that still wait for their containing block. Minimum and maximum sizes are the same function with min-content or max-content space. Blocks inside one block formatting context are laid out by the block code itself, which passes floats and open margins along.
+
+Results are kept for the page, keyed by every input, and shared.
+
+Why: without kept results, nested flexboxes and grids cost exponential time.
+
+## Styles
+
+- The standard decides, and a published test counts as its reading. Where neither is clear, Chromium decides.
+- `@supports` gives Chromium's answer, also for what is not built, so that a page takes the same branch in both. `src/style/elsewhere.txt` holds what Chromium knows and we do not.
+- Media features have fixed values, whatever the terminal is: a light screen, 1 pixel per CSS pixel, a fine pointer, no scripting.
+- `src/style/default.css` is written from section 15 of the HTML standard. What that leaves out is measured from Chromium's computed values. No style sheet of a browser is read or copied.
+- Not built: `@container`, `@scope`, animations, `zoom`, `margin-trim`, anchor positioning, subgrid, grid lanes, automatic hyphens, columns, ruby, `::first-letter` and `::first-line`. They are skipped as unknown rules or values.
+
+## Text
+
+Core Text gives glyphs, widths, metrics and fallback fonts. Lines break as UAX 14 says, and as Chromium where the two differ. `src/text/break_table.rs` is made by `suite/linebreaks.py` from the Unicode data. Web fonts are always waited for, whatever `font-display` says.
+
+## Encodings
+
+The order is byte order mark, HTTP header, a `meta` in the head, then a guess: windows-1252 for a page from a server, and for a local file UTF-8 if the bytes are valid UTF-8.
+
+## Hostile pages
+
+- Safe Rust outside `src/mac.rs`. Each page is laid out on its own thread with a large stack, and a panic there becomes one line of error.
+- The work limit is a count of layout calls and never a time, so a busy machine changes no result. A grid has at most 10,000 tracks in each direction.
+- `curl` runs with `-q`, so that no `.curlrc` is read, with only http and https, also after a redirect, and with limits on time, redirects and size. An address with a name or password in it is refused.
+- A page from the network never loads a local file. A local page may load from the network, as in a browser.
