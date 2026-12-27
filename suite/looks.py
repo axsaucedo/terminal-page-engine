@@ -20,7 +20,7 @@ from engine import BROWSERS, DEFAULT, HERE, Program, in_browser, serve
 FOLDER, KEEP = HERE / "suite/looks", HERE / "tmp/looks"
 PAGES = sorted(p.name for p in FOLDER.glob("*.html"))
 WIDTH, SCALE, TIMEOUT = 900, 2, 60
-NEAR, SOFT, SPOT = 2, 16, 40
+NEAR, SOFT, SPOT = 2, 6, 40  # the faintest change that must fail gives 49, and a pale ground such as #f6f8fa is 9 from white
 # What must fail: a name, the page, the text in it and what stands there instead.
 CHANGES = [
     ("a table line is missing", "table.html", "<td>writer</td>", '<td style="border-top-style: hidden">writer</td>'),
