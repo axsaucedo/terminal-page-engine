@@ -144,7 +144,7 @@ def walkthrough(only):
         if picture[3] == "svg":
             terminal(HERE / picture[1], int(re.search(r"A terminal (\d+) columns wide", step)[1]), command[1])
         else:
-            boxes(HERE / picture[1], shlex.split(command[1])[2], int(re.search(r"at (\d+) pixels", step)[1]))
+            boxes(HERE / picture[1], shlex.split(command[1])[2], int(re.search(r"gives at (\d+) pixels", step)[1]))
         print(picture[1], flush=True)
 
 
