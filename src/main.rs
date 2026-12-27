@@ -4,10 +4,12 @@ mod layout;
 mod load;
 mod paint;
 mod mac;
+mod pane;
 mod parse;
 mod pictures;
 mod serve;
 mod style;
+mod term;
 mod text;
 
 use std::ffi::OsString;
@@ -88,7 +90,7 @@ fn run(args: Vec<OsString>) -> Result<bool, String> {
     let shown: Vec<_> = words.iter().map(|word| word.to_string_lossy()).collect();
     match (command.as_deref(), &words[..]) {
         (None, [page]) if !io::stdout().is_terminal() => text(page, size),
-        (None, [_]) => Err("the view in the pane comes later. Until then: page-engine text PAGE".into()),
+        (None, [page]) => pane::run(page).map(|()| true),
         (None, [_, _, ..]) => Err(format!("two pages, or an unknown command: {}", shown.join(" "))),
         (Some("text"), [page]) => text(page, size),
         (Some("text"), [_, _, ..]) => Err(format!("text takes one page and not also: {}", shown[1..].join(" "))),
@@ -111,7 +113,7 @@ fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
     for warning in &page.warnings {
         complain(warning, &glow);
     }
-    print(&text::plain::plain(&page.tree, &styles)?).map(|()| true)
+    print(&text::plain::plain(&page.tree, &styles)?.0).map(|()| true)
 }
 
 fn boxes(page: &OsString, selector: &str, size: (u32, u32)) -> Result<bool, String> {
@@ -151,14 +153,22 @@ fn glow(text: &str) -> String {
     if std::env::var_os("PH_PANE").is_some() {
         return format!("\x1b[38;2;184;44;255m{text}\x1b[0m");
     }
-    const STOPS: [[f32; 3]; 3] = [[168.0, 112.0, 255.0], [0.0, 176.0, 255.0], [255.0, 94.0, 135.0]];
-    let colour = |i: usize| {
-        let at = (i % 56) as f32 / 56.0 * 3.0;
-        let (from, to) = (STOPS[at as usize], STOPS[(at as usize + 1) % 3]);
-        let mix = |k: usize| (from[k] + (to[k] - from[k]) * at.fract()).round_ties_even();
-        format!("\x1b[38;2;{};{};{}m", mix(0), mix(1), mix(2))
+    let letter = |(i, c)| {
+        let [red, green, blue] = neon(i);
+        format!("\x1b[38;2;{red};{green};{blue}m{c}")
     };
-    text.chars().enumerate().map(|(i, c)| format!("{}{c}", colour(i))).collect::<String>() + "\x1b[0m"
+    text.chars().enumerate().map(letter).collect::<String>() + "\x1b[0m"
+}
+
+/// The colour that glows at a place on a line.
+fn neon(place: usize) -> [u8; 3] {
+    const STOPS: [[f32; 3]; 3] = [[168.0, 112.0, 255.0], [0.0, 176.0, 255.0], [255.0, 94.0, 135.0]];
+    if std::env::var_os("PH_PANE").is_some() {
+        return [184, 44, 255];
+    }
+    let at = (place % 56) as f32 / 56.0 * 3.0;
+    let (from, to) = (STOPS[at as usize], STOPS[(at as usize + 1) % 3]);
+    std::array::from_fn(|k| (from[k] + (to[k] - from[k]) * at.fract()).round_ties_even() as u8)
 }
 
 /// One line on stderr. What a page or a file name puts into it must not break the line or drive the terminal.

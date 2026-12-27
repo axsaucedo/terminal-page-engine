@@ -578,6 +578,26 @@ impl<'a> Scene<'a> {
         canvases.swap_remove(0)
     }
 
+    /// What is drawn, from the lowest to the topmost: each piece, and the cut that it is seen through. The pane finds links and words by it.
+    pub fn drawn(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.ops.iter().filter_map(|op| match op {
+            Op::Draw { piece, what: What::Text | What::Content | What::Decor, clip } => Some((*piece, *clip)),
+            _ => None,
+        })
+    }
+
+    /// Where a rectangle in a piece is seen on the page, after its transforms and through its cuts.
+    pub fn seen_part(&self, piece: usize, mut cut: usize, rect: Rect) -> Rect {
+        let mut out = Map::NONE.over(self.pieces[piece].matrix).rect(rect);
+        while cut != 0 {
+            // What is not a rectangle has round corners, and those cut off too little to count here.
+            let Cut { outer, map, is_rect, .. } = &self.cuts[cut];
+            out = is_rect.map_or(out, |rect| out.within(map.rect(rect)));
+            cut = *outer;
+        }
+        out
+    }
+
     fn seen(&self, cut: usize, base: Map, area: Area, known: &mut HashMap<usize, Rc<Clip>>) -> Rc<Clip> {
         if let Some(clip) = known.get(&cut) {
             return clip.clone();

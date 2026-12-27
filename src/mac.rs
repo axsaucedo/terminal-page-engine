@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 type Ref = *const c_void;
 type CFString = Ref;
@@ -662,4 +663,98 @@ pub fn decode(bytes: &[u8], encoding: u32) -> Option<String> {
         units
     };
     Some(String::from_utf16_lossy(&units))
+}
+
+// The terminal and the signals.
+
+/// What a terminal does with its keys. The form is that of termios.h.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Keys {
+    flags: [u64; 4],
+    marks: [u8; 20],
+    speeds: [u64; 2],
+}
+
+#[repr(C)]
+struct Time {
+    seconds: i64,
+    micros: i32,
+}
+
+unsafe extern "C" {
+    fn tcgetattr(terminal: i32, keys: *mut Keys) -> i32;
+    fn tcsetattr(terminal: i32, when: i32, keys: *const Keys) -> i32;
+    fn cfmakeraw(keys: *mut Keys);
+    fn ioctl(file: i32, request: u64, ...) -> i32;
+    fn select(count: i32, read: *mut [u32; 32], write: *mut c_void, except: *mut c_void, time: *mut Time) -> i32;
+    fn signal(number: i32, handler: usize) -> usize;
+}
+
+/// The number of the signal that asks the program to end, or 0.
+pub static STOP: AtomicI32 = AtomicI32::new(0);
+/// The window has another size.
+pub static RESIZED: AtomicBool = AtomicBool::new(false);
+
+const SIGWINCH: i32 = 28;
+
+extern "C" fn on_signal(number: i32) {
+    if number == SIGWINCH {
+        RESIZED.store(true, Relaxed);
+        return;
+    }
+    STOP.store(number, Relaxed);
+    // SAFETY: signal may be called in a handler. The next one ends the program at once, should the terminal take nothing any more.
+    unsafe { signal(number, 0) };
+}
+
+/// SIGHUP, SIGINT and SIGTERM are only noted from now on, and so is a change of size.
+pub fn note_signals() {
+    for number in [1, 2, 15, SIGWINCH] {
+        // SAFETY: the handler only stores numbers.
+        unsafe { signal(number, on_signal as *const () as usize) };
+    }
+}
+
+/// Each key comes at once and unseen from now on. Returns how it was. Control-C still sends its signal, so that it also ends a page that loads.
+pub fn raw_keys(terminal: i32) -> Option<Keys> {
+    const ISIG: u64 = 0x80;
+    let mut old = Keys::default();
+    // SAFETY: both are as large as the calls want them.
+    unsafe {
+        if tcgetattr(terminal, &mut old) != 0 {
+            return None;
+        }
+        let mut new = old;
+        cfmakeraw(&mut new);
+        new.flags[3] |= ISIG;
+        // No key for quit or suspend: they would leave the screen as it is.
+        new.marks[9..12].fill(0xFF);
+        (tcsetattr(terminal, 0, &new) == 0).then_some(old)
+    }
+}
+
+pub fn set_keys(terminal: i32, keys: &Keys) {
+    // SAFETY: the keys were read from a terminal.
+    unsafe { tcsetattr(terminal, 0, keys) };
+}
+
+/// Rows, columns, and the width and the height in pixels, which are 0 where the terminal does not say.
+pub fn window(terminal: i32) -> [u16; 4] {
+    let mut size = [0u16; 4];
+    // SAFETY: TIOCGWINSZ fills four numbers.
+    unsafe { ioctl(terminal, 0x4008_7468, &raw mut size) };
+    size
+}
+
+/// Whether something can be read within this time. Not by poll, which on a Mac always says so of /dev/tty.
+pub fn is_ready(file: i32, millis: u64) -> bool {
+    let (mut set, at) = ([0u32; 32], file as usize);
+    if at >= 1024 {
+        return true;
+    }
+    set[at / 32] = 1 << (at % 32);
+    let mut time = Time { seconds: (millis / 1000) as i64, micros: (millis % 1000 * 1000) as i32 };
+    // SAFETY: the set has room for 1024 files, and the number is below that.
+    unsafe { select(file + 1, &mut set, std::ptr::null_mut(), std::ptr::null_mut(), &mut time) > 0 }
 }
