@@ -1,6 +1,6 @@
 # Forbidden dependencies
 
-What this project may not borrow, so the run cannot import the hard part instead of building it. `make lint` enforces the list on `Cargo.lock` and on the source.
+What this project may not borrow, so that nobody imports the hard part instead of building it. `make lint` enforces the list on `Cargo.lock` and on the source.
 
 **Crates**, with any crate that depends on them: `taffy`, `stretch`, `yoga`, `morphorm`, `stylo`, `style`, `selectors`, `cssparser`, `lightningcss`, `html5ever`, `markup5ever`, `scraper`, `kuchiki`, `lol_html`, `tl`, `blitz`, `dioxus-native`, `parley`, `cosmic-text`, `litehtml`, `servo`, `wry`, `webview`, `headless_chrome`, `chromiumoxide`, `fantoccini`.
 
