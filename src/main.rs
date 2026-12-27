@@ -20,7 +20,7 @@ use std::process::exit;
 const USAGE: &str = "usage: page-engine [text] PAGE | boxes PAGE SELECTOR | serve ROOT | --help";
 const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
 
-  PAGE                  open a page in the pane, or print its text if the output is no terminal
+  PAGE                  show a page in the terminal, or print its text if the output is no terminal
   text PAGE             print the text of a page
   boxes PAGE SELECTOR   print position and size of every match as JSON
   serve ROOT            answer requests, one line of JSON each
@@ -31,6 +31,20 @@ const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
   --height N            the height of the window in pixels, 800 if not given
   --                    what follows is no option
   --help, --version
+
+Keys in the terminal:
+
+  j k, arrows           a line down or up, as the wheel of the mouse does by three
+  space b               a page down or up
+  control-D control-U   half a page down or up
+  g G                   to the start or the end
+  f                     put letters on the links, and open the one whose letters are typed. A click opens one too
+  H, Backspace          back to the page before
+  / n N                 search, the next match, the one before
+  Escape                leave the letters or the search
+  q                     quit
+
+A page from this Mac loads nothing from the web, and a link to the web only shows its address.
 ";
 
 fn main() {
