@@ -21,6 +21,7 @@ type Key = (usize, u16, [u32; 4], [u8; 2], u32);
 #[derive(Default)]
 pub struct Stamps {
     known: HashMap<Key, Option<Rc<Drawn>>>,
+    alive: HashMap<usize, crate::mac::Font>,
 }
 
 struct Drawn {
@@ -248,7 +249,9 @@ impl Scene<'_> {
         let mut stamps = self.stamps.borrow_mut();
         if stamps.known.len() > MOST_STAMPS {
             stamps.known.clear();
+            stamps.alive.clear();
         }
+        stamps.alive.entry(glyph.font.key()).or_insert_with(|| glyph.font.clone());
         let drawn = stamps.known.entry(key).or_insert_with(|| {
             let pen = Pen { right, down, at: [part_x as f64 / 4.0, part_y as f64 / 4.0], thicker };
             let stamp = glyph.font.stamp(glyph.id, &pen)?;

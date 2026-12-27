@@ -472,9 +472,10 @@ impl Scene<'_> {
         let both: [f32; 4] = std::array::from_fn(|i| own.border[i] + own.padding[i]);
         let room = shrunk(flat, both);
         let color = style.text.color;
+        let full = BackgroundSize::Sizes(Some(Length::Percent(100.0)), Some(Length::Percent(100.0)));
         match self.boxes.drawn.get(&own.id) {
             Some(Drawn::Bullet(name, ascent)) => return bullet(brush, own.flat, name, *ascent, color),
-            Some(Drawn::Picture(image)) => return self.image(brush, image, &whole(room), (room, SHARP), color),
+            Some(Drawn::Picture(image)) => return self.image(brush, image, &whole(&full, room), (room, SHARP), color),
             Some(Drawn::Missing) => return missing(brush, room),
             None => {}
         }
@@ -488,7 +489,7 @@ impl Scene<'_> {
         if let crate::style::properties::Content::Parts(parts, _) = &style.extra.content
             && let [crate::style::properties::ContentPart::Image(image)] = &parts[..]
         {
-            return self.image(brush, image, &whole(room), (room, SHARP), color);
+            return self.image(brush, image, &whole(&full, room), (room, SHARP), color);
         }
         match element.name {
             n::INPUT | n::SELECT if self.styles.pictures.address(node).is_none() => return control(self, brush, node, style, room, flat),
@@ -523,9 +524,8 @@ fn shrink(picture: &Picture, wide: f64, high: f64) -> f64 {
 }
 
 /// A picture that fills its room.
-fn whole(area: Rect) -> Ground<'static> {
-    static SIZE: BackgroundSize = BackgroundSize::Sizes(Some(Length::Percent(100.0)), Some(Length::Percent(100.0)));
-    Ground { size: &SIZE, x: &Length::ZERO, y: &Length::ZERO, repeat: (Repeat::NoRepeat, Repeat::NoRepeat), area }
+fn whole(size: &BackgroundSize, area: Rect) -> Ground<'_> {
+    Ground { size, x: &Length::ZERO, y: &Length::ZERO, repeat: (Repeat::NoRepeat, Repeat::NoRepeat), area }
 }
 
 /// The four borders of a box.

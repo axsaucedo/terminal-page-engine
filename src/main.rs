@@ -2,6 +2,7 @@ mod boxes;
 mod json;
 mod layout;
 mod load;
+mod paint;
 mod mac;
 mod parse;
 mod pictures;

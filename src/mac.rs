@@ -108,6 +108,7 @@ unsafe extern "C" {
     fn CTRunGetPositions(run: Ref, range: CFRange, positions: *mut [f64; 2]);
     fn CTFontGetSymbolicTraits(font: Ref) -> u32;
     fn CTFontGetUnderlinePosition(font: Ref) -> f64;
+    fn CTFontGetSize(font: Ref) -> f64;
     fn CTFontGetUnderlineThickness(font: Ref) -> f64;
     fn CTFontDrawGlyphs(font: Ref, glyphs: *const u16, places: *const [f64; 2], count: usize, context: Ref);
     static kCTFontAttributeName: CFString;
@@ -541,6 +542,10 @@ impl Font {
     /// Tells one font from another as long as both are alive.
     pub fn key(&self) -> usize {
         self.0.0 as usize
+    }
+
+    pub fn size(&self) -> f64 {
+        unsafe { CTFontGetSize(self.0.0) }
     }
 
     /// How far the middle of an underline is below the baseline, and how thick it is, as the font wants it.

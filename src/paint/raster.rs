@@ -85,6 +85,19 @@ impl Path {
         Path::round(Rect::new(x - rx, y - ry, rx * 2.0, ry * 2.0), [(rx, ry); 4])
     }
 
+    pub fn moved(mut self, x: f64, y: f64) -> Path {
+        let to = |(a, b): P| (a + x, b + y);
+        for step in &mut self.0 {
+            *step = match *step {
+                Step::Move(p) => Step::Move(to(p)),
+                Step::Line(p) => Step::Line(to(p)),
+                Step::Curve(a, b, c) => Step::Curve(to(a), to(b), to(c)),
+                Step::Close => Step::Close,
+            };
+        }
+        self
+    }
+
     /// A rectangle with the two radii of each corner, from the top left one on clockwise.
     pub fn round(r: Rect, corners: [P; 4]) -> Path {
         if corners.iter().all(|(x, y)| *x <= 0.0 || *y <= 0.0) {

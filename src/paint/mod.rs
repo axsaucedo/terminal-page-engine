@@ -7,7 +7,7 @@ mod raster;
 pub mod svg;
 mod words;
 
-pub use raster::{Area, Canvas, Pixel};
+pub use raster::{Area, Canvas};
 
 use crate::layout::place::{Page, Piece};
 use crate::layout::transform::Rect;
@@ -18,7 +18,7 @@ use crate::parse::tree::{Quirks, Tree};
 use crate::style::Styles;
 use crate::style::properties::{Auto, BackgroundBox, BlendMode, BorderCollapse, ClipMargin, Computed, Display, Float, Image, Isolation, Overflow, Position, Px, Repeat, TransformStyle, Visibility};
 use crate::style::values::{Color, Ink, Length};
-use brush::{Brush, Map, mask_of, mixed, pixel};
+use brush::{Brush, Map, mask_of, mixed};
 use image::Picture;
 use raster::{Clip, Mask, P, Path, Shape, Source, blur, faded, over};
 use std::cell::RefCell;
@@ -410,7 +410,8 @@ impl<'a> Scene<'a> {
             }
         };
         let is_own = |scene: &Self, piece: usize| scene.pieces[piece].id == own.id;
-        for piece in own.pieces.iter().copied().filter(|piece| is_own(self, *piece) && !is_flat(self, *piece)) {
+        let firsts: Vec<usize> = own.pieces.iter().copied().filter(|piece| is_own(self, *piece) && !is_flat(self, *piece)).collect();
+        for piece in firsts {
             decor(self, piece, &mut edges);
         }
         let below = own.others.iter().take_while(|(z, _)| *z < 0).count();
