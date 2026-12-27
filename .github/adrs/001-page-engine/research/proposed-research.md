@@ -8,7 +8,7 @@ Can we build, from nothing, an engine that lays out static HTML and CSS closely 
 
 ## What exists already
 
-The portfolio page is the desk research: the options, the test sets, the other engines and a default for each decision. We do not repeat it. Two of its claims were looked at again before writing this. The pinned Web Platform Tests (WPT) commit is real, and its full id is `7b578f6372269ffbc590c59e89072c7aaacaf017`. Its rule for picking the layout files gives 884 again.
+Desk research came first: the options, the test sets, the other engines and a default for each decision. It is not repeated here. Two of its claims were looked at again before writing this. The pinned Web Platform Tests (WPT) commit is real, and its full id is `7b578f6372269ffbc590c59e89072c7aaacaf017`. Its rule for picking the layout files gives 884 again.
 
 ## Spikes
 
