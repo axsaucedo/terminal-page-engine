@@ -1,11 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="875" height="202" viewBox="0 0 875 202"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="873" height="200" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="29" textLength="826.1" fill="#e6e6e6">target/release/page-engine text https://sqlite.org</text>
-<text x="16.0" y="46" textLength="244.5" fill="#e6e6e6">/lang_select.html | head -n 8</text>
-<text x="16.0" y="63" textLength="185.5" fill="#e6e6e6">Small. Fast. Reliable.</text>
-<text x="16.0" y="80" textLength="143.3" fill="#e6e6e6">Choose any three.</text>
-<text x="16.0" y="97" textLength="33.7" fill="#e6e6e6">Home</text>
-<text x="16.0" y="114" textLength="42.1" fill="#e6e6e6">About</text>
-<text x="16.0" y="131" textLength="109.6" fill="#e6e6e6">Documentation</text>
-<text x="16.0" y="148" textLength="67.4" fill="#e6e6e6">Download</text>
-<text x="16.0" y="165" textLength="59.0" fill="#e6e6e6">License</text>
-<text x="16.0" y="182" textLength="59.0" fill="#e6e6e6">Support</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="875" height="185" viewBox="0 0 875 185"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="873" height="183" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><g transform="translate(16 16)"><text x="0.0" y="13" textLength="8.4" fill="#a870ff">$</text><text x="16.9" y="13" textLength="666.0" fill="#e6e6e6">target/release/page-engine text https://sqlite.org/lang_select.html | head -n 8</text></g>
+<g transform="translate(16 33)"><text x="0.0" y="13" textLength="185.5" fill="#e6e6e6">Small. Fast. Reliable.</text></g>
+<g transform="translate(16 50)"><text x="0.0" y="13" textLength="143.3" fill="#e6e6e6">Choose any three.</text></g>
+<g transform="translate(16 67)"><text x="0.0" y="13" textLength="33.7" fill="#e6e6e6">Home</text></g>
+<g transform="translate(16 84)"><text x="0.0" y="13" textLength="42.1" fill="#e6e6e6">About</text></g>
+<g transform="translate(16 101)"><text x="0.0" y="13" textLength="109.6" fill="#e6e6e6">Documentation</text></g>
+<g transform="translate(16 118)"><text x="0.0" y="13" textLength="67.4" fill="#e6e6e6">Download</text></g>
+<g transform="translate(16 135)"><text x="0.0" y="13" textLength="59.0" fill="#e6e6e6">License</text></g>
+<g transform="translate(16 152)"><text x="0.0" y="13" textLength="59.0" fill="#e6e6e6">Support</text></g></g></svg>

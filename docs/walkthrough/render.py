@@ -1,13 +1,16 @@
-"""The pictures of WALKTHROUGH.md. Each comes from really running the program. Commands run in /, so they need whole paths.
+"""The pictures of WALKTHROUGH.md and the film of the README. Each comes from really running the program, in the root folder of the repository.
 
+  render.py walkthrough [PART]                 every picture of WALKTHROUGH.md whose name holds PART: the sh block of its step is run, as its caption says
+  render.py film OUT.svg                       the film of the README: commands typed and what they print, one animated picture
   render.py terminal OUT.svg COLUMNS COMMAND   run each line of COMMAND in a pseudo-terminal and draw what it prints
   render.py boxes OUT.png PAGE WIDTH           the outlines of "page-engine boxes PAGE '*'" beside Chromium's screenshot
   render.py diagram OUT.svg                    how the program is built
   render.py png IN.svg OUT.png                 an SVG as a picture, to look at it
 
-"boxes" and "png" use the reference Chromium, so they need the Python of the checks. The rest needs nothing but Python.
+"boxes" and "png" use the reference Chromium, so they need the Python of the checks, and so do the steps of the walkthrough from 4 to 11 and from 17 on.
+The rest needs nothing but Python and the built program.
 """
-import base64, fcntl, html, json, os, pathlib, pty, re, struct, subprocess, sys, termios
+import base64, fcntl, html, json, os, pathlib, pty, re, shlex, struct, subprocess, sys, termios
 
 HERE = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(HERE / "suite"))
@@ -26,12 +29,13 @@ def svg(width, height, body):
             f'<rect x="1" y="1" width="{width - 2:.0f}" height="{height - 2:.0f}" rx="10" fill="{paint(GROUND)}" stroke="url(#glow)"/>{body}</svg>\n')
 
 
-def run(command, columns):
+def run(command, columns, path=""):
     """What a terminal without ph's shader would get."""
     ours, theirs = pty.openpty()
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
     clean = {k: v for k, v in os.environ.items() if k != "PH_PANE"}
-    process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd="/", env=clean, start_new_session=True)
+    clean["PATH"] = path + clean["PATH"]
+    process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd=HERE, env=clean, start_new_session=True)
     os.close(theirs)
     out = b""
     while True:
@@ -67,25 +71,81 @@ def cells(text, columns):
     return rows if rows[-1] else rows[:-1]
 
 
+def drawn(row):
+    """One row of cells as SVG, from the top left corner."""
+    body, x = [], 0
+    while x < len(row):
+        end = x + 1
+        while end < len(row) and row[end][1:] == row[x][1:]:
+            end += 1
+        text, (_, colour, ground) = "".join(c for c, *_ in row[x:end]), row[x]
+        if ground:
+            body.append(f'<rect x="{x * WIDE:.1f}" y="0" width="{(end - x) * WIDE:.1f}" height="{HIGH}" fill="{paint(ground)}"/>')
+        for part in re.finditer(r"\S+(?: \S+)*", text):  # an SVG makes one space of many
+            at, long = (x + part.start()) * WIDE, len(part[0]) * WIDE
+            body.append(f'<text x="{at:.1f}" y="13" textLength="{long:.1f}" fill="{paint(colour)}">{html.escape(part[0])}</text>')
+        x = end
+    return "".join(body)
+
+
+PROMPT = "\x1b[38;2;%d;%d;%dm" % look.STOPS[0] + "$ \x1b[0m"
+FONT = 'font-family="Menlo, Consolas, monospace" font-size="14"'
+
+
 def terminal(out, columns, command):
-    prompt = "\x1b[38;2;%d;%d;%dm" % look.STOPS[0] + "$ \x1b[0m"
-    body, rows = [], cells("".join(prompt + line + "\n" + run(line, columns) for line in command.split("\n")), columns)
-    for y, row in enumerate(rows):
-        x = 0
-        while x < len(row):
-            end = x + 1
-            while end < len(row) and row[end][1:] == row[x][1:]:
-                end += 1
-            text, (_, colour, ground) = "".join(c for c, *_ in row[x:end]), row[x]
-            left, top, width = EDGE + x * WIDE, EDGE + y * HIGH, (end - x) * WIDE
-            if ground:
-                body.append(f'<rect x="{left:.1f}" y="{top}" width="{width:.1f}" height="{HIGH}" fill="{paint(ground)}"/>')
-            for part in re.finditer(r"\S+(?: \S+)*", text):  # an SVG makes one space of many
-                at, long = left + part.start() * WIDE, len(part[0]) * WIDE
-                body.append(f'<text x="{at:.1f}" y="{top + 13}" textLength="{long:.1f}" fill="{paint(colour)}">{html.escape(part[0])}</text>')
-            x = end
-    body = '<g font-family="Menlo, Consolas, monospace" font-size="14">' + "\n".join(body) + "</g>"
-    pathlib.Path(out).write_text(svg(columns * WIDE + 2 * EDGE, len(rows) * HIGH + 2 * EDGE, body))
+    rows = cells("".join(PROMPT + line + "\n" + run(line, columns) for line in command.split("\n")), columns)
+    body = "\n".join(f'<g transform="translate({EDGE} {EDGE + y * HIGH})">{drawn(row)}</g>' for y, row in enumerate(rows))
+    pathlib.Path(out).write_text(svg(columns * WIDE + 2 * EDGE, len(rows) * HIGH + 2 * EDGE, f"<g {FONT}>{body}</g>"))
+
+
+# The story of the film: what happens, and the command that is typed. The program is found by its name, as after "cargo install".
+FILM = [("read a page as text", "page-engine text docs/walkthrough/pages/table.html"),
+        ("ask where the cards are", "page-engine boxes docs/walkthrough/pages/cards.html .card"),
+        ("the side bar on a wide screen", "page-engine boxes docs/walkthrough/pages/areas.html nav --width 700"),
+        ("and on a narrow one, below the content", "page-engine boxes docs/walkthrough/pages/areas.html nav --width 400"),
+        ("HTML from any program", "printf '<h1>Hi</h1><p>one<p>two <b>bold</b>' | page-engine text -")]
+
+
+def film(out, columns=100, high=14):
+    """One picture for each few letters typed and one for what the command prints, shown one after the other. A row that is drawn twice is kept once."""
+    kept, shots = {}, []
+
+    def shot(text, label, seconds, typing=False):
+        rows = cells(text, columns)
+        if typing:
+            rows[-1] = rows[-1] + [(" ", look.TEXT, look.STOPS[0])]  # the cursor
+        shots.append(([kept.setdefault(drawn(row), len(kept)) for row in rows[-high:]], label, seconds))
+
+    for label, command in FILM:
+        for n in [*range(0, len(command), 3), len(command)]:
+            shot(PROMPT + command[:n], label, 0.09, typing=True)
+        shots[-1] = (*shots[-1][:2], 0.5)
+        shot(PROMPT + command + "\n" + run(command, columns, path=str(HERE / "target/release") + ":"), label, 3.5)
+    total, at = sum(s[2] for s in shots), 0
+    body = ["<defs>%s</defs>" % "".join(f'<g id="r{n}">{row}</g>' for row, n in kept.items())]
+    for n, (ids, label, seconds) in enumerate(shots):
+        a, b, last = at / total, (at + seconds) / total, n == len(shots) - 1
+        at += seconds
+        values, times = ("visible;hidden", f"0;{b:.4f}") if n == 0 else ("hidden;visible", f"0;{a:.4f}") if last else ("hidden;visible;hidden", f"0;{a:.4f};{b:.4f}")
+        # Where nothing moves, the last screen stays.
+        body.append(f'<g visibility="{"visible" if last else "hidden"}"><animate attributeName="visibility" values="{values}" keyTimes="{times}" dur="{total:.2f}s" calcMode="discrete" repeatCount="indefinite"/>')
+        body.extend(f'<use href="#r{i}" x="{EDGE}" y="{EDGE + y * HIGH}"/>' for y, i in enumerate(ids))
+        body.append(f'<text x="{EDGE}" y="{EDGE + high * HIGH + 22}" fill="{PINK}">{html.escape(label)}</text></g>')
+    pathlib.Path(out).write_text(svg(columns * WIDE + 2 * EDGE, high * HIGH + 2 * EDGE + 30, f"<g {FONT}>{''.join(body)}</g>"))
+
+
+def walkthrough(only):
+    """Each picture again from the sh block of its step. The caption says how wide the terminal or the page is."""
+    for step in (HERE / "WALKTHROUGH.md").read_text().split("\n### ")[1:]:
+        command = re.search(r"^```sh\n(.*?)\n```$", step, re.M | re.S)
+        picture = re.search(r"\]\((docs/walkthrough/(\S+?\.(svg|png)))\)", step)
+        if not (command and picture) or only not in picture[2]:
+            continue
+        if picture[3] == "svg":
+            terminal(HERE / picture[1], int(re.search(r"A terminal (\d+) columns wide", step)[1]), command[1])
+        else:
+            boxes(HERE / picture[1], shlex.split(command[1])[2], int(re.search(r"at (\d+) pixels", step)[1]))
+        print(picture[1], flush=True)
 
 
 def screenshot(page, width, out=None):
@@ -163,6 +223,10 @@ def diagram(out):
 
 if __name__ == "__main__":
     match sys.argv[1:]:
+        case ["walkthrough", *only]:
+            walkthrough("".join(only))
+        case ["film", out]:
+            film(out)
         case ["terminal", out, columns, command]:
             terminal(out, int(columns), command)
         case ["boxes", out, page, width]:

@@ -1,31 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1044" height="440" viewBox="0 0 1044 440"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="1042" height="438" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><text x="16.0" y="29" textLength="8.4" fill="#a870ff">$</text>
-<text x="32.9" y="29" textLength="994.7" fill="#e6e6e6">target/release/page-engine text pa</text>
-<text x="16.0" y="46" textLength="767.1" fill="#e6e6e6">ge-engine/.github/adrs/001-page-engine/research/spikes/real-pages/reports/report-tests.html</text>
-<text x="16.0" y="63" textLength="126.4" fill="#e6e6e6">Test run report</text>
-<text x="16.0" y="97" textLength="1003.2" fill="#e6e6e6">The run finished in 4 minutes and 12 seconds. Two of the 318 checks fail, both in the parser for quoted values. Nothing</text>
-<text x="16.0" y="114" textLength="269.8" fill="#e6e6e6">else changed since the last run.</text>
-<text x="16.0" y="148" textLength="25.3" fill="#e6e6e6">316</text>
-<text x="16.0" y="165" textLength="109.6" fill="#e6e6e6">checks passed</text>
-<text x="16.0" y="182" textLength="8.4" fill="#e6e6e6">2</text>
-<text x="16.0" y="199" textLength="109.6" fill="#e6e6e6">checks failed</text>
-<text x="16.0" y="216" textLength="8.4" fill="#e6e6e6">0</text>
-<text x="16.0" y="233" textLength="118.0" fill="#e6e6e6">checks skipped</text>
-<text x="16.0" y="250" textLength="67.4" fill="#e6e6e6">Failures</text>
-<text x="16.0" y="267" textLength="42.1" fill="#e6e6e6">Check</text>
-<text x="83.4" y="267" textLength="67.4" fill="#e6e6e6">Expected</text>
-<text x="218.3" y="267" textLength="25.3" fill="#e6e6e6">Got</text>
-<text x="285.8" y="267" textLength="33.7" fill="#e6e6e6">Time</text>
-<text x="16.0" y="284" textLength="210.8" fill="#e6e6e6">quoted_value_with_newline</text>
-<text x="285.8" y="284" textLength="682.8" fill="#e6e6e6">The value keeps its line break and the next field starts after the closing quote.</text>
-<text x="16.0" y="301" textLength="286.6" fill="#e6e6e6">The record ends at the line break.</text>
-<text x="353.2" y="301" textLength="42.1" fill="#e6e6e6">12 ms</text>
-<text x="16.0" y="318" textLength="160.2" fill="#e6e6e6">quoted_value_at_end</text>
-<text x="218.3" y="318" textLength="168.6" fill="#e6e6e6">An empty last field.</text>
-<text x="420.6" y="318" textLength="118.0" fill="#e6e6e6">No last field.</text>
-<text x="555.5" y="318" textLength="33.7" fill="#e6e6e6">3 ms</text>
-<text x="16.0" y="335" textLength="160.2" fill="#e6e6e6">How to run it again</text>
-<text x="16.0" y="352" textLength="244.5" fill="#e6e6e6">make test FILTER=quoted_value</text>
-<text x="16.0" y="369" textLength="531.1" fill="#e6e6e6">target/debug/reader --input tests/data/quoted.csv --format json</text>
-<text x="16.0" y="386" textLength="404.6" fill="#e6e6e6">Run the filter above and read the first failure.</text>
-<text x="16.0" y="403" textLength="539.5" fill="#e6e6e6">Look at src/reader.rs, where the state after a quote is decided.</text>
-<text x="16.0" y="420" textLength="379.3" fill="#e6e6e6">Run the whole set once more before the merge.</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1044" height="423" viewBox="0 0 1044 423"><defs><linearGradient id="glow" x2="1" y2="1"><stop offset="0.00" stop-color="#a870ff"/><stop offset="0.33" stop-color="#00b0ff"/><stop offset="0.67" stop-color="#ff5e87"/><stop offset="1.00" stop-color="#a870ff"/></linearGradient></defs><rect x="1" y="1" width="1042" height="421" rx="10" fill="#12081c" stroke="url(#glow)"/><g font-family="Menlo, Consolas, monospace" font-size="14"><g transform="translate(16 16)"><text x="0.0" y="13" textLength="8.4" fill="#a870ff">$</text><text x="16.9" y="13" textLength="952.6" fill="#e6e6e6">target/release/page-engine text .github/adrs/001-page-engine/research/spikes/real-pages/reports/report-tests.html</text></g>
+<g transform="translate(16 33)"><text x="0.0" y="13" textLength="126.4" fill="#e6e6e6">Test run report</text></g>
+<g transform="translate(16 50)"></g>
+<g transform="translate(16 67)"><text x="0.0" y="13" textLength="1003.2" fill="#e6e6e6">The run finished in 4 minutes and 12 seconds. Two of the 318 checks fail, both in the parser for quoted values. Nothing</text></g>
+<g transform="translate(16 84)"><text x="0.0" y="13" textLength="269.8" fill="#e6e6e6">else changed since the last run.</text></g>
+<g transform="translate(16 101)"></g>
+<g transform="translate(16 118)"><text x="0.0" y="13" textLength="25.3" fill="#e6e6e6">316</text></g>
+<g transform="translate(16 135)"><text x="0.0" y="13" textLength="109.6" fill="#e6e6e6">checks passed</text></g>
+<g transform="translate(16 152)"><text x="0.0" y="13" textLength="8.4" fill="#e6e6e6">2</text></g>
+<g transform="translate(16 169)"><text x="0.0" y="13" textLength="109.6" fill="#e6e6e6">checks failed</text></g>
+<g transform="translate(16 186)"><text x="0.0" y="13" textLength="8.4" fill="#e6e6e6">0</text></g>
+<g transform="translate(16 203)"><text x="0.0" y="13" textLength="118.0" fill="#e6e6e6">checks skipped</text></g>
+<g transform="translate(16 220)"><text x="0.0" y="13" textLength="67.4" fill="#e6e6e6">Failures</text></g>
+<g transform="translate(16 237)"><text x="0.0" y="13" textLength="42.1" fill="#e6e6e6">Check</text><text x="67.4" y="13" textLength="67.4" fill="#e6e6e6">Expected</text><text x="202.3" y="13" textLength="25.3" fill="#e6e6e6">Got</text><text x="269.8" y="13" textLength="33.7" fill="#e6e6e6">Time</text></g>
+<g transform="translate(16 254)"><text x="0.0" y="13" textLength="210.8" fill="#e6e6e6">quoted_value_with_newline</text><text x="269.8" y="13" textLength="682.8" fill="#e6e6e6">The value keeps its line break and the next field starts after the closing quote.</text></g>
+<g transform="translate(16 271)"><text x="0.0" y="13" textLength="286.6" fill="#e6e6e6">The record ends at the line break.</text><text x="337.2" y="13" textLength="42.1" fill="#e6e6e6">12 ms</text></g>
+<g transform="translate(16 288)"><text x="0.0" y="13" textLength="160.2" fill="#e6e6e6">quoted_value_at_end</text><text x="202.3" y="13" textLength="168.6" fill="#e6e6e6">An empty last field.</text><text x="404.6" y="13" textLength="118.0" fill="#e6e6e6">No last field.</text><text x="539.5" y="13" textLength="33.7" fill="#e6e6e6">3 ms</text></g>
+<g transform="translate(16 305)"><text x="0.0" y="13" textLength="160.2" fill="#e6e6e6">How to run it again</text></g>
+<g transform="translate(16 322)"><text x="0.0" y="13" textLength="244.5" fill="#e6e6e6">make test FILTER=quoted_value</text></g>
+<g transform="translate(16 339)"><text x="0.0" y="13" textLength="531.1" fill="#e6e6e6">target/debug/reader --input tests/data/quoted.csv --format json</text></g>
+<g transform="translate(16 356)"><text x="0.0" y="13" textLength="404.6" fill="#e6e6e6">Run the filter above and read the first failure.</text></g>
+<g transform="translate(16 373)"><text x="0.0" y="13" textLength="539.5" fill="#e6e6e6">Look at src/reader.rs, where the state after a quote is decided.</text></g>
+<g transform="translate(16 390)"><text x="0.0" y="13" textLength="379.3" fill="#e6e6e6">Run the whole set once more before the merge.</text></g></g></svg>
