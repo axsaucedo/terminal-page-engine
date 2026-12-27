@@ -1,0 +1,16 @@
+terminal-page-engine
+Copyright 2026 Alejandro Saucedo
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+page-engine follows the HTML, CSS, URL and Unicode standards, and its checks take Chromium and Firefox as judges. It is not part of any browser project and is not endorsed by one. No code was copied from Chromium, Gecko, WebKit, Servo, Stylo, Taffy or Blitz, see FORBIDDEN.md.
+
+What comes from others:
+
+- The lists in suite/set-a.txt, suite/set-e.txt, holdout/set-a.txt, holdout/set-e.txt and suite/passed/ name files and subtests of web-platform-tests (https://github.com/web-platform-tests/wpt, 3-clause BSD license) and cases of html5lib-tests (https://github.com/html5lib/html5lib-tests, MIT license). The tests themselves are not in this repository. "make setup" fetches both at a pinned commit.
+- docs/walkthrough/pages/ahem.ttf is the test font Ahem, version 1.50, from web-platform-tests. The font states that it belongs to the public domain, with a Creative Commons Zero declaration where that is not recognized.
+- src/parse/entities.rs is made from the table of named character references of the HTML standard (https://html.spec.whatwg.org/entities.json, copyright WHATWG, Creative Commons Attribution 4.0).
+- src/text/break_table.rs is made from the character data of Unicode 13, as the perl of macOS ships it. The data is under the Unicode license, https://www.unicode.org/license.txt.
+- src/style/default.css follows section 15 of the HTML standard. Where Chromium differs from it, the values were measured from a running Chromium 159. No style sheet of a browser was read or copied.
+- suite/pages.txt and holdout/pages.txt name 24 pages of public documentation that the checks use. Their content is not in this repository.
+- Two pictures of the walkthrough, docs/walkthrough/01-text.svg and 02-boxes.svg, show a few lines of https://sqlite.org/lang_select.html, which is in the public domain. The pictures 04 to 11 hold screenshots that Chromium made of pages of this repository.
