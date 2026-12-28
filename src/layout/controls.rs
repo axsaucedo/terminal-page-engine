@@ -194,10 +194,12 @@ impl Builder<'_> {
                     if chosen == Some(option) {
                         shown = words.clone();
                     }
-                    part(self, &format!("{}{words}", if is_in_group { "    " } else { "" }), None, Some(0.0), &|style| {
+                    // Chromium measures word by word, without the kerning of letters with spaces. U+200C keeps those apart.
+                    let words = format!("{}{words}", if is_in_group { "    " } else { "" }).replace(' ', "\u{200C} \u{200C}");
+                    part(self, &words, None, Some(0.0), &|style| {
                         pad(style, 0.0, inline);
                         let layout = Rc::make_mut(&mut style.layout);
-                        (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
+                        (layout.overflow_x, layout.overflow_y) = (Overflow::Clip, Overflow::Clip);
                         Rc::make_mut(&mut style.font).line_height = LineHeight::Px(line + 2.0 * block);
                         Rc::make_mut(&mut style.text).visibility = Visibility::Hidden;
                     });

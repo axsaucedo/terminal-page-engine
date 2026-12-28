@@ -127,7 +127,10 @@ impl Work<'_> {
         let mut content = if self.is_over() {
             Content::default()
         } else {
+            let has_marker = self.floats.has_marker;
+            self.floats.has_marker |= self.boxes.boxes[id].marker.is_some();
             let content = self.content(id, &inner, if starts_open { open } else { None });
+            self.floats.has_marker &= has_marker;
             match self.boxes.boxes[id].marker {
                 Some(marker) => self.with_marker(id, marker, &inner, content),
                 None => content,
@@ -275,27 +278,32 @@ impl Work<'_> {
         });
         // In a box of lines the lines have the baseline, and else the first child that has one.
         let (first, line) = match self.boxes.boxes[id].kind {
-            Kind::Lines => (0, content.baselines[0]),
-            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((0, None), |(i, line)| (i, Some(line))),
+            Kind::Lines => (None, content.baselines[0]),
+            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((None, None), |(i, line)| (Some(i), Some(line))),
         };
-        let mut top = 0.0;
+        let top;
         if let Some(line) = line {
-            let line = line - inner.origin.block;
-            let shift = (own - line).max(0.0);
-            top = line + shift - own;
+            // What counts is how far down the line is in the child, wherever that stands. A child that scrolls has none further down than its own edge.
+            let child = first.map(|first| &content.children[first]);
+            let own_line = child.and_then(|child| child.layout.baselines[0]).unwrap_or(line - inner.origin.block);
+            let inside = child.filter(|child| scrolls(self.style(child.id))).map_or(own_line, |child| own_line.min(child.layout.size.turned(inner.flow.is_vertical()).block));
+            let shift = (own - inside).max(0.0);
+            top = line - inner.origin.block - own_line + inside + shift - own;
             if shift > 0.0 {
-                content.children[first..].iter_mut().for_each(|child| child.offset.block += shift);
+                content.children[first.unwrap_or(0)..].iter_mut().for_each(|child| child.offset.block += shift);
                 content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
                 content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
                 content.block += shift;
                 content.deep += shift;
             }
         } else {
-            // Chromium lets no height go below that of the marker here.
+            // Chromium lets no height go below that of the marker here, which stands at the very top.
             content.least = layout.size.block;
+            top = -inner.origin.block;
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
-        let offset = Axes::new(content.start - gap - layout.size.inline, inner.origin.block + top);
+        // Floats from the other end that leave no room do not push it out.
+        let offset = Axes::new(content.start.max(0.0) - gap - layout.size.inline, inner.origin.block + top);
         content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
         content
     }
@@ -471,12 +479,19 @@ impl Work<'_> {
             let cleared = self.floats.cleared(clears);
             if cleared.is_finite() && !is_context && out.rise.is_some() {
                 // The margins of what is in it have a say in where it would stand, and only its layout tells.
-                let count = self.floats.count();
+                let (count, has_marker) = (self.floats.count(), self.floats.has_marker);
                 let width = self.inline_size(id, &space, &frame);
                 let at = At { left: inner.at.left, top: content_top(&out) + out.block, margins: None };
                 let rise = self.flowed(id, &space, &frame, width, open, at, true).rise;
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 top = (at.top + rise <= cleared).then_some(cleared);
+            }
+            if let Some(least) = self.floats.cleared.filter(|_| !is_context && top.is_none()) {
+                let above = if out.rise.is_none() { inner.at.top } else { content_top(&out) + out.block };
+                // What starts right at the edge stands where it does, whatever its margins.
+                let margins = inner.at.margins.filter(|_| out.rise.is_none() && above <= least);
+                top = (above + margins.unwrap_or(open.sum()) < least).then_some(least);
             }
             if top.is_some() {
                 // The margins above it end here.
@@ -504,7 +519,10 @@ impl Work<'_> {
                     (_, None) => (open, At { left, ..inner.at }),
                     _ => (open, At { left, top: content + out.block, margins: None }),
                 };
+                let before = self.floats.cleared;
+                self.floats.cleared = before.into_iter().chain(cleared.is_finite().then_some(cleared)).reduce(f32::max);
                 flowed = self.flowed(id, &space, &frame, width, open, at, out.rise.is_some());
+                self.floats.cleared = before;
                 (inline, margin)
             };
             let size = flowed.layout.size.turned(is_across);
@@ -530,7 +548,8 @@ impl Work<'_> {
             }
             out.open = Margins { is_held: flowed.open.is_held || flowed.is_through && top.is_some(), ..flowed.open };
             if !is_across {
-                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let lowest = if scrolls(self.style(id)) { size.block } else { f32::INFINITY };
+                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line.min(lowest)));
                 if boxes.boxes[id].kind == Kind::Table {
                     // In a line the lines in a table are none of the box around.
                     of_block = None;
@@ -564,11 +583,13 @@ impl Work<'_> {
         if is_first {
             (self.floats.guessed, self.floats.first) = (None, count);
         }
+        let has_marker = self.floats.has_marker;
         let mut flowed = self.boxed(id, space, frame, width, Some((open, at)));
         if is_first {
             let right = (flowed.rise, flowed.rise);
             if at.margins.is_none() && self.floats.guessed.is_some_and(|guessed| guessed != right) {
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 flowed = self.boxed(id, space, frame, width, Some((open, At { margins: Some(flowed.rise), ..at })));
             }
             (self.floats.guessed, self.floats.first) = (before, first);
@@ -587,15 +608,17 @@ impl Work<'_> {
         loop {
             let (left, right) = self.floats.sides(top, height, ends);
             let is_free = (left, right) == ends;
-            let first = if left > ends.0 { left.max(ends.0 + before) - before } else { left };
-            let last = if right < ends.1 { right.min(ends.1 - after) + after } else { right };
+            // Beside a float a negative margin makes nothing wider.
+            let first = if is_free { left } else { left.max(ends.0 + before.max(0.0)) - before };
+            let last = if is_free { right } else { right.min(ends.1 - after.max(0.0)) + after };
             let room = Inner { inline: last - first, at: At { left: first, ..inner.at }, ..*inner };
             let mut own = *space;
             *(if is_across { &mut own.available.block } else { &mut own.available.inline }) = Available::Length(room.inline);
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
-            let inside = last - first - before - after;
-            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, ends))
+            // The margin behind it may reach under a float.
+            let inside = if inner.flow.is_rtl { last - after - left } else { right - first - before };
+            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, 0.0, ends))
                 && let Some(below) = self.floats.below(top)
             {
                 (top, height) = (below, 0.0);

@@ -105,7 +105,7 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32), with_grounds
     let mut chosen = HashMap::new();
     for node in page.tree.descendants(DOCUMENT) {
         let Some(style) = styles.get(node).filter(|style| style.layout.display != Display::None) else { continue };
-        if let Some((address, density)) = source(&page.tree, node, &screen) {
+        if let Some((address, density, _)) = source(&page.tree, node, &screen) {
             // A picture without a valid address is missing too.
             let url: Rc<str> = url::parse(&address, Some(&base)).map_or(address, |url| url.to_string()).into();
             wanted.push(url.clone());
@@ -173,11 +173,21 @@ pub fn short(url: &str) -> String {
     if url.len() > 200 { url.chars().take(100).chain("...".chars()).collect() } else { url.into() }
 }
 
-/// The address of the picture that an element shows, and its density.
-fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32)> {
+/// The element whose width and height count for a picture: https://html.spec.whatwg.org/multipage/images.html#dimension-attribute-source
+pub fn sized_by(tree: &Tree, node: NodeId, screen: impl FnOnce() -> Screen) -> NodeId {
+    let is = |node, name| tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name);
+    if !is(node, n::IMG) || !tree[node].parent.is_some_and(|parent| is(parent, n::PICTURE)) {
+        return node;
+    }
+    let source = source(tree, node, &screen()).map_or(node, |(_, _, source)| source);
+    if [n::WIDTH, n::HEIGHT].iter().any(|name| tree.attr(source, *name).is_some()) { source } else { node }
+}
+
+/// The address of the picture that an element shows, its density, and the element that names it.
+fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32, NodeId)> {
     let element = tree.element(node).filter(|e| e.ns == Ns::Html)?;
     let get = |node, name| tree.attr(node, name).filter(|text: &&str| !text.trim().is_empty());
-    let plain = |name| get(node, name).map(|address| (address.trim().to_string(), 1.0));
+    let plain = |name| get(node, name).map(|address| (address.trim().to_string(), 1.0, node));
     match element.name {
         n::IMG => {
             let parent = tree[node].parent.filter(|parent| tree.element(*parent).is_some_and(|e| e.name == n::PICTURE));
@@ -191,11 +201,11 @@ fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32)> {
                     continue;
                 }
                 let set = candidates(get(source, n::SRCSET).unwrap_or(""), get(source, n::SIZES), None, screen);
-                if let Some(best) = best(set) {
-                    return Some(best);
+                if let Some((address, density)) = best(set) {
+                    return Some((address, density, source));
                 }
             }
-            best(candidates(get(node, n::SRCSET).unwrap_or(""), get(node, n::SIZES), get(node, n::SRC), screen))
+            best(candidates(get(node, n::SRCSET).unwrap_or(""), get(node, n::SIZES), get(node, n::SRC), screen)).map(|(address, density)| (address, density, node))
         }
         n::INPUT if get(node, n::TYPE).is_some_and(|kind| kind.eq_ignore_ascii_case("image")) => plain(n::SRC),
         n::VIDEO => plain(n::POSTER),

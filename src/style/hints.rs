@@ -6,8 +6,8 @@ use super::values::old_color;
 use crate::parse::names::{self as n, Name};
 use crate::parse::tree::{NodeId, Ns};
 
-/// Declarations for one element, or nothing for most.
-pub fn css(facts: &Facts, node: NodeId) -> String {
+/// Declarations for one element, or nothing for most. The width and height of a picture may be those of another element.
+pub fn css(facts: &Facts, node: NodeId, sized_by: NodeId) -> String {
     let tree = facts.tree;
     let Some(element) = tree.element(node) else { return String::new() };
     let mut out = String::new();
@@ -17,6 +17,7 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
     }
     if element.ns != Ns::Html
         || element.attrs.is_empty()
+            && sized_by == node
             && !matches!(element.name, n::TD | n::TH | n::TABLE | n::BDI)
             && !is_table_part(element.name)
     {
@@ -51,14 +52,14 @@ pub fn css(facts: &Facts, node: NodeId) -> String {
     if takes_size {
         for (attr, property) in [(n::WIDTH, "width"), (n::HEIGHT, "height")] {
             // A table takes no width of nothing.
-            if let Some(size) = get(attr).and_then(|value| dimension(value, name == n::TABLE)) {
+            if let Some(size) = tree.attr(sized_by, attr).and_then(|value| dimension(value, name == n::TABLE)) {
                 set(property, &size);
             }
         }
     }
     if matches!(name, n::IMG | n::VIDEO | n::CANVAS) || (name == n::INPUT && takes_size) {
         let number = |attr: Name| {
-            get(attr).and_then(dimension_number).filter(|(_, is_percent)| !is_percent).map(|(number, _)| number)
+            tree.attr(sized_by, attr).and_then(dimension_number).filter(|(_, is_percent)| !is_percent).map(|(number, _)| number)
         };
         if let (Some(width), Some(height)) = (number(n::WIDTH), number(n::HEIGHT)) {
             set("aspect-ratio", &format!("auto {width} / {height}"));
