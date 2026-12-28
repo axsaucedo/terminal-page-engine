@@ -253,7 +253,9 @@ impl Work<'_> {
             let is_alone = items.len() == 1;
             items.iter_mut().filter(|item| is_alone || item.grow == 0.0 && item.shrink == 0.0).for_each(|item| item.asked = None);
         }
-        let room = c.room.inline.unwrap_or(c.limits.inline.1);
+        // Columns break in the height that was given, also if the content then holds the box higher.
+        let given = inner.basis.filter(|_| !c.is_row).unwrap_or(f32::INFINITY);
+        let room = c.room.inline.map_or(c.limits.inline.1, |room| room.min(given));
         let mut lines: Vec<Line> = Vec::new();
         let (mut first, mut length) = (0, 0.0);
         for (i, item) in items.iter().enumerate() {
@@ -389,7 +391,7 @@ impl Work<'_> {
                     None => clamp(content, ratio_limits),
                 };
                 let mut given = self.resolved(id, &along, &frame, main_size, is_along);
-                if given.is_none() && is_length(main_size) && !is_along && has_ratio {
+                if given.is_none() && (is_length(main_size) || *main_size == Size::Stretch) && !is_along && has_ratio {
                     given = Some(self.natural_block(id, &along, &frame));
                 }
                 let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
@@ -487,6 +489,10 @@ impl Work<'_> {
             let has_own = is_loose && !is_open;
             if !hangs && !has_own && main == Some(measured.size.block) && !self.has_ratio(item.id) {
                 return measured;
+            }
+            if main == Some(measured.size.block) && (!measured.hangs || is_loose) && self.is_column(item.id) && !self.has_ratio(item.id) {
+                // Its columns were measured before anything was known of its height.
+                forced.inline = Some(measured.size.inline);
             }
             is_loose |= !hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
