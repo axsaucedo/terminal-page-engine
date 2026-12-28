@@ -1,6 +1,6 @@
 # Working in page-engine
 
-A small browser engine for static pages, in Rust without crates. It lays out HTML and CSS and answers with the text of a page or with its boxes as JSON. The repository is `terminal-page-engine`. The program and its crate are `page-engine`.
+A small browser engine for static pages, in Rust without crates. It shows an HTML file as a page in the terminal, with Vim's keys, and answers with the text of a page or with its boxes as JSON. The repository is `terminal-page-engine`. The program and its crate are `page-engine`.
 
 ## Architecture
 
@@ -15,6 +15,8 @@ Run everything through `make`, which lists the targets. `make build` builds the 
 
 The checks share one hidden Chromium and one Firefox through `suite/reference.py`. Never start a browser in another way, and run one check script at a time. A timeout on a busy machine is suspect: run that check again alone before calling it a failure.
 
+`adrs/checks.md` lists the checks that are known to be red. A change is right if no other one turns red.
+
 ## Rules
 
 - **Keep it simple.** The simplest thing that works: no frameworks, no abstractions for a future nobody asked for. Fewer files and fewer lines win.
@@ -22,7 +24,7 @@ The checks share one hidden Chromium and one Firefox through `suite/reference.py
 - **Checks come before features.** A feature arrives with checks that fail before it and pass after. A check drives the real program from outside. No tests of one function alone unless something must be pinned, and then a comment says why.
 - **Say where each expected answer comes from:** a real program run live, a published specification or its tests, or only our own rule. Prefer the first two.
 - **The real thing first.** The first checks of a feature use a real page and a real browser. Generated cases come on top and never instead.
-- **Never weaken, skip or delete a check to make it pass.** A check that you think is wrong stays red, and `docs/DECISIONS.md` gets a line that says why.
+- **Never weaken, skip or delete a check to make it pass.** A check that you think is wrong stays red, and the commit or the pull request says why.
 - **Do not read or edit `holdout/`** while you build the feature it checks. No file in `suite/` that others import may have the name of one in `holdout/`.
 - **macOS calls stand in `src/mac.rs`,** the only file with `unsafe`.
 - **The look.** What the repository prints around a page goes through `suite/look.py`, and anything new that draws gets a `suite/look.py check`. Output for a pipe and JSON stay plain. A page keeps the colours a browser gives it.
