@@ -435,6 +435,8 @@ impl Work<'_> {
         let (mut tail, mut is_boxed) = (0.0, false);
         // Whether the last character lets a line end after it.
         let mut last_wraps = false;
+        // The last place in or right after a text that may be split anywhere, and how far the line went without the starts of boxes behind that.
+        let (mut split, mut filled): (Option<Stop>, f32) = (None, 0.0);
         let mut index = start.item;
         while let Some(item) = items.get(index) {
             let boxed = &self.boxes.boxes[item.id];
@@ -490,9 +492,11 @@ impl Work<'_> {
                         end = best;
                     }
                     whole(&mut line);
-                    (opened, tail, is_boxed, last_wraps) = (0, 0.0, true, true);
+                    (opened, tail, is_boxed, last_wraps, filled) = (0, 0.0, true, true, width);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
+                // The start of a box before the break does not fit any more.
+                Part::Break if width - tail > room && opened > 0 && last_wraps && (is_boxed || tail > 0.0) => end = point,
                 Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
@@ -503,6 +507,7 @@ impl Work<'_> {
                     whole(&mut line);
                     opened = 0;
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
+                    best = point;
                 }
                 Part::Text => {
                     let style = &*boxed.style;
@@ -519,9 +524,9 @@ impl Work<'_> {
                         // The edges of an inline box, or a box, were too much already.
                         if i == from && width > room && !for_width && style.text.text_wrap_mode == TextWrapMode::Wrap {
                             end = match best {
-                                _ if is_boxed && !vanishes(c, style) => point,
-                                _ if tail > 0.0 || !hangs(c, style) => None,
-                                None if opened > 0 => point,
+                                _ if is_boxed && if opened > 0 { !vanishes(c, style) } else { !hangs(c, style) } => point,
+                                _ if tail > 0.0 || !hangs(c, style) || is_boxed && opened == 0 => None,
+                                None if opened > 0 && (is_boxed || !last_wraps || filled <= room) => point,
                                 best => best,
                             };
                             if end.is_some() {
@@ -567,6 +572,9 @@ impl Work<'_> {
                             if end.is_none() && is_split && is_start && last_wraps {
                                 end = point;
                             }
+                            if end.is_none() && !is_split {
+                                end = split;
+                            }
                             if end.is_some() {
                                 break;
                             }
@@ -578,7 +586,7 @@ impl Work<'_> {
                         }
                         let had = tail;
                         tail = if hangs(c, style) { had + width - reached } else { 0.0 };
-                        (reached, is_boxed) = (width, false);
+                        (reached, is_boxed, filled) = (width, false, width - tail);
                         last_wraps = style.text.text_wrap_mode == TextWrapMode::Wrap;
                         let next = if i + 1 == item.to { Place { item: index + 1, at: i + 1 } } else { Place { item: index, at: i + 1 } };
                         let is_hyphen = c == '\u{AD}';
@@ -586,6 +594,7 @@ impl Work<'_> {
                         // A hyphen has to fit too.
                         if !is_hyphen || width + self.hyphen(style) <= room || best.is_none() {
                             point = Some(Stop { is_hyphen, ..stop(&line, i + 1, next) });
+                            split = if is_split { point } else { split };
                         }
                     }
                 }

@@ -90,11 +90,22 @@ impl Content {
         // Texts that are shaped as one: the first box of them, from where to where, and the language.
         let mut runs: Vec<(BoxId, usize, usize, Option<&str>)> = Vec::new();
         let mut is_beside = false;
+        // The innermost box around both sides of a place.
+        let (mut between, mut shared) = (id, vec![id; out.text.len()]);
         for item in &out.items {
             match item.part {
                 Part::Open => around.push(item.id),
-                Part::Close => _ = around.pop(),
+                Part::Close => {
+                    around.pop();
+                    if !around.contains(&between) {
+                        between = around.last().copied().unwrap_or(id);
+                    }
+                }
                 _ => {}
+            }
+            if item.from < item.to {
+                shared[item.from] = between;
+                between = around.last().copied().unwrap_or(id);
             }
             // What stands beside a box in the line is up to the element around it.
             let owner = if item.part == Part::Text { item.id } else { around.last().copied().unwrap_or(id) };
@@ -118,12 +129,13 @@ impl Content {
         let style = |i: usize| &boxes.boxes[owners[i]].style.text;
         out.breaks = opportunities(&out.text, |i| (style(i).word_break, style(i).line_break));
         for i in 1..out.text.len() {
-            // The text before the place decides whether a line may end there.
-            let before = style(i - 1);
+            // The text before the place decides whether a line may end there, and beside a box in the line what is around both.
+            let is_boxed = out.text[i - 1] == '\u{FFFC}' || out.text[i] == '\u{FFFC}';
+            let before = if is_boxed { &boxes.boxes[shared[i]].style.text } else { style(i - 1) };
             let is_hyphen = out.text[i - 1] == '\u{AD}' && before.hyphens == Hyphens::None;
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
             // A space that wraps lets go of one that does not.
-            let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
+            let is_kept = is_kept || matches!(out.text[i - 1], ' ' | '\u{FFFC}') && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
             out.breaks[i] = (out.breaks[i] || is_kept) && out.text[i] != '\n' && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
         out.chances.extend(out.items.iter().filter(|item| item.part == Part::Chance).map(|item| item.to));
@@ -400,7 +412,7 @@ fn is_east(c: char) -> bool {
     matches!(c, '\u{2E80}'..='\u{A4CF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// How many places at a character a justified line makes wider: at a space, and on both sides of a Chinese letter.
+/// Whether a justified line is wider behind a character: behind a space, and on both sides of a Chinese letter.
 pub fn gaps(text: &[char], i: usize) -> usize {
     let is_before_east = || !text[i].is_control() && text.get(i + 1).is_some_and(|next| is_east(*next));
     (matches!(text[i], ' ' | '\u{A0}') || is_east(text[i]) || is_before_east()) as usize
