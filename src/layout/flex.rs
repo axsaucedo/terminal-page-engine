@@ -250,7 +250,7 @@ impl Work<'_> {
         }
         // In a container whose size is known only a size that could have changed beside other items is still taken as it was asked.
         if c.is_definite.inline {
-            let is_alone = items.len() == 1;
+            let is_alone = items.len() == 1 && *asked(c.style).block[0] != Size::Auto;
             items.iter_mut().filter(|item| is_alone || item.grow == 0.0 && item.shrink == 0.0).for_each(|item| item.asked = None);
         }
         // Columns break in the height that was given, also if the content then holds the box higher.
