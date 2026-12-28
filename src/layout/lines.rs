@@ -613,7 +613,16 @@ impl Work<'_> {
             }
             index += 1;
         }
-        self.finished(content, line, for_width && room < f32::INFINITY)
+        // Chromium does not look again at the letter before the last space of a text if that space does not fit.
+        let total = indent + line.pieces.iter().map(|piece| piece.width).sum::<f32>();
+        let is_last = |piece: &Piece| piece.to == items[piece.item].to && piece.to > piece.from + 1 && text[piece.to - 1] == ' ';
+        let is_kept = total > room && line.pieces.iter().rev().find(|piece| piece.from < piece.to).is_some_and(is_last);
+        let mut line = self.finished(content, line, for_width && room < f32::INFINITY);
+        if is_kept && let Some(last) = line.pieces.iter_mut().rev().find(|piece| piece.from < piece.to) {
+            let pair = content.moved_pair(last.to);
+            (last.width, line.width) = (last.width + pair, line.width + pair);
+        }
+        line
     }
 
     /// Takes the spaces at the end away, and adds up what is left.

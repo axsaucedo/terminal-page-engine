@@ -5,7 +5,7 @@ use super::geometry::Flow;
 use super::tree::{BoxId, BoxTree, Kind, is_away, is_out_of_flow};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
-use crate::style::properties::{Auto, Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse, WordBreak};
+use crate::style::properties::{Auto, Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextAlign, TextTransform, TextWrapMode, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse, WordBreak};
 use crate::style::values::Length;
 use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
@@ -59,6 +59,8 @@ pub struct Content {
     pub isolated: Vec<(usize, usize, u8)>,
     /// Whether an inline box in it has all its edges on each of its lines.
     pub has_clone: bool,
+    /// Whether its lines start at the left without being moved. Only there Chromium keeps what the last letter has because of a space.
+    is_unmoved: bool,
 }
 
 /// Rounded up to 1/64 pixel. A sum of many widths may be a hair too large.
@@ -167,6 +169,8 @@ impl Content {
             }
         }
         (out.levels, out.isolated) = out.levels(boxes, id);
+        let own = &boxes.boxes[id].style.text;
+        out.is_unmoved = matches!(own.text_align, TextAlign::Start | TextAlign::Left | TextAlign::WebkitLeft) || own.direction == Direction::Rtl && own.text_align == TextAlign::End;
         out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
         out.ends = widths.into_iter().map(|width| {
@@ -202,14 +206,20 @@ impl Content {
     }
 
     /// How far a character is from the start of a piece that goes from one place to another. What the first and the last letter have
-    /// because of letters on other lines does not count, but Chromium keeps what the last one has because of a space.
+    /// because of letters on other lines does not count.
     pub fn reach(&self, from: usize, to: usize, at: usize) -> f64 {
         if at == from {
             return 0.0;
         }
         let start = if from == 0 { 0.0 } else { self.ends[from - 1] };
-        let lost = self.pairs[from][0] + if at == to && self.text.get(to) != Some(&' ') { self.pairs[to - 1][1] } else { 0.0 };
+        let is_kept = self.is_unmoved && self.text.get(to) == Some(&' ');
+        let lost = self.pairs[from][0] + if at == to && !is_kept { self.pairs[to - 1][1] } else { 0.0 };
         self.ends[at - 1] - start - lost as f64
+    }
+
+    /// What the last letter of a line that is moved would have because of the space behind it.
+    pub fn moved_pair(&self, to: usize) -> f32 {
+        if self.is_unmoved || self.text.get(to) != Some(&' ') { 0.0 } else { self.pairs[to - 1][1] }
     }
 
     /// How wide a piece is.
