@@ -63,9 +63,9 @@ These two also take a web address, and `-` for a page from a pipe. `--help` list
 | Broken HTML | 1,963 of 1,973 | web-platform-tests |
 | Painted pages | 956 of 1,154 | web-platform-tests, drawn by Chromium |
 | Real pages and reports | 44 of 44 checks | Chromium |
-| Keys, links and search | 288 of 288 | a script that plays the terminal |
+| Keys, links and search | 341 of 341 | a script that plays the terminal |
 
-**`make test` ends with an error.** 35 other cases differ from Chromium, and 23 layout tests that passed once fail now. [The list](adrs/checks.md#what-is-red) says which and why. None of the checks uses a real window on a real screen.
+**`make test` ends with an error.** 34 other cases differ from Chromium, and 23 layout tests that passed once fail now. [The list](adrs/checks.md#what-is-red) says which and why. None of the checks uses a real window on a real screen.
 
 ## Working on it
 

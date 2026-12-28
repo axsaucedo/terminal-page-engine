@@ -57,9 +57,8 @@ As of 28 December 2026 `make test` ends with an error. These checks fail, and ea
 | Blocks, `suite/blocks.py` | 11 of 667 | one rule for right-to-left text, where Chromium contradicts the published tests. The tests count |
 | Words, `suite/text.py` | 5 of 83 | rounding of Apple's fonts, and how words are counted |
 | Floats, `suite/floats.py` | 4 of 245 | three random pages, and the size of an empty canvas |
-| Pictures, `suite/looks.py` | 1 of 8 | macOS decodes a JPEG a little differently from Chromium |
 | Published layout tests | 23 passed once and fail now | most are grid lanes, a layout that is left out on purpose. 7,812 of 8,435 pass |
 
-The other sets on the same day: tokenizer 6,817 of 6,824, trees 1,963 of 1,973, addresses 986 of 987, pictures of published tests 956 of 1,154, real pages 44 of 44, and the viewer 288 of 288.
+The other sets on the same day: tokenizer 6,817 of 6,824, trees 1,963 of 1,973, addresses 986 of 987, pictures of published tests 956 of 1,154, real pages 44 of 44, our own pages beside stored pictures of Chromium 8 of 8, and the viewer 341 of 341.
 
 The checks in `holdout/` are stricter: tables 1,554 of 1,960, grids 2,684 of 2,992, text and floats 1,425 of 1,696, flexboxes 2,052 of 2,137, blocks 1,705 of 1,716, styles 602 of 604, opening pages 126 of 127, broken pages 79 of 80 and the viewer 124 of 126. Whole documents with tables are right in 39 of 39 cases, odd random tables in 85 of 300.
