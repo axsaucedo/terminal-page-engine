@@ -1,7 +1,6 @@
-"""The pictures of WALKTHROUGH.md and the film of the README. Each comes from really running the program, in the root folder of the repository.
+"""The pictures of WALKTHROUGH.md. Each comes from really running the program, in the root folder of the repository.
 
   render.py walkthrough [PART]                 every picture of WALKTHROUGH.md whose name holds PART: the sh block of its step is run, as its caption says
-  render.py film OUT.svg                       the film of the README: commands typed and what they print, one animated picture
   render.py terminal OUT.svg COLUMNS COMMAND   run each line of COMMAND in a pseudo-terminal and draw what it prints
   render.py boxes OUT.png PAGE WIDTH           the outlines of "page-engine boxes PAGE '*'" beside Chromium's screenshot
   render.py diagram OUT.svg                    how the program is built
@@ -29,12 +28,11 @@ def svg(width, height, body):
             f'<rect x="1" y="1" width="{width - 2:.0f}" height="{height - 2:.0f}" rx="10" fill="{paint(GROUND)}" stroke="url(#glow)"/>{body}</svg>\n')
 
 
-def run(command, columns, path=""):
+def run(command, columns):
     """What a terminal without ph's shader would get."""
     ours, theirs = pty.openpty()
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
     clean = {k: v for k, v in os.environ.items() if k not in ("PH_PANE", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}  # also not what "make pictures" hands down
-    clean["PATH"] = path + clean["PATH"]
     process = subprocess.Popen(["/bin/sh", "-c", command], stdin=theirs, stdout=theirs, stderr=theirs, cwd=HERE, env=clean, start_new_session=True)
     os.close(theirs)
     out = b""
@@ -98,42 +96,6 @@ def terminal(out, columns, command):
     pathlib.Path(out).write_text(svg(columns * WIDE + 2 * EDGE, len(rows) * HIGH + 2 * EDGE, f"<g {FONT}>{body}</g>"))
 
 
-# The story of the film: what happens, and the command that is typed. The program is found by its name, as after "cargo install".
-FILM = [("read a page as text", "page-engine text docs/walkthrough/pages/table.html"),
-        ("ask where the cards are", "page-engine boxes docs/walkthrough/pages/cards.html .card"),
-        ("the side bar on a wide screen", "page-engine boxes docs/walkthrough/pages/areas.html nav --width 700"),
-        ("and on a narrow one, below the content", "page-engine boxes docs/walkthrough/pages/areas.html nav --width 400"),
-        ("HTML from any program", "printf '<h1>Hi</h1><p>one<p>two <b>bold</b>' | page-engine text -")]
-
-
-def film(out, columns=100, high=14):
-    """One picture for each few letters typed and one for what the command prints, shown one after the other. A row that is drawn twice is kept once."""
-    kept, shots = {}, []
-
-    def shot(text, label, seconds, typing=False):
-        rows = cells(text, columns)
-        if typing:
-            rows[-1] = rows[-1] + [(" ", look.TEXT, look.STOPS[0])]  # the cursor
-        shots.append(([kept.setdefault(drawn(row), len(kept)) for row in rows[-high:]], label, seconds))
-
-    for label, command in FILM:
-        for n in [*range(0, len(command), 3), len(command)]:
-            shot(PROMPT + command[:n], label, 0.09, typing=True)
-        shots[-1] = (*shots[-1][:2], 0.5)
-        shot(PROMPT + command + "\n" + run(command, columns, path=str(HERE / "target/release") + ":"), label, 3.5)
-    total, at = sum(s[2] for s in shots), 0
-    body = ["<defs>%s</defs>" % "".join(f'<g id="r{n}">{row}</g>' for row, n in kept.items())]
-    for n, (ids, label, seconds) in enumerate(shots):
-        a, b, last = at / total, (at + seconds) / total, n == len(shots) - 1
-        at += seconds
-        values, times = ("visible;hidden", f"0;{b:.4f}") if n == 0 else ("hidden;visible", f"0;{a:.4f}") if last else ("hidden;visible;hidden", f"0;{a:.4f};{b:.4f}")
-        # Where nothing moves, the last screen stays.
-        body.append(f'<g visibility="{"visible" if last else "hidden"}"><animate attributeName="visibility" values="{values}" keyTimes="{times}" dur="{total:.2f}s" calcMode="discrete" repeatCount="indefinite"/>')
-        body.extend(f'<use href="#r{i}" x="{EDGE}" y="{EDGE + y * HIGH}"/>' for y, i in enumerate(ids))
-        body.append(f'<text x="{EDGE}" y="{EDGE + high * HIGH + 22}" fill="{PINK}">{html.escape(label)}</text></g>')
-    pathlib.Path(out).write_text(svg(columns * WIDE + 2 * EDGE, high * HIGH + 2 * EDGE + 30, f"<g {FONT}>{''.join(body)}</g>"))
-
-
 def walkthrough(only):
     """Each picture again from the sh block of its step. The caption says how wide the terminal or the page is."""
     for step in (HERE / "WALKTHROUGH.md").read_text().split("\n### ")[1:]:
@@ -183,15 +145,14 @@ def boxes(out, page, width):
 def diagram(out):
     body = []
 
-    def box(x, y, width, height, name, *said, dashed=""):
-        body.append(f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="8" fill="{PURPLE}" fill-opacity=".09" stroke="{PURPLE}" {dashed}/>')
+    def box(x, y, width, height, name, *said):
+        body.append(f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="8" fill="{PURPLE}" fill-opacity=".09" stroke="{PURPLE}"/>')
         body.append(f'<text x="{x + 12}" y="{y + 24}" font-size="15" fill="{PINK}">{name}</text>')
         body.extend(f'<text x="{x + 12}" y="{y + 46 + 19 * i}" fill="{paint(look.TEXT)}">{line}</text>' for i, line in enumerate(said))
 
-    def arrow(points, dashed="", tip="end"):
-        body.append(f'<path d="M{points}" fill="none" stroke="{BLUE}" stroke-width="1.5" marker-{tip}="url(#tip)" {dashed}/>')
+    def arrow(points, tip="end"):
+        body.append(f'<path d="M{points}" fill="none" stroke="{BLUE}" stroke-width="1.5" marker-{tip}="url(#tip)"/>')
 
-    later = 'stroke-dasharray="5 5"'
     body.append(f'<marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L7 4L1 7" fill="none" stroke="{BLUE}"/></marker>')
     body.append('<g font-family="Menlo, Consolas, monospace" font-size="12">')
     at = [20 + 206 * i for i in range(5)]
@@ -209,8 +170,8 @@ def diagram(out):
     body.append(f'<text x="{at[2] + 100}" y="236" fill="{paint(look.DIM)}">tree</text><text x="{at[3] + 93}" y="236" fill="{paint(look.DIM)}">styles</text><text x="{at[4] + 93}" y="236" fill="{paint(look.DIM)}">boxes</text>')
     for i in 2, 3, 4:
         arrow(f"{at[i] + 85} 244V277")
-    arrow(f"{at[2] + 85} 244H{at[0] + 196}Q{at[0] + 188} 244 {at[0] + 188} 252V277", later)
-    box(at[0], 280, 376, 80, "not built", "paint: boxes to pixels", "pane: the page in ph, keys, search, links", dashed=later)
+    arrow(f"{at[2] + 85} 244H{at[0] + 196}Q{at[0] + 188} 244 {at[0] + 188} 252V277")
+    box(at[0], 280, 376, 80, "pane.rs, term.rs, paint/", "boxes to pixels, the page in the terminal,", "keys, search and links")
     box(at[2], 280, 170, 80, "serve", "one line of JSON in,", "one line out")
     box(at[3], 280, 170, 80, "text", "words in reading", "order")
     box(at[4], 280, 170, 80, "boxes", "JSON: place and size", "of each match")
@@ -225,8 +186,6 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["walkthrough", *only]:
             walkthrough("".join(only))
-        case ["film", out]:
-            film(out)
         case ["terminal", out, columns, command]:
             terminal(out, int(columns), command)
         case ["boxes", out, page, width]:

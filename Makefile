@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup build built run test score accept compare lint count look pictures film stop-browsers clean install start serve tests
+.PHONY: help setup build built run test score accept compare lint count look pictures stop-browsers clean install start serve tests
 
 install: setup
 start serve: run
@@ -28,8 +28,8 @@ build: ## build the program
 built:
 	@cargo build --release --quiet
 
-run: built ## print a page as text: PAGE=file or address
-	@target/release/page-engine text '$(or $(PAGE),docs/walkthrough/pages/table.html)'
+run: built ## show a page in the terminal, or print its text into a pipe: PAGE=file or address
+	@target/release/page-engine '$(or $(PAGE),suite/looks/cards.html)'
 
 test: built ## run every check, or only SETS=tokens,tree,url,layout,pages,style,text,boxes,pictures
 	@$(PY) suite/score.py test $(OPTIONS)
@@ -58,9 +58,6 @@ look: ## show the look, and check its colours and that a pipe gets plain text
 
 pictures: built ## draw the pictures of WALKTHROUGH.md again, or only those with PART=name in their name
 	@$(PY) docs/walkthrough/render.py walkthrough $(PART)
-
-film: built ## draw the film of the README again
-	@python3 -I docs/walkthrough/render.py film docs/film.svg
 
 clean: ## remove what was built, but not ./tmp with the test data
 	@cargo clean --quiet
