@@ -181,7 +181,9 @@ impl Work<'_> {
         let is_replaced = matches!(boxes.boxes[id].kind, Kind::Replaced(_));
         // Chromium asks this of an absolute box also if its width is given.
         let is_loose = is_loose || super::tree::is_away(style);
-        if *least == Size::Auto && by_ratio.is_some() && is_loose && !scrolls.inline && !is_replaced {
+        // Where the height that it fills makes the width, the content does not count.
+        let is_filled = space.is_by_ratio && space.stretch.block && *asked(style).block[0] == Size::Auto;
+        if *least == Size::Auto && by_ratio.is_some() && is_loose && !is_filled && !scrolls.inline && !is_replaced {
             // The content still counts, unless it can be scrolled to.
             least_size = Some(self.content_size(id, space, frame, false).min(most_size.unwrap_or(f32::INFINITY)));
         }
@@ -208,7 +210,7 @@ impl Work<'_> {
         let size = match size {
             _ if space.basis.block.is_none() && self.short.contains(&id) => &Size::Length(Length::Px(0.0)),
             _ if space.is_loose => &Size::Auto,
-            Size::Auto if space.stretch.block => &Size::Stretch,
+            Size::Auto if space.stretch.block && !(space.is_by_ratio && inline.is_some()) => &Size::Stretch,
             size => size,
         };
         let edge = frame.edge.block();
@@ -356,7 +358,23 @@ impl Work<'_> {
         let block = block.map(|block| (block - frame.edge.block()).max(0.0));
         let basis = block.filter(|_| !space.is_loose).or_else(|| self.passed_basis(id, space));
         let most = self.most_block(id, space, frame).map(|most| (most - frame.edge.block()).max(0.0));
-        let key = (id, is_widest, bits(block), bits(basis), bits(most));
+        // How often the columns of a grid repeat hangs on the least and the most of its width.
+        let mut widths = (None, 0.0);
+        if self.boxes.boxes[id].kind == Kind::Grid {
+            let is_border = self.style(id).layout.box_sizing == BoxSizing::BorderBox;
+            let [_, least, most] = asked(self.style(id)).inline.map(|size| match (size, space.available.inline) {
+                (Size::Stretch, Available::Length(room)) => Some((room - frame.margin.inline() - edge).max(0.0)),
+                _ => length(size, space.basis.inline).map(|size| if is_border { (size - edge).max(0.0) } else { size }),
+            });
+            // A least height makes a least width with a ratio, unless the box fills the height of its area.
+            let by_ratio = self.ratio(id).filter(|_| !space.is_by_ratio).zip(length(asked(self.style(id)).block[1], space.basis.block)).map(|(ratio, height)| {
+                let height = if is_border { height } else { height + frame.edge.block() };
+                (ratio.to_inline(height, frame) - edge).max(0.0)
+            });
+            let least = least.unwrap_or(0.0).max(by_ratio.unwrap_or(0.0));
+            widths = (most.map(|most| most.max(least)), least);
+        }
+        let key = (id, is_widest, [bits(block), bits(basis), bits(most), bits(widths.0), widths.1.to_bits()]);
         if let Some(known) = self.widths.get(&key) {
             return known + edge;
         }
@@ -384,13 +402,7 @@ impl Work<'_> {
                     // Items can go by the least height, if they have a ratio.
                     let height = length(asked(self.style(id)).block[1], space.basis.block);
                     inner.least = height.map_or(0.0, |height| within(height, frame.edge.block()));
-                    let [size, least, most] = asked(self.style(id)).inline.map(|size| match (size, space.available.inline) {
-                        (Size::Stretch, Available::Length(room)) => Some((room - frame.margin.inline() - edge).max(0.0)),
-                        _ => length(size, space.basis.inline).map(|size| within(size, edge)),
-                    });
-                    let least = least.unwrap_or(0.0);
-                    let most = size.map_or(most, |size| Some(size.min(most.unwrap_or(f32::INFINITY))));
-                    self.width_of_grid(id, &inner, (most.map(|most| most.max(least)), least), is_widest)
+                    self.width_of_grid(id, &inner, widths, is_widest)
                 }
             }
             Kind::Table => self.width_of_table(id, is_widest, self.wide.contains(&id)),
@@ -452,6 +464,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             // A percentage squeezes a picture or a control down to nothing: https://drafts.csswg.org/css-sizing/#replaced-percentage-min-contribution

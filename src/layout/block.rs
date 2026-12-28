@@ -8,7 +8,7 @@ use super::tree::{BoxId, Kind, is_away, is_inline_level, is_out_of_flow};
 use super::{At, Available, Frame, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::parse::names as n;
 use crate::style::properties::{
-    self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, TrackItem, VerticalAlign,
+    self, Align, AlignWord, Computed, Direction, Display, Size, TextAlign, VerticalAlign,
 };
 use crate::style::values::{Length, snap};
 use std::rc::Rc;
@@ -127,7 +127,10 @@ impl Work<'_> {
         let mut content = if self.is_over() {
             Content::default()
         } else {
+            let has_marker = self.floats.has_marker;
+            self.floats.has_marker |= self.boxes.boxes[id].marker.is_some();
             let content = self.content(id, &inner, if starts_open { open } else { None });
+            self.floats.has_marker &= has_marker;
             match self.boxes.boxes[id].marker {
                 Some(marker) => self.with_marker(id, marker, &inner, content),
                 None => content,
@@ -189,13 +192,9 @@ impl Work<'_> {
         }
         content.children.extend(legend.map(|(legend, _)| legend));
         let gap = &self.style(id).flex.row_gap.0;
-        // How often rows repeat to fill the height is only known with the height.
-        let rows = &self.style(id).flex.grid_template_rows.items;
-        let has_filled_rows = self.boxes.boxes[id].kind == Kind::Grid
-            && rows.iter().any(|row| matches!(row, TrackItem::Repeat(properties::Times::Fill | properties::Times::Fit, _)));
-        let hangs = has_filled_rows
-            || has_items && !matches!(gap, None | Some(Length::Px(_)))
+        let hangs = has_items && !matches!(gap, None | Some(Length::Px(_)))
             || content.children.iter().any(|child| self.hangs(id, child));
+        let has_across = content.children.iter().any(|child| child.layout.has_across || Flow::of(self.style(child.id)).is_across(inner.flow));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -210,6 +209,7 @@ impl Work<'_> {
             reach: edge.block_start + if has_items { 0.0 } else { taken + shift + flowing },
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
             hangs,
+            has_across,
             natural: asked,
             children: content.children,
             waiting,
@@ -227,6 +227,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::new(Some(inner.inline), None),
@@ -260,6 +261,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::default(),
@@ -275,27 +277,32 @@ impl Work<'_> {
         });
         // In a box of lines the lines have the baseline, and else the first child that has one.
         let (first, line) = match self.boxes.boxes[id].kind {
-            Kind::Lines => (0, content.baselines[0]),
-            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((0, None), |(i, line)| (i, Some(line))),
+            Kind::Lines => (None, content.baselines[0]),
+            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((None, None), |(i, line)| (Some(i), Some(line))),
         };
-        let mut top = 0.0;
+        let top;
         if let Some(line) = line {
-            let line = line - inner.origin.block;
-            let shift = (own - line).max(0.0);
-            top = line + shift - own;
+            // What counts is how far down the line is in the child, wherever that stands. A child that scrolls has none further down than its own edge.
+            let child = first.map(|first| &content.children[first]);
+            let own_line = child.and_then(|child| child.layout.baselines[0]).unwrap_or(line - inner.origin.block);
+            let inside = child.filter(|child| scrolls(self.style(child.id))).map_or(own_line, |child| own_line.min(child.layout.size.turned(inner.flow.is_vertical()).block));
+            let shift = (own - inside).max(0.0);
+            top = line - inner.origin.block - own_line + inside + shift - own;
             if shift > 0.0 {
-                content.children[first..].iter_mut().for_each(|child| child.offset.block += shift);
+                content.children[first.unwrap_or(0)..].iter_mut().for_each(|child| child.offset.block += shift);
                 content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
                 content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
                 content.block += shift;
                 content.deep += shift;
             }
         } else {
-            // Chromium lets no height go below that of the marker here.
+            // Chromium lets no height go below that of the marker here, which stands at the very top.
             content.least = layout.size.block;
+            top = -inner.origin.block;
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
-        let offset = Axes::new(content.start - gap - layout.size.inline, inner.origin.block + top);
+        // Floats from the other end that leave no room do not push it out.
+        let offset = Axes::new(content.start.max(0.0) - gap - layout.size.inline, inner.origin.block + top);
         content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
         content
     }
@@ -310,6 +317,8 @@ impl Work<'_> {
         let is_moved = moved_in(0.0) != moved_in(100.0);
         is_moved
             || (is_flex || !is_across) && self.is_part(around, child)
+            // Chromium sees only that such a child is a part of something along its own height.
+            || !is_flex && is_across && asked(self.style(child.id)).block.into_iter().any(is_percentage)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.is_full(Flow::of(style), child))
     }
 
@@ -323,9 +332,8 @@ impl Work<'_> {
     pub fn is_part(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(child.id);
         let flow = Flow::of(self.style(around));
-        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
-        self.is_column(around) && is_part(&style.flex.flex_basis)
-            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_part)
+        self.is_column(around) && is_percentage(&style.flex.flex_basis)
+            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_percentage)
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.
@@ -421,7 +429,7 @@ impl Work<'_> {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
-                out.waiting.push(Waiting { id, offset, edge, area: None });
+                out.waiting.push(Waiting { id, offset, edge, area: None, is_in_column: false });
                 continue;
             }
             let own = Flow::of(self.style(id));
@@ -445,6 +453,8 @@ impl Work<'_> {
             let fills = matches!(justified.word, AlignWord::Normal | AlignWord::Auto) && !self.shrinks(id);
             // Only the word stretches a box whose lines run across.
             space.stretch = Axes::new(!is_across && (is_told || fills), is_across && is_told);
+            // The word also counts more than a ratio and the height that is given.
+            space.stretch.block |= is_told && *asked(self.style(id)).block[0] != Size::Auto;
             let is_context = self.starts_context(id, around_style);
             let clears = clears(self.style(id), inner.flow);
             // Where the box starts in the formatting context, if floats have a say in it, and what they leave of the lines around it.
@@ -471,12 +481,19 @@ impl Work<'_> {
             let cleared = self.floats.cleared(clears);
             if cleared.is_finite() && !is_context && out.rise.is_some() {
                 // The margins of what is in it have a say in where it would stand, and only its layout tells.
-                let count = self.floats.count();
+                let (count, has_marker) = (self.floats.count(), self.floats.has_marker);
                 let width = self.inline_size(id, &space, &frame);
                 let at = At { left: inner.at.left, top: content_top(&out) + out.block, margins: None };
                 let rise = self.flowed(id, &space, &frame, width, open, at, true).rise;
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 top = (at.top + rise <= cleared).then_some(cleared);
+            }
+            if let Some(least) = self.floats.cleared.filter(|_| !is_context && top.is_none()) {
+                let above = if out.rise.is_none() { inner.at.top } else { content_top(&out) + out.block };
+                // What starts right at the edge stands where it does, whatever its margins.
+                let margins = inner.at.margins.filter(|_| out.rise.is_none() && above <= least);
+                top = (above + margins.unwrap_or(open.sum()) < least).then_some(least);
             }
             if top.is_some() {
                 // The margins above it end here.
@@ -504,7 +521,10 @@ impl Work<'_> {
                     (_, None) => (open, At { left, ..inner.at }),
                     _ => (open, At { left, top: content + out.block, margins: None }),
                 };
+                let before = self.floats.cleared;
+                self.floats.cleared = before.into_iter().chain(cleared.is_finite().then_some(cleared)).reduce(f32::max);
                 flowed = self.flowed(id, &space, &frame, width, open, at, out.rise.is_some());
+                self.floats.cleared = before;
                 (inline, margin)
             };
             let size = flowed.layout.size.turned(is_across);
@@ -530,7 +550,8 @@ impl Work<'_> {
             }
             out.open = Margins { is_held: flowed.open.is_held || flowed.is_through && top.is_some(), ..flowed.open };
             if !is_across {
-                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let lowest = if scrolls(self.style(id)) { size.block } else { f32::INFINITY };
+                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line.min(lowest)));
                 if boxes.boxes[id].kind == Kind::Table {
                     // In a line the lines in a table are none of the box around.
                     of_block = None;
@@ -564,11 +585,13 @@ impl Work<'_> {
         if is_first {
             (self.floats.guessed, self.floats.first) = (None, count);
         }
+        let has_marker = self.floats.has_marker;
         let mut flowed = self.boxed(id, space, frame, width, Some((open, at)));
         if is_first {
             let right = (flowed.rise, flowed.rise);
             if at.margins.is_none() && self.floats.guessed.is_some_and(|guessed| guessed != right) {
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 flowed = self.boxed(id, space, frame, width, Some((open, At { margins: Some(flowed.rise), ..at })));
             }
             (self.floats.guessed, self.floats.first) = (before, first);
@@ -587,15 +610,17 @@ impl Work<'_> {
         loop {
             let (left, right) = self.floats.sides(top, height, ends);
             let is_free = (left, right) == ends;
-            let first = if left > ends.0 { left.max(ends.0 + before) - before } else { left };
-            let last = if right < ends.1 { right.min(ends.1 - after) + after } else { right };
+            // Beside a float a negative margin makes nothing wider.
+            let first = if is_free { left } else { left.max(ends.0 + before.max(0.0)) - before };
+            let last = if is_free { right } else { right.min(ends.1 - after.max(0.0)) + after };
             let room = Inner { inline: last - first, at: At { left: first, ..inner.at }, ..*inner };
             let mut own = *space;
             *(if is_across { &mut own.available.block } else { &mut own.available.inline }) = Available::Length(room.inline);
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
-            let inside = last - first - before - after;
-            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, ends))
+            // The margin behind it may reach under a float.
+            let inside = if inner.flow.is_rtl { last - after - left } else { right - first - before };
+            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, 0.0, ends))
                 && let Some(below) = self.floats.below(top)
             {
                 (top, height) = (below, 0.0);
@@ -637,6 +662,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
@@ -714,4 +740,8 @@ impl Work<'_> {
             || self.is_page_part(id, n::FIELDSET)
             || self.is_page_part(id, n::BUTTON)
     }
+}
+
+fn is_percentage(size: &Size) -> bool {
+    matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)))
 }

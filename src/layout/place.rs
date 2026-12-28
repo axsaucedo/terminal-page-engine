@@ -2,10 +2,10 @@
 
 use super::geometry::{Axes, Flow};
 use super::transform::{self, Matrix, Rect};
-use super::tree::{BoxTree, Kind, is_away};
+use super::tree::{BoxId, BoxTree, Kind, is_away};
 use super::{Layout, Placed, Text, scrolls};
 use crate::parse::tree::{NodeId, Tree};
-use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
+use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Display, Overflow, Position, TransformStyle, Visibility};
 use crate::style::values::Length;
 use std::collections::HashSet;
 
@@ -36,8 +36,25 @@ pub struct Shown {
     pub flat: Rect,
 }
 
+/// A box or a piece of one at its place, for painting.
+pub struct Piece {
+    pub id: BoxId,
+    /// The box that it is placed in, by its number among the pieces. It always comes before.
+    pub parent: Option<usize>,
+    /// Before transforms.
+    pub flat: Rect,
+    /// What all transforms make of the page here.
+    pub matrix: Option<Matrix>,
+    pub border: [f32; 4],
+    pub padding: [f32; 4],
+    pub text: Option<Text>,
+    /// From its top to its first baseline.
+    pub ascent: f32,
+}
+
 /// All that is known once each box has its place.
 pub struct Page {
+    pub pieces: Vec<Piece>,
     /// Every element that has a box, by the number of its node.
     pub found: Vec<Option<Found>>,
     pub shown: Vec<Shown>,
@@ -159,13 +176,20 @@ fn whole(spot: &Spot) -> Rect {
     whole
 }
 
+/// What a line is made of. It has the style of the element around it, which moves and turns only once, as a whole.
+fn is_part(kind: Kind) -> bool {
+    matches!(kind, Kind::Text(_) | Kind::Generated(_) | Kind::Break | Kind::Chance)
+}
+
 /// What the parent of a box sees of it.
 fn seen(spot: &Spot) -> Rect {
     let whole = whole(spot);
     let contain = &spot.style.paint.contain;
     // Layout containment makes ink of what sticks out: it is seen, and nobody can scroll to it.
     let is_kept = *contain.0 != *"none" && ["layout", "content", "strict"].into_iter().any(|word| contain.has(word));
-    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept {
+    // Nothing sticks out of a row that is gone.
+    let is_gone = spot.style.layout.display == Display::TableRow && spot.style.text.visibility == Visibility::Collapse;
+    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept || is_gone {
         return whole;
     }
     let l = &spot.style.layout;
@@ -242,7 +266,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             at: wide(at),
             moved: wide((at.0 - still.0, at.1 - still.1)),
             size,
-            own: if boxed.kind == Kind::Inline { None } else { transform::of(&boxed.style, size) },
+            own: if boxed.kind == Kind::Inline || is_part(boxed.kind) { None } else { transform::of(&boxed.style, size) },
             eye: None,
             extent: Extent::new(&placed.layout, own, super::flex::reversed(&boxed.style, boxed.kind)),
         });
@@ -281,11 +305,12 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
             let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
             let height = if is_vertical { whole.width() } else { whole.height() };
+            let is_whole = scrolls(spot.style);
             let is_auto = autos(spot.style);
             let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
             in_flow = Some(whole.grown(std::array::from_fn(|side| {
                 let is_across = (side % 2 == 0) != is_vertical;
-                let margin = if is_across && height == 0.0 { 0.0 } else { spot.placed.margin[side] as f64 };
+                let margin = if is_across && height == 0.0 && !is_whole { 0.0 } else { spot.placed.margin[side] as f64 };
                 margin.max(if is_auto[side] { 0.0 } else { least[side] })
             })));
         }
@@ -321,6 +346,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         empty => *empty = Some(new),
     };
     let mut shown = Vec::new();
+    let mut pieces = Vec::with_capacity(spots.len());
     let mut places: Vec<Place> = Vec::with_capacity(spots.len());
     for spot in &spots {
         let mut place = Place { x: spot.at.0, y: spot.at.1, all: None, inside: None, scroller: None };
@@ -330,7 +356,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             place.all = around.inside;
             place.scroller = if is_scroller { Some(parent) } else { around.scroller };
         }
-        if spot.style.layout.position == Position::Sticky {
+        if spot.style.layout.position == Position::Sticky && !is_part(spot.kind) {
             let (x, y) = stick(spot, &place, &spots, &places, page.all.within(page.reachable()), page.padding);
             (place.x, place.y) = (place.x + x, place.y + y);
         }
@@ -347,12 +373,24 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         let Layout { border, padding, .. } = *spot.placed.layout;
         let is_inline = matches!(spot.kind, Kind::Inline | Kind::Break);
         let flat = Rect::new(place.x, place.y, spot.size.0 as f64, spot.size.1 as f64);
+        pieces.push(Piece {
+            id: spot.placed.id,
+            parent: spot.parent,
+            flat,
+            matrix: place.all,
+            border,
+            padding,
+            text: spot.placed.layout.text,
+            ascent: spot.placed.layout.baselines[0].unwrap_or(0.0),
+        });
         if let (Kind::Text(node), Some(text)) = (spot.kind, spot.placed.layout.text) {
             shown.push(Shown { node, text, flat });
         }
         let seen = |flat: Rect| place.all.map_or(flat, |all| all.rect(flat));
+        let is_thin = matches!(spot.style.layout.display, Display::TableColumn | Display::TableColumnGroup) && flat.width() == 0.0;
         let found = Found {
-            rect: seen(flat),
+            // A column without a width is as high as the table all the same, but Chromium says that its rectangle is empty.
+            rect: if is_thin { Rect::new(flat.left, flat.top, 0.0, 0.0) } else { seen(flat) },
             flat,
             start: (flat.left, flat.top),
             scroll: spot.extent.scroll(spot.flow, scrolls(spot.style)),
@@ -388,7 +426,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
         }
         places.push(place);
     }
-    Page { found: out, shown, scroll: page.scroll(flow, true) }
+    Page { pieces, found: out, shown, scroll: page.scroll(flow, true) }
 }
 
 /// A box with its place on the page, before transforms.

@@ -5,7 +5,7 @@ use super::tree::{Builder, Children, Kind, flat};
 use crate::parse::names as n;
 use crate::parse::tree::{NodeId, Ns, Tree};
 use crate::pictures::Natural;
-use crate::style::properties::{Align, AlignWord, BoxSizing, Computed, Display, LineHeight, Overflow, Size};
+use crate::style::properties::{Align, AlignWord, BoxSizing, Computed, Display, LineHeight, Overflow, Size, Visibility};
 use crate::style::values::Length;
 use std::rc::Rc;
 
@@ -158,7 +158,7 @@ impl Builder<'_> {
         match control {
             Control::Field(count) => part(self, "", Some(letters(count)), None, &as_it_is),
             Control::Date(width, more, height) => part(self, "", Some(width + more * metrics.zero_width as f32), Some(line + height), &as_it_is),
-            Control::File => part(self, "", Some((metrics.zero_width * 34.0).ceil() as f32), None, &|style| pad(style, 3.0, 0.0)),
+            Control::File => part(self, "", Some((metrics.zero_width * 34.0).ceil() as f32), None, &|style| pad(style, 3.0, [0.0; 2])),
             Control::Words => {
                 let usual = match &*kind_of(self.tree, node) {
                     "submit" => "Submit",
@@ -177,23 +177,34 @@ impl Builder<'_> {
                 part(self, "", Some(width), Some(height), &|style| Rc::make_mut(&mut style.flex).align_content = Align::NORMAL);
             }
             Control::Menu => {
-                let (block, inline) = if around.extra.appearance.has("none") { (0.0, 0.0) } else { (1.0, 8.0) };
+                // The arrow stands in the room at the end.
+                let (block, inline) = if around.extra.appearance.has("none") { (0.0, [0.0; 2]) } else { (1.0, [4.0, 12.0]) };
                 // Only one that is drawn as a plain box takes the line height that the page gives.
                 let is_plain = around.extra.appearance.has("none") && around.font.line_height != LineHeight::Normal;
                 let line = if is_plain { super::lines::line_height(&around, &metrics) } else { (metrics.ascent + metrics.descent) as f32 };
-                // Every choice makes it as wide as itself and no higher, and its baseline is that of the one that shows.
-                for option in self.options(node).collect::<Vec<_>>() {
+                // Every choice makes it as wide as itself and no higher, and nobody sees it there. The chosen one shows in a line of its own.
+                let options = self.options(node).collect::<Vec<_>>();
+                let has = |option: &NodeId, name| self.tree.attr(*option, name).is_some();
+                let chosen = options.iter().rfind(|option| has(option, n::SELECTED)).or_else(|| options.iter().find(|option| !has(option, n::DISABLED))).copied();
+                let mut shown = String::new();
+                for option in options {
                     let is_in_group = self.tree[option].parent.is_some_and(|parent| self.tree.element(parent).is_some_and(|e| e.name == n::OPTGROUP));
                     let words = self.tree.attr(option, n::LABEL).filter(|label| !label.is_empty()).map_or_else(|| self.tree.text(option), str::to_string);
                     let words = words.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
-                    part(self, &format!("{}{words}", if is_in_group { "    " } else { "" }), None, Some(0.0), &|style| {
+                    if chosen == Some(option) {
+                        shown = words.clone();
+                    }
+                    // Chromium measures word by word, without the kerning of letters with spaces. U+200C keeps those apart.
+                    let words = format!("{}{words}", if is_in_group { "    " } else { "" }).replace(' ', "\u{200C} \u{200C}");
+                    part(self, &words, None, Some(0.0), &|style| {
                         pad(style, 0.0, inline);
                         let layout = Rc::make_mut(&mut style.layout);
-                        (layout.overflow_x, layout.overflow_y) = (Overflow::Hidden, Overflow::Hidden);
+                        (layout.overflow_x, layout.overflow_y) = (Overflow::Clip, Overflow::Clip);
                         Rc::make_mut(&mut style.font).line_height = LineHeight::Px(line + 2.0 * block);
+                        Rc::make_mut(&mut style.text).visibility = Visibility::Hidden;
                     });
                 }
-                part(self, "", None, None, &|style| {
+                part(self, &shown, None, None, &|style| {
                     pad(style, block, inline);
                     Rc::make_mut(&mut style.font).line_height = LineHeight::Px(line);
                 });
@@ -204,8 +215,8 @@ impl Builder<'_> {
     }
 }
 
-fn pad(style: &mut Computed, block: f32, inline: f32) {
-    let sides = Flow::of(style).edges(super::geometry::Sides { inline_start: inline, inline_end: inline, block_start: block, block_end: block });
+fn pad(style: &mut Computed, block: f32, [start, end]: [f32; 2]) {
+    let sides = Flow::of(style).edges(super::geometry::Sides { inline_start: start, inline_end: end, block_start: block, block_end: block });
     let layout = Rc::make_mut(&mut style.layout);
     [layout.padding_top, layout.padding_right, layout.padding_bottom, layout.padding_left] = sides.map(Length::Px);
 }

@@ -10,6 +10,7 @@ use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::style::properties::{
     Align, AlignWord, Areas, Auto, Breadth, Computed, Gap, GridLine, Size, Times, Track as Asked, TrackItem, Tracks,
+    WritingMode,
 };
 use crate::style::values::{Length, snap};
 use std::collections::HashMap;
@@ -51,6 +52,8 @@ struct Track {
     is_open: bool,
     /// A track of auto-fit without items. It has no size, and no gap beside it.
     is_gone: bool,
+    /// The tracks that one definition makes between two edges of items count as one in Chromium. This is where the first of them stands.
+    set: usize,
 }
 
 /// Which size of an item its tracks have to hold.
@@ -86,6 +89,8 @@ struct Item {
     fills: Axes<bool>,
     /// The room it leaves so that its baseline stands on that of its neighbours, and whether that is at its end.
     shim: Axes<Option<f32>>,
+    /// Where its baseline along the lines was when that room was found.
+    measured: f32,
     is_at_end: Axes<bool>,
 }
 
@@ -403,7 +408,7 @@ fn place_items(
 }
 
 impl Track {
-    fn of(track: &Asked, basis: Option<f32>, is_gone: bool) -> Track {
+    fn of(track: &Asked, basis: Option<f32>, is_gone: bool, set: usize) -> Track {
         // A part of what is not known is as good as auto.
         let length = |length: &Length| {
             match length {
@@ -431,7 +436,7 @@ impl Track {
             Asked::MinMax(a, b) => (least(a), most(b)),
             Asked::FitContent(size) => (Least::Auto, length(size).map_or(Most::MaxContent, Most::Fit)),
         };
-        Track { least, most, size: 0.0, limit: 0.0, is_open: false, is_gone }
+        Track { least, most, size: 0.0, limit: 0.0, is_open: false, is_gone, set }
     }
 
     fn share(&self) -> Option<f32> {
@@ -490,14 +495,15 @@ fn share_in(tracks: &[Track], gap: f32, length: f32) -> f64 {
     let shown = tracks.iter().filter(|track| !track.is_gone).count();
     let mut is_firm = vec![false; tracks.len()];
     loop {
-        let (mut left, mut shares) = ((length - gaps(shown, gap)) as f64, 0.0);
+        // The shares are summed with single precision, as in Chromium, so that 984 for 2fr and 0.4fr makes a little less than 820.
+        let (mut left, mut shares) = ((length - gaps(shown, gap)) as f64, 0.0f32);
         for (track, is_firm) in tracks.iter().zip(&is_firm) {
             match track.share() {
-                Some(share) if !is_firm => shares += share as f64,
+                Some(share) if !is_firm => shares += share,
                 _ => left -= track.size as f64,
             }
         }
-        let one = left.max(0.0) / shares.max(1.0);
+        let one = left.max(0.0) / shares.max(1.0) as f64;
         let mut is_done = true;
         for (track, is_firm) in tracks.iter().zip(&mut is_firm) {
             if !*is_firm && track.share().is_some_and(|share| share as f64 * one < track.size as f64) {
@@ -510,6 +516,17 @@ fn share_in(tracks: &[Track], gap: f32, length: f32) -> f64 {
     }
 }
 
+impl Item {
+    /// Whether Chromium takes the margin of the other side where this item stands on a shared baseline: along text that runs upwards, and beside
+    /// lines of another mode that stack the same way.
+    fn is_turned(&self, grid: &Grid, is_inline: bool) -> bool {
+        if is_inline {
+            return grid.flow.mode == WritingMode::SidewaysLr;
+        }
+        !self.is_across && self.own.mode != grid.flow.mode && self.own.far().block == grid.flow.far().block
+    }
+}
+
 /// Whether a size hangs on the area, and so is as good as auto as long as that is not known.
 fn is_of_area(size: &Size) -> bool {
     matches!(size, Size::Auto | Size::Stretch | Size::FitContent | Size::Length(Length::Percent(_) | Length::Calc(_)))
@@ -517,20 +534,35 @@ fn is_of_area(size: &Size) -> bool {
 
 impl Line {
     /// Puts the tracks where the content is aligned to.
-    fn of(tracks: &[Track], gap: f32, room: f32, align: Align, edge: impl Fn(AlignWord) -> Option<Edge>) -> Line {
+    fn of(
+        tracks: &[Track],
+        gap: f32,
+        room: f32,
+        align: Align,
+        is_twice: bool,
+        edge: impl Fn(AlignWord) -> Option<Edge>,
+    ) -> Line {
         use AlignWord::*;
         let shown = tracks.iter().filter(|track| !track.is_gone).count();
         let length = length_of(tracks, gap);
-        let free = room - length;
-        let part = |parts: usize| floor(free as f64 / parts as f64);
-        let (start, more) = match align.word {
-            SpaceBetween if free > 0.0 && shown > 1 => (0.0, part(shown - 1)),
-            SpaceAround if free > 0.0 && shown > 0 => (part(shown * 2), part(shown)),
-            SpaceEvenly if free > 0.0 => (part(shown + 1), part(shown + 1)),
-            SpaceBetween | SpaceAround | SpaceEvenly => (0.0, 0.0),
-            _ if free < 0.0 && align.is_safe == Some(true) => (0.0, 0.0),
-            word => (edge(word).unwrap_or_default().along(free), 0.0),
+        let shared = |free: f32| {
+            let part = |parts: usize| floor(free as f64 / parts as f64);
+            match align.word {
+                SpaceBetween if free > 0.0 && shown > 1 => (0.0, part(shown - 1)),
+                SpaceAround if free > 0.0 && shown > 0 => (part(shown * 2), part(shown)),
+                SpaceEvenly if free > 0.0 => (part(shown + 1), part(shown + 1)),
+                SpaceBetween | SpaceAround | SpaceEvenly => (0.0, 0.0),
+                _ if free < 0.0 && align.is_safe == Some(true) => (0.0, 0.0),
+                word => (edge(word).unwrap_or_default().along(free), 0.0),
+            }
         };
+        let free = room - length;
+        let (mut start, mut more) = shared(free);
+        if is_twice && more > 0.0 {
+            // What stands between the tracks by now counts as taken, and is kept.
+            let (again, rest) = shared(free - gaps(shown, more));
+            (start, more) = (again, more + rest);
+        }
         let (mut at, mut is_first) = (start, true);
         let mut ends = Vec::with_capacity(tracks.len());
         for track in tracks {
@@ -565,7 +597,9 @@ impl<'a> Work<'a> {
         let mut grid = self.grid_of(id, inner.flow, &columns, &rows, None);
         let (columns, rows, height, length) = {
             let (across, down, length) = self.size_grid(&mut grid, &columns, &rows);
-            let height = inner.block.unwrap_or(length.min(rows.limits.1).max(rows.limits.0));
+            // The height of a ratio gives way to the content.
+            let grown = inner.block.map(|block| if inner.grows && self.has_ratio(id) { block.max(length.min(rows.limits.1)) } else { block });
+            let height = grown.unwrap_or(length.min(rows.limits.1).max(rows.limits.0));
             // Rows that are a part of the height count by their content first, and then the height is known.
             let is_part = |track: &Asked| match track {
                 Asked::Is(size) => is_percentage(size),
@@ -578,7 +612,7 @@ impl<'a> Work<'a> {
             // Shares of less than a whole take only that much of what is left.
             let shares: f32 = down.iter().filter_map(Track::share).sum();
             let is_short = inner.block.is_none() && shares > 0.0 && shares < 1.0;
-            if rows.basis.is_none() && (has_parts || has_part_gap || is_short) {
+            if (rows.basis.is_none() || grown != inner.block) && (has_parts || has_part_gap || is_short) {
                 let known = Room {
                     available: Available::Length(height),
                     basis: Some(height),
@@ -593,9 +627,21 @@ impl<'a> Work<'a> {
                 ((across, columns.gap), (down, rows.gap), height, length)
             }
         };
-        let across = grid.line(true, &columns.0, columns.1, inner.inline);
-        let down = grid.line(false, &rows.0, rows.1, height);
-        let mut out = Content { block: length, rise: Some(0.0), ..Content::default() };
+        let across = grid.line(true, &columns.0, columns.1, inner.inline, false);
+        // Chromium shares out the room twice where the content can count more than the ratio.
+        let least = asked(style).block[1];
+        // A gap that hangs on the height makes it do all of it again, and then the room is shared out once.
+        let is_part = matches!(grid.style.flex.row_gap.0, Some(Length::Percent(_) | Length::Calc(_)));
+        let is_twice = self.has_ratio(id)
+            && !is_part
+            && *least == Size::Auto
+            && !grid.items.iter().any(|item| {
+                item.is_across || self.has_ratio_within(item.id) && firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_none()
+            });
+        let down = grid.line(false, &rows.0, rows.1, height, is_twice);
+        // With a height the room between the lines counts as content.
+        let spread = down.ends.first().zip(down.ends.last()).filter(|_| inner.block.is_some() && !self.has_ratio(id)).map_or(length, |(first, last)| last.1 - first.0);
+        let mut out = Content { block: spread.max(length), rise: Some(0.0), ..Content::default() };
         let lines = Axes::new(across, down);
         let widths: Vec<_> = grid.items.iter().map(|item| Some(lines.inline.span(&item.area.inline).1)).collect();
         let heights: Vec<_> = grid.items.iter().map(|item| Some(lines.block.span(&item.area.block).1)).collect();
@@ -603,6 +649,12 @@ impl<'a> Work<'a> {
         self.share_baselines(&mut grid, false, &heights, &widths);
         self.place_grid(id, &grid, &lines, inner, height, &mut out);
         out
+    }
+
+    /// Whether rows repeat to fill the height. How often is only known with the height.
+    pub fn has_filled_rows(&self, id: BoxId) -> bool {
+        let is_open = |row: &TrackItem| matches!(row, TrackItem::Repeat(Times::Fill | Times::Fit, _));
+        self.boxes.boxes[id].kind == Kind::Grid && self.style(id).flex.grid_template_rows.items.iter().any(is_open)
     }
 
     fn rows_room(&self, style: &Computed, inner: &Inner) -> Room {
@@ -647,7 +699,11 @@ impl<'a> Work<'a> {
             _ => (Some(room.limits.1.max(room.limits.0)).filter(|most| most.is_finite()), room.limits.0),
         };
         let areas = &f.grid_template_areas;
-        let (across, down) = (widths.unwrap_or(room(columns)), room(rows));
+        // A height that a column of a flexbox gives is none that rows repeat to fill, as long as percentages are of nothing known.
+        // Only a least height of its own still counts, and not the one that was given.
+        let own = if let Size::Length(Length::Px(least)) = asked(style).block[1] { snap(*least as f64) } else if is_of_area(asked(style).block[1]) && *asked(style).block[1] != Size::Auto { rows.limits.0 } else { 0.0 };
+        let loose = Room { available: Available::Max, limits: (rows.limits.0.min(own), rows.limits.1), ..*rows };
+        let (across, down) = (widths.unwrap_or(room(columns)), room(if rows.basis.is_none() && !self.has_ratio(id) { &loose } else { rows }));
         let lines = Axes::new(
             Lines::of(
                 &f.grid_template_columns,
@@ -678,6 +734,16 @@ impl<'a> Work<'a> {
         let mut grid = Grid { style, flow, lines, before, tracks: Axes::default(), items: Vec::new() };
         grid.items = children.into_iter().zip(places).map(|(id, place)| self.grid_item(id, &grid, place)).collect();
         grid.tracks = Axes::new(grid.tracks_of(true, columns.basis), grid.tracks_of(false, rows.basis));
+        for item in &mut grid.items {
+            // Lines that run across fill a row whose height is given, and the ratio makes the width.
+            let sizes = super::sizes::asked(self.style(item.id)).turned(true).block;
+            let has_word = sizes[1..].iter().any(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+            let is_open = *sizes[0] == Size::Auto && !has_word && item.align.inline.word != AlignWord::Stretch;
+            let is_firm = || firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_some();
+            if item.is_across && is_open && item.stretch.inline && item.fills.block && self.has_ratio(item.id) && is_firm() {
+                item.stretch = Axes::new(false, true);
+            }
+        }
         grid
     }
 
@@ -698,26 +764,32 @@ impl<'a> Work<'a> {
             fills(align.inline) && !auto.inline_start && !auto.inline_end,
             fills(align.block) && !auto.block_start && !auto.block_end,
         );
+        let moved = |range: Range<i32>, by: i32| (range.start + by) as usize..(range.end + by) as usize;
         let fills = stretch;
         let sizes = asked(style).turned(is_across);
         match sizes.inline[0] {
             Size::MinContent | Size::MaxContent | Size::FitContent => stretch.inline = false,
-            Size::Length(_) | Size::Stretch if self.has_ratio(id) && !is_told(align.block) => stretch.block = false,
             _ => {}
         }
-        // With a ratio one side settles the other, unless both are told to stretch.
-        if self.has_ratio(id)
+        let is_wide = is_told(align.inline) && stretch.inline && *sizes.inline[0] == Size::Auto && *sizes.block[0] != Size::Auto;
+        if is_wide && self.has_ratio(id) {
+            // The word counts more than a height that is given.
+            stretch.block = true;
+        } else if self.has_ratio(id)
+            // With a ratio one side settles the other, unless both are told to stretch.
             && stretch.inline
             && stretch.block
             && !(is_told(align.inline) && is_told(align.block) && *sizes.block[0] == Size::Auto)
         {
-            if is_told(align.block) && *sizes.block[0] == Size::Auto {
+            // A least or a most width by content is that which the height of the area makes with the ratio.
+            let has_word = sizes.inline[1..].iter().any(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+            let is_open = *sizes.block[0] == Size::Auto;
+            if (is_told(align.block) || *sizes.inline[0] != Size::Auto) && is_open {
                 stretch.inline = false
-            } else {
+            } else if !(has_word && is_open && *sizes.block[2] == Size::None) {
                 stretch.block = false
             }
         }
-        let moved = |range: Range<i32>, by: i32| (range.start + by) as usize..(range.end + by) as usize;
         Item {
             id,
             own,
@@ -728,6 +800,7 @@ impl<'a> Work<'a> {
             stretch,
             fills,
             shim: Axes::default(),
+            measured: 0.0,
             is_at_end: Axes::default(),
         }
     }
@@ -745,7 +818,8 @@ impl<'a> Work<'a> {
             if known != heights {
                 across = self.size_tracks(grid, true, columns, &known);
                 let again = grid.areas(true, &across, columns);
-                if again != widths {
+                let differs = |item: usize| grid.items[item].is_across && known[item] != heights[item];
+                if again != widths || (0..grid.items.len()).any(differs) && rows.limits.1 < length {
                     // By now the height is settled.
                     let height = length.min(rows.limits.1).max(rows.limits.0);
                     let available =
@@ -771,6 +845,7 @@ impl<'a> Work<'a> {
         Space {
             available: room,
             stretch: item.stretch,
+            is_by_ratio: self.has_ratio(item.id) && item.align.block.word != AlignWord::Stretch,
             basis: Axes::new(known(room.inline), known(room.block)),
             ..Space::unknown(grid.flow.mode)
         }
@@ -781,6 +856,9 @@ impl<'a> Work<'a> {
     fn asked_in(&mut self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>, is_widest: bool) -> f32 {
         // Lines that run across have the most height there can be.
         let has_view = item.is_across && is_inline && !self.has_ratio(item.id);
+        // How often rows repeat hangs on the columns only if those have a length, and not if they go by their content.
+        let is_filled = item.is_across && !is_inline && *asked(self.style(item.id)).block[0] == Size::Auto && self.has_filled_rows(item.id);
+        let other = if is_filled { firm_length(&grid.tracks.inline[item.area.inline.clone()], 0.0) } else { other };
         let other = other.or_else(|| has_view.then(|| self.view_across(grid.flow)));
         // Lines that run across and share a baseline with the row take no more height than they must.
         let is_least = !is_inline && matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
@@ -793,10 +871,18 @@ impl<'a> Work<'a> {
         if is_own_inline {
             // The width is what is asked for, so with a ratio the height settles it.
             space.stretch = Axes::new(false, if is_inline { item.fills.block } else { item.fills.inline });
+            space.is_by_ratio = false;
         }
         let frame = self.frame(item.id, &space);
         let shim = if is_inline { item.shim.inline } else { item.shim.block }.unwrap_or(0.0);
-        shim + if is_own_inline {
+        // The room was found with the least width, and in Chromium the baseline of another width moves the item but not its neighbours.
+        let moved = if is_inline && item.shim.inline.is_some() {
+            let layout = self.lay(item.id, &space);
+            item.measured - self.baseline_in(grid, item, true, &layout, &space).1
+        } else {
+            0.0
+        };
+        moved + shim + if is_own_inline {
             self.inline_size(item.id, &space, &frame) + frame.margin.inline()
         } else {
             let fills = item.fills.turned(item.is_across);
@@ -843,10 +929,11 @@ impl<'a> Work<'a> {
             if !is_own_inline && matches!(least, Size::MinContent | Size::MaxContent | Size::FitContent) {
                 return nothing;
             }
-            let least = least.clone();
+            // The room is not known yet, and then it is as narrow as it can be.
+            let least = if is_own_inline && *least == Size::FitContent { Size::MinContent } else { least.clone() };
             return self
                 .resolved(item.id, &space, &frame, &least, is_own_inline)
-                .map_or(nothing, |least| least.max(edge) + margin + shim);
+                .map_or(nothing, |least| least.max(edge) + margin + if is_inline { 0.0 } else { shim });
         }
         let scrolled = self.boxes.boxes[item.id].scrolled.turned(item.is_across);
         let is_scrolled = scrolls(style) && if is_inline { scrolled.inline } else { scrolled.block };
@@ -954,6 +1041,16 @@ impl<'a> Work<'a> {
     /// Tracks that take shares of what is left.
     fn size_shares(&mut self, grid: &Grid, is_inline: bool, room: &Room, others: &[Option<f32>], tracks: &mut [Track]) {
         let gap = room.gap;
+        // Tracks that count as one share what they have, and what is cut off one of them does not make 1fr larger.
+        let mut sums = vec![(0.0, 0.0); tracks.len()];
+        for track in tracks.iter() {
+            let (size, count) = &mut sums[track.set];
+            (*size, *count) = (*size + track.size as f64, *count + 1.0);
+        }
+        let whole: Vec<f64> = tracks.iter().map(|track| sums[track.set].0 / sums[track.set].1).collect();
+        for (track, size) in tracks.iter_mut().zip(&whole).filter(|(track, _)| track.share().is_some()) {
+            track.size = floor(*size);
+        }
         let set = |tracks: &mut [Track], one: f64| {
             let sizes = by_weight(one, tracks.iter().map(|track| track.share().unwrap_or(0.0) as f64));
             for (track, size) in tracks.iter_mut().zip(sizes) {
@@ -966,7 +1063,7 @@ impl<'a> Work<'a> {
             Available::Length(length) => set(tracks, share_in(tracks, gap, length)),
             Available::Min => {}
             Available::Max => {
-                let own = tracks.iter().filter_map(|track| Some(track.size as f64 / track.share()?.max(1.0) as f64));
+                let own = tracks.iter().zip(&whole).filter_map(|(track, size)| Some(size / track.share()?.max(1.0) as f64));
                 let mut one = own.fold(0.0, f64::max);
                 for (item, other) in grid.items.iter().zip(others) {
                     let range = if is_inline { item.area.inline.clone() } else { item.area.block.clone() };
@@ -1076,7 +1173,13 @@ impl<'a> Work<'a> {
     }
 
     /// Finds the room that items leave so that their baselines meet. The first sizes are those of their areas along this axis, if they are known.
-    fn share_baselines(&mut self, grid: &mut Grid, is_inline: bool, owns: &[Option<f32>], others: &[Option<f32>]) {
+    fn share_baselines(
+        &mut self,
+        grid: &mut Grid,
+        is_inline: bool,
+        owns: &[Option<f32>],
+        others: &[Option<f32>],
+    ) {
         let is_baseline = |align: Align| matches!(align.word, AlignWord::Baseline | AlignWord::LastBaseline);
         let mut found = Vec::new();
         let mut shared: HashMap<(usize, bool), Baselines> = HashMap::new();
@@ -1088,18 +1191,24 @@ impl<'a> Work<'a> {
             };
             let sizes = asked(self.style(item.id)).turned(item.is_across);
             let sizes = if is_inline { sizes.inline } else { sizes.block };
-            // An item that is a part of tracks that go by their content cannot tell them their size, so it stands at the side.
+            // An item that is a part of tracks that go by their content cannot tell them where its edge is, so it stands at the side. What has a
+            // baseline of its own can.
             let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent);
             let tracks = if is_inline { &grid.tracks.inline } else { &grid.tracks.block };
             let is_firm = firm_length(&tracks[area.clone()], 0.0).is_some();
-            if !is_baseline(align) || auto || !is_firm && sizes.into_iter().any(is_part) {
+            if !is_baseline(align) || auto {
                 continue;
             }
-            let own = if item.is_across && !is_inline { Available::Min } else { Available::Max };
+            let hangs = !is_firm && sizes.into_iter().any(is_part);
+            let own = if item.is_across || is_inline { Available::Min } else { Available::Max };
             let own = owns[at].map_or(own, Available::Length);
             let other = others[at].map_or(Available::Max, Available::Length);
             let space = self.space_in_area(grid, item, Axes::new(own, other).turned(!is_inline));
             let layout = self.lay(item.id, &space);
+            let is_last = align.word == AlignWord::LastBaseline;
+            if hangs && (is_inline != item.is_across || layout.baselines[is_last as usize].is_none()) {
+                continue;
+            }
             let (is_at_end, before, size) = self.baseline_in(grid, item, is_inline, &layout, &space);
             let key = (if is_at_end { area.end - 1 } else { area.start }, is_at_end);
             shared.entry(key).or_default().add(is_at_end, before, size - before);
@@ -1112,7 +1221,7 @@ impl<'a> Work<'a> {
             let shim = Some(shared[&key].before(key.1) - before);
             let item = &mut grid.items[at];
             if is_inline {
-                (item.shim.inline, item.is_at_end.inline) = (shim, key.1);
+                (item.shim.inline, item.is_at_end.inline, item.measured) = (shim, key.1, before);
             } else {
                 (item.shim.block, item.is_at_end.block) = (shim, key.1);
             }
@@ -1138,7 +1247,7 @@ impl<'a> Work<'a> {
         } else {
             (margin.block_start, margin.block_end, size.block)
         };
-        (is_at_end, before + if is_at_end { end } else { start }, start + size + end)
+        (is_at_end, before + if is_at_end != item.is_turned(grid, is_inline) { end } else { start }, start + size + end)
     }
 
     /// Lays every item out in its area, and hands on the absolute children.
@@ -1166,6 +1275,26 @@ impl<'a> Work<'a> {
                 // Chromium does not lay an item out again if its rows are as it asked and nothing in it is a part of its height.
                 let known = Axes::new(Available::Length(width), Available::Max);
                 let measured = self.lay(item.id, &self.space_in_area(grid, item, known));
+                let frame = self.frame(item.id, &space);
+                // It says how high the box is by the content that it has measured.
+                let settled = self.block_size(item.id, &space, &frame, Some(layout.size.inline), Some(measured.natural));
+                let is_same = measured.size == layout.size
+                    || !matches!(boxes.boxes[item.id].kind, Kind::Flex | Kind::Grid)
+                        && measured.size.inline == layout.size.inline
+                        && settled == Some(measured.size.block);
+                let hangs = measured.hangs || item.stretch.block && self.has_filled_rows(item.id);
+                // The room that the lines of a grid stand in is what it was told to fill, also if a most height by its content takes that back.
+                let told = self.block_size(item.id, &space, &frame, Some(layout.size.inline), None);
+                let is_word = matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
+                let is_cut = boxes.boxes[item.id].kind == Kind::Grid && is_word && told != Some(measured.size.block);
+                if !hangs && !is_cut && is_same {
+                    layout = measured;
+                }
+            }
+            if item.is_across && !self.has_filled_rows(item.id) {
+                // What fills the room down its lines had none when it was measured.
+                let known = Axes::new(Available::Max, Available::Length(height));
+                let measured = self.lay(item.id, &self.space_in_area(grid, item, known));
                 if !measured.hangs && measured.size == layout.size {
                     layout = measured;
                 }
@@ -1174,16 +1303,25 @@ impl<'a> Work<'a> {
             // Auto margins move the item, and Chromium reports them as 0.
             let margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
             let free = Axes::new(width - size.inline - margin.inline(), height - size.block - margin.block());
-            let across = margin.inline_start + self.move_in(grid, item, true, free.inline);
-            let down = margin.block_start + self.move_in(grid, item, false, free.block);
+            let before = if item.shim.inline.is_some() && item.is_turned(grid, true) { margin.inline_end } else { margin.inline_start };
+            let across = before + self.move_in(grid, item, true, free.inline);
+            let before = if item.shim.block.is_some() && item.is_turned(grid, false) { margin.block_end } else { margin.block_start };
+            let down = before + self.move_in(grid, item, false, free.block);
             let place = inner.origin.plus(Axes::new(left + across, top + down));
             let moved = moved(self.style(item.id), grid.flow, Axes::new(Some(width), Some(height)));
             let offset = place.plus(moved);
             for (n, first) in firsts.iter_mut().enumerate() {
                 let is_last = n == 1;
-                let line = layout.baselines[n].filter(|_| !item.is_across);
+                // An item that shares its first baseline has only that one for the lines around the grid, and the same with its last.
+                let word = if item.auto.block_start || item.auto.block_end { AlignWord::Start } else { item.align.block.word };
+                let own = match word {
+                    AlignWord::Baseline => 0,
+                    AlignWord::LastBaseline => 1,
+                    _ => n,
+                };
+                let line = layout.baselines[own].filter(|_| !item.is_across);
                 let line = place.block + line.unwrap_or(align::edge_line(grid.style, grid.flow.mode, size.block));
-                let is_on_line = matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
+                let is_on_line = matches!(word, AlignWord::Baseline | AlignWord::LastBaseline);
                 let (rows, columns) = (lines.block.tracks.len(), lines.inline.tracks.len());
                 let key = if is_last {
                     (rows - item.area.block.end, !is_on_line, columns - item.area.inline.end)
@@ -1207,6 +1345,10 @@ impl<'a> Work<'a> {
         for waiting in out.waiting.iter_mut().filter(|waiting| waiting.area.is_none()) {
             waiting.area = self.area_of(id, waiting.id, grid, lines, inner);
         }
+        // A limit by content holds also for the area in which an absolute child stands.
+        let [_, least, most] = asked(grid.style).block.map(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+        let height = if most { height.min(out.block) } else { height };
+        let height = if least { height.max(out.block) } else { height };
         for &child in boxes.boxes[id].children.iter().filter(|id| is_away(self.style(**id))) {
             let item = self.grid_item(child, grid, Axes::new(0..1, 0..1));
             // It stands as if it were the only item of a grid with one area.
@@ -1215,7 +1357,7 @@ impl<'a> Work<'a> {
             let edge = Axes::new(edge_of(item.align.inline, true), edge_of(item.align.block, false));
             let area = self.area_of(id, child, grid, lines, inner);
             let at = Axes::new(edge.inline.along(inner.inline), edge.block.along(height));
-            out.waiting.push(Waiting { id: child, offset: at.plus(inner.origin), edge, area });
+            out.waiting.push(Waiting { id: child, offset: at.plus(inner.origin), edge, area, is_in_column: false });
         }
     }
 
@@ -1249,8 +1391,13 @@ impl<'a> Work<'a> {
             [false, true] => return 0.0,
             _ => {}
         }
+        // Without a baseline of their own they stand at the side. Down the page Chromium takes the wrong one where the text runs from the right.
+        let is_turned = is_inline && !item.is_across && grid.flow.is_vertical() && grid.flow.is_rtl;
         match (align.word, shim) {
-            (AlignWord::LastBaseline, None) if !item.is_across => free.max(0.0),
+            (AlignWord::Baseline, None) if is_turned => free.max(0.0),
+            (AlignWord::LastBaseline, None) if is_turned => 0.0,
+            // Lines that run across have their last one at the end of their own way down.
+            (AlignWord::LastBaseline, None) if !item.is_across || is_inline && item.own.far().block == grid.flow.far().inline => free.max(0.0),
             (AlignWord::LastBaseline, None) => 0.0,
             (AlignWord::Baseline | AlignWord::LastBaseline, Some(shim)) => {
                 if is_at_end {
@@ -1267,16 +1414,16 @@ impl<'a> Work<'a> {
 
 impl Grid<'_> {
     /// Puts the tracks where the content is aligned to in this much room.
-    fn line(&self, is_inline: bool, tracks: &[Track], gap: f32, room: f32) -> Line {
+    fn line(&self, is_inline: bool, tracks: &[Track], gap: f32, room: f32, is_twice: bool) -> Line {
         let f = &self.style.flex;
         let align = if is_inline { f.justify_content } else { f.align_content };
-        Line::of(tracks, gap, room, align, |word| edge(word, self.flow, self.flow, is_inline))
+        Line::of(tracks, gap, room, align, is_twice, |word| edge(word, self.flow, self.flow, is_inline))
     }
 
     /// The sizes of the areas of the items. What is shared out between the tracks counts, if the room is known.
     fn areas(&self, is_inline: bool, tracks: &[Track], room: &Room) -> Vec<Option<f32>> {
         let length = if let Available::Length(length) = room.available { length } else { 0.0 };
-        let line = self.line(is_inline, tracks, room.gap, length);
+        let line = self.line(is_inline, tracks, room.gap, length, false);
         let area = |item: &Item| if is_inline { item.area.inline.clone() } else { item.area.block.clone() };
         self.items.iter().map(|item| Some(line.span(&area(item)).1)).collect()
     }
@@ -1296,7 +1443,16 @@ impl Grid<'_> {
         }
         let is_gone =
             |at: i32| at >= before && lines.fitted.contains(&((at - before) as usize)) && !is_used[at as usize];
-        (0..end).map(|at| Track::of(lines.track(at - before), basis, is_gone(at))).collect()
+        let mut is_edge = vec![false; end as usize + 1];
+        areas().for_each(|area| (is_edge[area.start], is_edge[area.end]) = (true, true));
+        let (mut part, mut firsts) = (0, HashMap::new());
+        let track = |at: i32| {
+            let asked = lines.track(at - before);
+            part += is_edge[at as usize] as usize;
+            let set = *firsts.entry((asked as *const Asked, part)).or_insert(at as usize);
+            Track::of(asked, basis, is_gone(at), set)
+        };
+        (0..end).map(track).collect()
     }
 
     /// Where the area of an absolute child starts and ends. None is the edge of the padding.

@@ -1,4 +1,4 @@
-//! How large the pictures of a page are. Nothing is drawn here.
+//! The pictures of a page: which ones it shows, their files, and how large they are. Nothing is drawn here.
 
 use crate::load::{self, Page};
 use crate::mac;
@@ -10,6 +10,7 @@ use crate::style::properties::{Content, ContentPart, Display, Image};
 use crate::style::{Styles, Screen};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What something from outside says of its own size.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -46,7 +47,7 @@ impl Natural {
 #[derive(Default)]
 pub struct Pictures {
     /// By address. None is a picture that cannot be had.
-    files: HashMap<Rc<str>, Option<Natural>>,
+    files: HashMap<Rc<str>, Option<(Natural, Arc<Vec<u8>>)>>,
     /// The address that an element chose, and its density.
     chosen: HashMap<NodeId, (Rc<str>, f32)>,
 }
@@ -55,14 +56,27 @@ impl Pictures {
     /// The picture of an element. The outer None means that it names none.
     pub fn of(&self, node: NodeId) -> Option<Option<Natural>> {
         let (url, density) = self.chosen.get(&node)?;
-        Some(self.files.get(url).copied().flatten().map(|natural| natural.denser(*density)))
+        Some(self.natural(url).map(|natural| natural.denser(*density)))
+    }
+
+    pub fn natural(&self, url: &str) -> Option<Natural> {
+        self.files.get(url)?.as_ref().map(|(natural, _)| *natural)
+    }
+
+    pub fn bytes(&self, url: &str) -> Option<Arc<Vec<u8>>> {
+        self.files.get(url)?.as_ref().map(|(_, bytes)| bytes.clone())
+    }
+
+    /// The address of the picture of an element.
+    pub fn address(&self, node: NodeId) -> Option<&Rc<str>> {
+        self.chosen.get(&node).map(|(url, _)| url)
     }
 
     /// A picture in a style. None if there is none or it cannot be had.
     pub fn styled(&self, image: &Image) -> Option<Natural> {
         match image {
             Image::None => None,
-            Image::Url(url) => self.files.get(url).copied().flatten(),
+            Image::Url(url) => self.natural(url),
             Image::Gradient(_) | Image::Other(_) => Some(Natural::default()),
             Image::Set(set) => pick(set).and_then(|(image, density)| self.styled(image).map(|natural| natural.denser(density))),
         }
@@ -70,7 +84,7 @@ impl Pictures {
 }
 
 /// The least density that is enough for the screen, or else the most.
-fn pick(set: &[(Image, f32, Option<Rc<str>>)]) -> Option<(&Image, f32)> {
+pub fn pick(set: &[(Image, f32, Option<Rc<str>>)]) -> Option<(&Image, f32)> {
     let enough = set.iter().filter(|(_, density, _)| *density >= 1.0).min_by(|a, b| a.1.total_cmp(&b.1));
     enough.or_else(|| set.iter().max_by(|a, b| a.1.total_cmp(&b.1))).map(|(image, density, _)| (image, *density))
 }
@@ -83,21 +97,24 @@ fn address<'a>(image: &'a Image, out: &mut Vec<&'a Rc<str>>) {
     }
 }
 
-/// Loads every picture whose size the layout asks for. One that cannot be had becomes a warning of the page.
-pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32)) {
+/// Loads every picture whose size the layout asks for, and with grounds also those that are only painted. One that cannot be had becomes a warning of the page.
+pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32), with_grounds: bool) {
     let base = load::document_base(page);
     let screen = Screen::new(size);
     let mut wanted: Vec<Rc<str>> = Vec::new();
     let mut chosen = HashMap::new();
     for node in page.tree.descendants(DOCUMENT) {
         let Some(style) = styles.get(node).filter(|style| style.layout.display != Display::None) else { continue };
-        if let Some((address, density)) = source(&page.tree, node, &screen) {
+        if let Some((address, density, _)) = source(&page.tree, node, &screen) {
             // A picture without a valid address is missing too.
             let url: Rc<str> = url::parse(&address, Some(&base)).map_or(address, |url| url.to_string()).into();
             wanted.push(url.clone());
             chosen.insert(node, (url, density));
         }
         let mut found = Vec::new();
+        if with_grounds {
+            style.paint.background_image.iter().chain(&style.paint.mask_image).for_each(|image| address(image, &mut found));
+        }
         if super::layout::counters::is_list_item(style.layout.display) {
             address(&style.list.list_style_image, &mut found);
         }
@@ -108,6 +125,9 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32)) {
     }
     for style in styles.pseudo.values() {
         let mut found = Vec::new();
+        if with_grounds {
+            style.paint.background_image.iter().chain(&style.paint.mask_image).for_each(|image| address(image, &mut found));
+        }
         address(&style.list.list_style_image, &mut found);
         if let Content::Parts(parts, _) = &style.extra.content {
             parts.iter().for_each(|part| if let ContentPart::Image(image) = part { address(image, &mut found) });
@@ -121,7 +141,8 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32)) {
     let load = |text: &str| {
         let url: Url = url::parse(text, None).ok_or(format!("not a valid address: {text}"))?;
         let (url, _, bytes) = load::load_part(&url, from, root, deadline)?;
-        natural(&bytes).ok_or_else(|| format!("not a picture: {}", short(&url.to_string())))
+        let natural = natural(&bytes).ok_or_else(|| format!("not a picture: {}", short(&url.to_string())))?;
+        Ok::<_, String>((natural, Arc::new(bytes)))
     };
     // Two at a time.
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -152,11 +173,21 @@ pub fn short(url: &str) -> String {
     if url.len() > 200 { url.chars().take(100).chain("...".chars()).collect() } else { url.into() }
 }
 
-/// The address of the picture that an element shows, and its density.
-fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32)> {
+/// The element whose width and height count for a picture: https://html.spec.whatwg.org/multipage/images.html#dimension-attribute-source
+pub fn sized_by(tree: &Tree, node: NodeId, screen: impl FnOnce() -> Screen) -> NodeId {
+    let is = |node, name| tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name);
+    if !is(node, n::IMG) || !tree[node].parent.is_some_and(|parent| is(parent, n::PICTURE)) {
+        return node;
+    }
+    let source = source(tree, node, &screen()).map_or(node, |(_, _, source)| source);
+    if [n::WIDTH, n::HEIGHT].iter().any(|name| tree.attr(source, *name).is_some()) { source } else { node }
+}
+
+/// The address of the picture that an element shows, its density, and the element that names it.
+fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32, NodeId)> {
     let element = tree.element(node).filter(|e| e.ns == Ns::Html)?;
     let get = |node, name| tree.attr(node, name).filter(|text: &&str| !text.trim().is_empty());
-    let plain = |name| get(node, name).map(|address| (address.trim().to_string(), 1.0));
+    let plain = |name| get(node, name).map(|address| (address.trim().to_string(), 1.0, node));
     match element.name {
         n::IMG => {
             let parent = tree[node].parent.filter(|parent| tree.element(*parent).is_some_and(|e| e.name == n::PICTURE));
@@ -170,11 +201,11 @@ fn source(tree: &Tree, node: NodeId, screen: &Screen) -> Option<(String, f32)> {
                     continue;
                 }
                 let set = candidates(get(source, n::SRCSET).unwrap_or(""), get(source, n::SIZES), None, screen);
-                if let Some(best) = best(set) {
-                    return Some(best);
+                if let Some((address, density)) = best(set) {
+                    return Some((address, density, source));
                 }
             }
-            best(candidates(get(node, n::SRCSET).unwrap_or(""), get(node, n::SIZES), get(node, n::SRC), screen))
+            best(candidates(get(node, n::SRCSET).unwrap_or(""), get(node, n::SIZES), get(node, n::SRC), screen)).map(|(address, density)| (address, density, node))
         }
         n::INPUT if get(node, n::TYPE).is_some_and(|kind| kind.eq_ignore_ascii_case("image")) => plain(n::SRC),
         n::VIDEO => plain(n::POSTER),

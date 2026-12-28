@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 type Ref = *const c_void;
 type CFString = Ref;
@@ -55,6 +56,7 @@ unsafe extern "C" {
     fn CFAttributedStringCreate(allocator: Ref, string: CFString, attributes: Ref) -> Ref;
     fn CFArrayCreate(allocator: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
     static kCFTypeArrayCallBacks: c_void;
+    static kCFBooleanTrue: Ref;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
 }
@@ -104,6 +106,12 @@ unsafe extern "C" {
     fn CTRunGetAdvances(run: Ref, range: CFRange, advances: *mut [f64; 2]);
     fn CTRunGetStringIndices(run: Ref, range: CFRange, indices: *mut isize);
     fn CTRunGetAttributes(run: Ref) -> Ref;
+    fn CTRunGetPositions(run: Ref, range: CFRange, positions: *mut [f64; 2]);
+    fn CTFontGetSymbolicTraits(font: Ref) -> u32;
+    fn CTFontGetUnderlinePosition(font: Ref) -> f64;
+    fn CTFontGetSize(font: Ref) -> f64;
+    fn CTFontGetUnderlineThickness(font: Ref) -> f64;
+    fn CTFontDrawGlyphs(font: Ref, glyphs: *const u16, places: *const [f64; 2], count: usize, context: Ref);
     static kCTFontAttributeName: CFString;
     static kCTLigatureAttributeName: CFString;
     static kCTKernAttributeName: CFString;
@@ -124,6 +132,17 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGFontGetGlyphAdvances(font: Ref, glyphs: *const u16, count: usize, advances: *mut i32) -> bool;
     fn CGFontGetUnitsPerEm(font: Ref) -> i32;
+    static kCGColorSpaceSRGB: CFString;
+    fn CGColorSpaceCreateWithName(name: CFString) -> Ref;
+    fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits: usize, row: usize, space: Ref, info: u32) -> Ref;
+    fn CGContextConcatCTM(context: Ref, matrix: CGAffineTransform);
+    fn CGContextSetTextDrawingMode(context: Ref, mode: i32);
+    fn CGContextSetLineWidth(context: Ref, width: f64);
+    fn CGContextSetLineJoin(context: Ref, join: i32);
+    fn CGContextSetInterpolationQuality(context: Ref, quality: i32);
+    fn CGContextDrawImage(context: Ref, rect: CGRect, image: Ref);
+    fn CGImageGetWidth(image: Ref) -> usize;
+    fn CGImageGetHeight(image: Ref) -> usize;
 }
 
 #[link(name = "ImageIO", kind = "framework")]
@@ -133,6 +152,10 @@ unsafe extern "C" {
     static kCGImagePropertyOrientation: CFString;
     fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
     fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+    static kCGImageSourceCreateThumbnailFromImageAlways: CFString;
+    static kCGImageSourceCreateThumbnailWithTransform: CFString;
+    static kCGImageSourceThumbnailMaxPixelSize: CFString;
+    fn CGImageSourceCreateThumbnailAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
 }
 
 /// Owns one reference and gives it back at the end.
@@ -248,7 +271,12 @@ pub fn members(name: &str) -> Vec<Member> {
             let (weight, width, slant) = (read(kCTFontWeightTrait), read(kCTFontWidthTrait), read(kCTFontSlantTrait));
             // Chromium goes by the number in the font itself, and a few fonts say there something else than to Core Text.
             let mut member = Member { descriptor, weight: 0.0, width, slant };
-            let said = Font::of(&member, 16.0).and_then(|font| font.table(b"OS/2")).and_then(|os2| {
+            let font = Font::of(&member, 16.0);
+            // A script font slants by nature, and Chromium leans it further for italics unless the font calls itself italic.
+            if font.as_ref().is_some_and(|font| CTFontGetSymbolicTraits(font.0.0) & 1 == 0) {
+                member.slant = 0.0;
+            }
+            let said = font.and_then(|font| font.table(b"OS/2")).and_then(|os2| {
                 let weight = u16::from_be_bytes([*os2.get(4)?, *os2.get(5)?]) as f64;
                 (1.0..=1000.0).contains(&weight).then_some(weight)
             });
@@ -294,11 +322,29 @@ pub struct Face {
     pub x_width: f64,
 }
 
+/// Six numbers in a struct, because C takes no array by value.
+#[repr(C)]
+struct CGAffineTransform([f64; 6]);
+
 /// What stands beside each other in one font.
 pub struct Run {
     pub font: Font,
     /// The place of the first UTF-16 unit in the text, how wide the glyph is here, and how wide it is alone.
     pub glyphs: Vec<(usize, f64, f64)>,
+    /// The number of each glyph in the font, and how far it is drawn from its place on the line, to the right and up.
+    pub drawn: Vec<(u16, [f64; 2])>,
+}
+
+/// A glyph as pixels. The place of its top left corner counts from the point where the pen stands, downwards.
+pub struct Stamp {
+    pub left: i32,
+    pub top: i32,
+    pub width: usize,
+    pub height: usize,
+    /// How much of each pixel is covered.
+    pub cover: Vec<u8>,
+    /// Its own colours, for an emoji, multiplied by their alpha.
+    pub colors: Option<Vec<[u8; 4]>>,
 }
 
 impl Font {
@@ -375,7 +421,8 @@ impl Font {
         self.table(b"kern").is_some() && self.table(b"GPOS").is_none()
     }
 
-    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system.
+    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system. Chromium passes over
+    /// the table in a font with Apple's own rules for glyphs, morx, as measured in Apple Chancery, Hoefler Text and Skia.
     pub fn tracking(&self, size: f64) -> f64 {
         let read = || {
             let (table, head) = (self.table(b"trak")?, self.table(b"head")?);
@@ -394,7 +441,16 @@ impl Font {
             let share = if high > low { ((size - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
             Some((from + (to - from) * share) / em * size)
         };
-        if self.name().starts_with('.') { 0.0 } else { read().unwrap_or(0.0) }
+        if self.name().starts_with('.') || self.table(b"morx").is_some() { 0.0 } else { read().unwrap_or(0.0) }
+    }
+
+    /// What the font itself says is above and below its baseline and between two lines, as shares of its size. Core Text says for the
+    /// stand-ins of the system font what that font has.
+    pub fn heights(&self) -> Option<[f64; 3]> {
+        let (table, head) = (self.table(b"hhea")?, self.table(b"head")?);
+        let em = u16::from_be_bytes([*head.get(18)?, *head.get(19)?]) as f64;
+        let word = |at: usize| Some(i16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]) as f64 / em);
+        Some([word(4)?, -word(6)?, word(8)?])
     }
 
     /// The name that no other font has.
@@ -467,13 +523,133 @@ impl Font {
                 CTRunGetStringIndices(run, all(), indices.as_mut_ptr());
                 let font = own(CFRetain(CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName)));
                 let font = font.map_or(self.clone(), |font| Font(Rc::new(font)));
+                let mut positions = vec![[0.0; 2]; count];
                 CTRunGetGlyphs(run, all(), glyphs.as_mut_ptr());
+                CTRunGetPositions(run, all(), positions.as_mut_ptr());
                 CTFontGetAdvancesForGlyphs(font.0.0, 0, glyphs.as_ptr(), alone.as_mut_ptr(), count as isize);
+                let mut pen = positions.first().map_or(0.0, |first| first[0]);
+                let drawn = (0..count).map(|i| {
+                    let off = [positions[i][0] - pen, positions[i][1]];
+                    pen += advances[i][0];
+                    (glyphs[i], off)
+                });
+                let drawn = drawn.collect();
                 let glyphs = (0..count).map(|i| (indices[i] as usize, advances[i][0], alone[i][0])).collect();
-                Run { font, glyphs }
+                Run { font, glyphs, drawn }
             };
             (0..CFArrayGetCount(runs)).map(run).collect()
         }
+    }
+}
+
+/// What a glyph is drawn with besides its font.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Pen {
+    /// What becomes of a step to the right and of one downwards.
+    pub right: [f64; 2],
+    pub down: [f64; 2],
+    /// How far right and below the corner of a pixel the pen stands.
+    pub at: [f64; 2],
+    /// How much thicker it is drawn, in pixels of the page, for a bold font that is not there.
+    pub thicker: f64,
+}
+
+impl Font {
+    /// Tells one font from another as long as both are alive.
+    pub fn key(&self) -> usize {
+        self.0.0 as usize
+    }
+
+    /// How far a glyph moves the pen.
+    pub fn advance(&self, glyph: u16) -> f64 {
+        let mut advance = [[0.0; 2]];
+        // SAFETY: the font is alive, and both buffers hold the one glyph that is asked for.
+        unsafe { CTFontGetAdvancesForGlyphs(self.0.0, 0, &glyph, advance.as_mut_ptr(), 1) };
+        advance[0][0]
+    }
+
+    pub fn size(&self) -> f64 {
+        unsafe { CTFontGetSize(self.0.0) }
+    }
+
+    /// How far the middle of an underline is below the baseline, and how thick it is, as the font wants it.
+    pub fn underline(&self) -> (f64, f64) {
+        // SAFETY: the font is alive.
+        unsafe { (-CTFontGetUnderlinePosition(self.0.0), CTFontGetUnderlineThickness(self.0.0)) }
+    }
+
+    /// None if nothing of the glyph can be seen, or if it is larger than any page needs.
+    pub fn stamp(&self, glyph: u16, pen: &Pen) -> Option<Stamp> {
+        const COLORED: u32 = 1 << 13;
+        const MOST: f64 = 4000.0;
+        // SAFETY: the font is alive, the buffers are as long as their counts, and the bitmap outlives the context that draws in it.
+        unsafe {
+            let mut bounds = CGRect::default();
+            CTFontGetBoundingRectsForGlyphs(self.0.0, 0, &glyph, &mut bounds, 1);
+            let CGRect([x, y, width, height]) = bounds;
+            if width <= 0.0 || height <= 0.0 {
+                return None;
+            }
+            let more = pen.thicker + 0.5;
+            let (xs, ys) = ([x - more, x + width + more], [-y - height - more, more - y]);
+            let corner = |i: usize| (xs[i % 2] * pen.right[0] + ys[i / 2] * pen.down[0], xs[i % 2] * pen.right[1] + ys[i / 2] * pen.down[1]);
+            let least = |axis: fn((f64, f64)) -> f64, at: f64| (0..4).map(|i| axis(corner(i)) + at).fold(f64::MAX, f64::min).floor() - 1.0;
+            let most = |axis: fn((f64, f64)) -> f64, at: f64| (0..4).map(|i| axis(corner(i)) + at).fold(f64::MIN, f64::max).ceil() + 1.0;
+            let (left, right) = (least(|p| p.0, pen.at[0]), most(|p| p.0, pen.at[0]));
+            let (top, bottom) = (least(|p| p.1, pen.at[1]), most(|p| p.1, pen.at[1]));
+            if !(right - left <= MOST && bottom - top <= MOST) {
+                return None;
+            }
+            let (wide, high) = ((right - left) as usize, (bottom - top) as usize);
+            let is_colored = CTFontGetSymbolicTraits(self.0.0) & COLORED != 0;
+            let mut out = Stamp { left: left as i32, top: top as i32, width: wide, height: high, cover: Vec::new(), colors: None };
+            let context = if is_colored {
+                let colors = out.colors.insert(vec![[0; 4]; wide * high]);
+                let space = own(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+                own(CGBitmapContextCreate(colors.as_mut_ptr().cast(), wide, high, 8, wide * 4, space.0, 1))?
+            } else {
+                out.cover = vec![0; wide * high];
+                own(CGBitmapContextCreate(out.cover.as_mut_ptr().cast(), wide, high, 8, wide, null(), 7))?
+            };
+            // Its axis points up, and that of the page down.
+            let (up, across) = (bottom - pen.at[1], pen.at[0] - left);
+            CGContextConcatCTM(context.0, CGAffineTransform([pen.right[0], -pen.right[1], -pen.down[0], pen.down[1], across, up]));
+            if pen.thicker > 0.0 {
+                CGContextSetTextDrawingMode(context.0, 2);
+                CGContextSetLineWidth(context.0, pen.thicker);
+                CGContextSetLineJoin(context.0, 1);
+            }
+            CTFontDrawGlyphs(self.0.0, &glyph, &[0.0; 2], 1, context.0);
+            drop(context);
+            Some(out)
+        }
+    }
+}
+
+/// The first picture in a file as pixels in sRGB, multiplied by their alpha, turned as its camera says. One that is larger than the most
+/// pixels comes smaller.
+pub fn picture(bytes: &[u8], most: f64) -> Option<(usize, usize, Vec<[u8; 4]>)> {
+    let (width, height) = picture_size(bytes)?;
+    let largest = width.max(height) * (most / (width * height)).sqrt().min(1.0);
+    // SAFETY: each object is ours until the end of the function, and the bitmap is as large as the context is told and outlives it.
+    unsafe {
+        let data = own(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
+        let source = own(CGImageSourceCreateWithData(data.0, null()))?;
+        let size = number(largest.floor().max(1.0))?;
+        let options = dictionary(&[
+            (kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue),
+            (kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue),
+            (kCGImageSourceThumbnailMaxPixelSize, size.0),
+        ])?;
+        let image = own(CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.0))?;
+        let (wide, high) = (CGImageGetWidth(image.0), CGImageGetHeight(image.0));
+        let mut out = vec![[0; 4]; wide * high];
+        let space = own(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+        let context = own(CGBitmapContextCreate(out.as_mut_ptr().cast(), wide, high, 8, wide * 4, space.0, 1))?;
+        CGContextSetInterpolationQuality(context.0, 1);
+        CGContextDrawImage(context.0, CGRect([0.0, 0.0, wide as f64, high as f64]), image.0);
+        drop(context);
+        Some((wide, high, out))
     }
 }
 
@@ -510,4 +686,98 @@ pub fn decode(bytes: &[u8], encoding: u32) -> Option<String> {
         units
     };
     Some(String::from_utf16_lossy(&units))
+}
+
+// The terminal and the signals.
+
+/// What a terminal does with its keys. The form is that of termios.h.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Keys {
+    flags: [u64; 4],
+    marks: [u8; 20],
+    speeds: [u64; 2],
+}
+
+#[repr(C)]
+struct Time {
+    seconds: i64,
+    micros: i32,
+}
+
+unsafe extern "C" {
+    fn tcgetattr(terminal: i32, keys: *mut Keys) -> i32;
+    fn tcsetattr(terminal: i32, when: i32, keys: *const Keys) -> i32;
+    fn cfmakeraw(keys: *mut Keys);
+    fn ioctl(file: i32, request: u64, ...) -> i32;
+    fn select(count: i32, read: *mut [u32; 32], write: *mut c_void, except: *mut c_void, time: *mut Time) -> i32;
+    fn signal(number: i32, handler: usize) -> usize;
+}
+
+/// The number of the signal that asks the program to end, or 0.
+pub static STOP: AtomicI32 = AtomicI32::new(0);
+/// The window has another size.
+pub static RESIZED: AtomicBool = AtomicBool::new(false);
+
+const SIGWINCH: i32 = 28;
+
+extern "C" fn on_signal(number: i32) {
+    if number == SIGWINCH {
+        RESIZED.store(true, Relaxed);
+        return;
+    }
+    STOP.store(number, Relaxed);
+    // SAFETY: signal may be called in a handler. The next one ends the program at once, should the terminal take nothing any more.
+    unsafe { signal(number, 0) };
+}
+
+/// SIGHUP, SIGINT and SIGTERM are only noted from now on, and so is a change of size.
+pub fn note_signals() {
+    for number in [1, 2, 15, SIGWINCH] {
+        // SAFETY: the handler only stores numbers.
+        unsafe { signal(number, on_signal as *const () as usize) };
+    }
+}
+
+/// Each key comes at once and unseen from now on. Returns how it was. Control-C still sends its signal, so that it also ends a page that loads.
+pub fn raw_keys(terminal: i32) -> Option<Keys> {
+    const ISIG: u64 = 0x80;
+    let mut old = Keys::default();
+    // SAFETY: both are as large as the calls want them.
+    unsafe {
+        if tcgetattr(terminal, &mut old) != 0 {
+            return None;
+        }
+        let mut new = old;
+        cfmakeraw(&mut new);
+        new.flags[3] |= ISIG;
+        // No key for quit or suspend: they would leave the screen as it is.
+        new.marks[9..12].fill(0xFF);
+        (tcsetattr(terminal, 0, &new) == 0).then_some(old)
+    }
+}
+
+pub fn set_keys(terminal: i32, keys: &Keys) {
+    // SAFETY: the keys were read from a terminal.
+    unsafe { tcsetattr(terminal, 0, keys) };
+}
+
+/// Rows, columns, and the width and the height in pixels, which are 0 where the terminal does not say.
+pub fn window(terminal: i32) -> [u16; 4] {
+    let mut size = [0u16; 4];
+    // SAFETY: TIOCGWINSZ fills four numbers.
+    unsafe { ioctl(terminal, 0x4008_7468, &raw mut size) };
+    size
+}
+
+/// Whether something can be read within this time. Not by poll, which on a Mac always says so of /dev/tty.
+pub fn is_ready(file: i32, millis: u64) -> bool {
+    let (mut set, at) = ([0u32; 32], file as usize);
+    if at >= 1024 {
+        return true;
+    }
+    set[at / 32] = 1 << (at % 32);
+    let mut time = Time { seconds: (millis / 1000) as i64, micros: (millis % 1000 * 1000) as i32 };
+    // SAFETY: the set has room for 1024 files, and the number is below that.
+    unsafe { select(file + 1, &mut set, std::ptr::null_mut(), std::ptr::null_mut(), &mut time) > 0 }
 }

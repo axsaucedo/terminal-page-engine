@@ -12,13 +12,20 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 20_000_000;
 const TIME: Duration = Duration::from_secs(10);
 /// For all files of one page together. A page with many dead links must still come up.
-const TIME_FOR_ALL: Duration = Duration::from_secs(30);
+pub const TIME_FOR_ALL: Duration = Duration::from_secs(30);
 const REDIRECTS: usize = 10;
+
+/// In the pane a page from this Mac loads nothing from the web.
+pub static IS_PANE: AtomicBool = AtomicBool::new(false);
+pub const LEFT_OUT: &str = "left out, because it is on the web";
+/// How the warning about an error page starts. The status follows.
+pub const ANSWERED: &str = "the server answered ";
 
 pub struct Page {
     pub tree: Tree,
@@ -70,7 +77,7 @@ pub fn open(name: &OsStr) -> Result<Page, String> {
     Err(format!("no such file: {text}{hint}"))
 }
 
-fn open_address(url: &Url) -> Result<Page, String> {
+pub fn open_address(url: &Url) -> Result<Page, String> {
     if url.scheme == "file" {
         let path = file_path(url)?;
         return open_file(&path, Some(url.clone())).unwrap_or_else(|| Err(format!("no such file: {}", path.display())));
@@ -83,7 +90,7 @@ fn open_address(url: &Url) -> Result<Page, String> {
     let guess = if essence(content_type).ends_with("json") { Encoding::Utf8 } else { Encoding::Windows1252 };
     let mut page = page(&answer.body, answer.url, charset(content_type), is_html, guess);
     if let Some(status) = answer.error {
-        page.warnings.push(format!("the server answered {status}: {name}"));
+        page.warnings.push(format!("{ANSWERED}{status}: {name}"));
     }
     Ok(page)
 }
@@ -182,8 +189,9 @@ fn web_address(text: &str) -> Option<String> {
 }
 
 /// A password never goes to the screen.
-fn without_user(address: &str) -> String {
-    let start = address.find("//").map_or(0, |at| at + 2);
+pub fn without_user(address: &str) -> String {
+    // Without slashes there is no user: the name in mailto belongs to the address.
+    let Some(start) = address.find("//").map(|at| at + 2) else { return address.to_string() };
     let end = address[start..].find(['/', '?', '#']).map_or(address.len(), |at| start + at);
     match address[start..end].rfind('@') {
         Some(at) => format!("{}{}", &address[..start], &address[start + at + 1..]),
@@ -430,6 +438,7 @@ pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), 
 /// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
 pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, deadline: Instant) -> Result<(Url, Option<String>, Vec<u8>), String> {
     match url.scheme.as_str() {
+        "http" | "https" if from.scheme == "file" && IS_PANE.load(Relaxed) => Err(format!("{LEFT_OUT}: {url}")),
         "http" | "https" => {
             let answer = get(url, deadline)?;
             match answer.error {

@@ -1,14 +1,17 @@
 //! What stands in the lines of a box as one row of characters: white space folded, letters transformed, each with its width and with the
 //! places where a line may end.
 
+use super::geometry::Flow;
 use super::tree::{BoxId, BoxTree, Kind, is_away, is_out_of_flow};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
-use crate::style::properties::{Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, WhiteSpaceCollapse, WordBreak};
+use crate::style::properties::{Auto, Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextAlign, TextTransform, TextWrapMode, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse, WordBreak};
+use crate::style::values::Length;
 use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
 use crate::text::font::{Fonts, Metrics};
-use crate::text::shape::{is_cut, shape};
+use crate::text::shape::{is_cut, script, shape};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
@@ -56,6 +59,8 @@ pub struct Content {
     pub isolated: Vec<(usize, usize, u8)>,
     /// Whether an inline box in it has all its edges on each of its lines.
     pub has_clone: bool,
+    /// Whether its lines start at the left without being moved. Only there Chromium keeps what the last letter has because of a space.
+    is_unmoved: bool,
 }
 
 /// Rounded up to 1/64 pixel. A sum of many widths may be a hair too large.
@@ -82,43 +87,63 @@ impl Content {
     pub fn measured(tree: &Tree, boxes: &BoxTree, id: BoxId, fonts: &Fonts) -> Content {
         let mut out = Content::of(tree, boxes, id);
         let mut owners = vec![id; out.text.len()];
-        let mut widths = Vec::with_capacity(out.text.len());
         let mut language = (None, None);
         let mut around = vec![id];
+        // Texts that are shaped as one: the first box of them, from where to where, and the language.
+        let mut runs: Vec<(BoxId, usize, usize, Option<&str>)> = Vec::new();
+        let mut is_beside = false;
+        // The innermost box around both sides of a place.
+        let (mut between, mut shared) = (id, vec![id; out.text.len()]);
         for item in &out.items {
             match item.part {
                 Part::Open => around.push(item.id),
-                Part::Close => _ = around.pop(),
+                Part::Close => {
+                    around.pop();
+                    if !around.contains(&between) {
+                        between = around.last().copied().unwrap_or(id);
+                    }
+                }
                 _ => {}
+            }
+            if item.from < item.to {
+                shared[item.from] = between;
+                between = around.last().copied().unwrap_or(id);
             }
             // What stands beside a box in the line is up to the element around it.
             let owner = if item.part == Part::Text { item.id } else { around.last().copied().unwrap_or(id) };
             owners[item.from..item.to].fill(owner);
             let boxed = &boxes.boxes[item.id];
-            if item.part == Part::Text {
+            if item.part == Part::Text && item.from < item.to {
                 if let Kind::Text(node) = boxed.kind
                     && language.0 != tree[node].parent
                 {
                     language = (tree[node].parent, language_of(tree, tree[node].parent));
                 }
-                let shaped = shape(fonts, &out.text[item.from..item.to], &boxed.style, language.1);
-                widths.extend(shaped.widths);
-                out.pairs.resize(item.from, [0.0; 2]);
-                out.pairs.extend(shaped.pairs);
-                out.others.extend(shaped.others.iter().map(|(from, to, other)| (from + item.from, to + item.from, *other)));
-            } else {
-                widths.resize(item.to, 0.0);
+                match runs.last_mut() {
+                    Some(run) if is_beside && run.3 == language.1 && is_alike(&boxes.boxes[run.0].style, &boxed.style) && joins(out.text[item.from - 1], out.text[item.from]) => run.2 = item.to,
+                    _ => {
+                        // Spaces and signs behind East Asian letters stay with those, also in another element, and are not kerned with what follows.
+                        let last = out.text[..item.from].iter().rev().take(100).map(|c| script(*c)).find(|script| *script != 0);
+                        let is_mine = |c: &char| last != Some(2) || script(*c) != 0;
+                        let first = item.from + out.text[item.from..item.to].iter().position(is_mine).unwrap_or(item.to - item.from);
+                        runs.extend([(item.from, first), (first, item.to)].into_iter().filter(|(from, to)| from < to).map(|(from, to)| (item.id, from, to, language.1)));
+                    }
+                }
+                is_beside = true;
+            } else if item.part != Part::Text {
+                is_beside &= matches!(item.part, Part::Open | Part::Close) && !parts(&boxed.style, item.part);
             }
         }
         let style = |i: usize| &boxes.boxes[owners[i]].style.text;
         out.breaks = opportunities(&out.text, |i| (style(i).word_break, style(i).line_break));
         for i in 1..out.text.len() {
-            // The text before the place decides whether a line may end there.
-            let before = style(i - 1);
+            // The text before the place decides whether a line may end there, and beside a box in the line what is around both.
+            let is_boxed = out.text[i - 1] == '\u{FFFC}' || out.text[i] == '\u{FFFC}';
+            let before = if is_boxed { &boxes.boxes[shared[i]].style.text } else { style(i - 1) };
             let is_hyphen = out.text[i - 1] == '\u{AD}' && before.hyphens == Hyphens::None;
             let is_kept = before.white_space_collapse == WhiteSpaceCollapse::BreakSpaces && out.text[i - 1] == ' ';
             // A space that wraps lets go of one that does not.
-            let is_kept = is_kept || out.text[i - 1] == ' ' && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
+            let is_kept = is_kept || matches!(out.text[i - 1], ' ' | '\u{FFFC}') && out.text[i] == ' ' && style(i).text_wrap_mode == TextWrapMode::Nowrap;
             out.breaks[i] = (out.breaks[i] || is_kept) && out.text[i] != '\n' && before.text_wrap_mode == TextWrapMode::Wrap && !is_hyphen;
         }
         out.chances.extend(out.items.iter().filter(|item| item.part == Part::Chance).map(|item| item.to));
@@ -127,10 +152,27 @@ impl Content {
                 out.breaks[i] = true;
             }
         }
+        let mut widths = vec![0.0; out.text.len()];
+        out.pairs = vec![[0.0; 2]; out.text.len()];
+        for (id, from, to, language) in runs {
+            let shaped = shape(fonts, &out.text[from..to], &boxes.boxes[id].style, language);
+            widths[from..to].copy_from_slice(&shaped.widths);
+            out.pairs[from..to].copy_from_slice(&shaped.pairs);
+            out.others.extend(shaped.others.iter().map(|(low, high, other)| (low + from, high + from, *other)));
+            // A pair in two elements stays as it is on the line. Where the line may end between them, all of it goes to the space.
+            for i in out.items.iter().filter(|item| item.part == Part::Text && item.from > from && item.from < to).map(|item| item.from) {
+                if out.breaks[i] {
+                    let half = out.pairs[i][0] as f64;
+                    (widths[i - 1], widths[i]) = (widths[i - 1] + half, widths[i] - half);
+                }
+                (out.pairs[i - 1][1], out.pairs[i][0]) = (0.0, 0.0);
+            }
+        }
         (out.levels, out.isolated) = out.levels(boxes, id);
+        let own = &boxes.boxes[id].style.text;
+        out.is_unmoved = matches!(own.text_align, TextAlign::Start | TextAlign::Left | TextAlign::WebkitLeft) || own.direction == Direction::Rtl && own.text_align == TextAlign::End;
         out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
-        out.pairs.resize(out.text.len(), [0.0; 2]);
         out.ends = widths.into_iter().map(|width| {
             sum += width;
             sum
@@ -164,14 +206,20 @@ impl Content {
     }
 
     /// How far a character is from the start of a piece that goes from one place to another. What the first and the last letter have
-    /// because of letters on other lines does not count, but Chromium keeps what the last one has because of a space.
+    /// because of letters on other lines does not count.
     pub fn reach(&self, from: usize, to: usize, at: usize) -> f64 {
         if at == from {
             return 0.0;
         }
         let start = if from == 0 { 0.0 } else { self.ends[from - 1] };
-        let lost = self.pairs[from][0] + if at == to && self.text.get(to) != Some(&' ') { self.pairs[to - 1][1] } else { 0.0 };
+        let is_kept = self.is_unmoved && self.text.get(to) == Some(&' ');
+        let lost = self.pairs[from][0] + if at == to && !is_kept { self.pairs[to - 1][1] } else { 0.0 };
         self.ends[at - 1] - start - lost as f64
+    }
+
+    /// What the last letter of a line that is moved would have because of the space behind it.
+    pub fn moved_pair(&self, to: usize) -> f32 {
+        if self.is_unmoved || self.text.get(to) != Some(&' ') { 0.0 } else { self.pairs[to - 1][1] }
     }
 
     /// How wide a piece is.
@@ -273,7 +321,7 @@ impl Content {
                 continue;
             }
             // A line break in the source after a place without width is no space. Chromium keeps the one between Chinese letters.
-            let is_dropped = has_newline && self.text.last() == Some(&'\u{200B}');
+            let is_dropped = has_newline && (self.text.last() == Some(&'\u{200B}') || chars.peek() == Some(&'\u{200B}'));
             if !state.after_space && !is_dropped {
                 self.text.push(' ');
                 state.after_space = true;
@@ -298,6 +346,42 @@ impl Content {
             _ => self.text.push(c),
         }
     }
+}
+
+/// Whether the start or the end of an inline box keeps the letters on both sides apart.
+fn parts(style: &Computed, part: Part) -> bool {
+    let (l, b) = (&style.layout, &style.border);
+    let flow = Flow::of(style);
+    let margins = flow.sides([&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left]);
+    let paddings = flow.sides([&l.padding_top, &l.padding_right, &l.padding_bottom, &l.padding_left]);
+    let borders = flow.sides([b.border_top_width, b.border_right_width, b.border_bottom_width, b.border_left_width]);
+    let (margin, padding, border) = if part == Part::Open {
+        (margins.inline_start, paddings.inline_start, borders.inline_start)
+    } else {
+        (margins.inline_end, paddings.inline_end, borders.inline_end)
+    };
+    l.vertical_align != VerticalAlign::Baseline
+        || !matches!(l.unicode_bidi, UnicodeBidi::Normal)
+        || !matches!(margin, Auto::Auto | Auto::Is(Length::ZERO))
+        || *padding != Length::ZERO
+        || border.0 != 0.0
+}
+
+/// Whether two texts are set in the same way, as far as the width of their letters goes.
+fn is_alike(a: &Computed, b: &Computed) -> bool {
+    let (x, y) = (&a.text, &b.text);
+    let (f, g) = (&a.font, &b.font);
+    let is_same_font = Rc::ptr_eq(f, g)
+        || (&f.font_family, f.font_size, f.font_weight, f.font_style, f.font_stretch, f.font_variant_caps, f.font_kerning) == (&g.font_family, g.font_size, g.font_weight, g.font_style, g.font_stretch, g.font_variant_caps, g.font_kerning)
+            && (&f.font_variant_ligatures, &f.font_feature_settings, &f.font_variant_numeric) == (&g.font_variant_ligatures, &g.font_feature_settings, &g.font_variant_numeric);
+    is_same_font
+        && (&x.letter_spacing, &x.word_spacing, x.word_break, x.overflow_wrap, x.line_break, x.text_orientation) == (&y.letter_spacing, &y.word_spacing, y.word_break, y.overflow_wrap, y.line_break, y.text_orientation)
+}
+
+/// Whether letters of two elements can move towards each other. The painter shapes each element alone, so letters that would be drawn as one do not.
+fn joins(before: char, c: char) -> bool {
+    let is_plain = |c: char| c < '\u{590}' || matches!(c, '\u{2010}'..='\u{2027}');
+    before != 'f' && is_plain(before) && is_plain(c) && (before == ' ' || opportunities(&[before, c], |_| (WordBreak::Normal, LineBreak::Auto))[1..] == [false])
 }
 
 struct State {
@@ -344,14 +428,10 @@ fn is_east(c: char) -> bool {
     matches!(c, '\u{2E80}'..='\u{A4CF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// How many places at a character a justified line makes wider: at a space, and on both sides of a Chinese letter.
+/// Whether a justified line is wider behind a character: behind a space, and on both sides of a Chinese letter.
 pub fn gaps(text: &[char], i: usize) -> usize {
-    let is_space = |c: char| matches!(c, ' ' | '\u{A0}');
-    if !is_east(text[i]) {
-        return is_space(text[i]) as usize;
-    }
-    let is_alone = i > 0 && !is_east(text[i - 1]) && !is_space(text[i - 1]) && !text[i - 1].is_control();
-    1 + is_alone as usize
+    let is_before_east = || !text[i].is_control() && text.get(i + 1).is_some_and(|next| is_east(*next));
+    (matches!(text[i], ' ' | '\u{A0}') || is_east(text[i]) || is_before_east()) as usize
 }
 
 pub fn is_tab(c: char) -> bool {

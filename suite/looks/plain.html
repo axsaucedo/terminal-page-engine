@@ -1,0 +1,29 @@
+<html>
+<head><title>Weekly notes</title></head>
+<body>
+<h1>Weekly notes</h1>
+<p>This page has no style sheet at all. It shows what a browser does by <em>default</em>, which is what many small tools write.
+<h2>What changed</h2>
+<ul>
+<li>The import reads files side by side. It is about <b>three times</b> faster on the large set.
+<li>The old settings file is gone. Use <tt>config.toml</tt>:
+<pre>
+[import]
+jobs = 4
+path = "data/in"
+</pre>
+<li>Three small fixes:
+<ul><li>dates before 1970<li>empty folders<li>names with spaces</ul>
+</ul>
+<h3>Numbers</h3>
+<table border=1 cellpadding=4>
+<tr><th>Day<th>Files<th>Errors
+<tr><td>Monday<td align=right>1,204<td align=right>3
+<tr><td>Tuesday<td align=right>998<td align=right>0
+</table>
+<hr>
+<blockquote>A report should say what happened, what it means and what to do next. Everything else can go in a link.</blockquote>
+<dl><dt>Owner<dd>The import team<dt>Next report<dd>In one week</dl>
+<address>Written by a script. See <a href="table.html">the runs of the week</a>.</address>
+</body>
+</html>

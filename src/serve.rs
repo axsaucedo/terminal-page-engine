@@ -1,5 +1,7 @@
 //! `page-engine serve ROOT`: one JSON request per line in, one line out. The test runners ask through it.
 
+use crate::layout;
+use crate::paint::{Area, Scene};
 use crate::json::Json;
 use crate::parse::builder::{parse, parse_fragment};
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
@@ -51,9 +53,10 @@ fn request(line: &[u8], root: &Path) -> Result<Json, String> {
         "style" => styles(&request, root),
         "boxes" => {
             let (mut page, mut styles, view) = open(&request, root)?;
-            pictures::load(&mut page, &mut styles, view);
+            pictures::load(&mut page, &mut styles, view, false);
             boxes::all(&page.tree, &styles, view, matches!(request.get("words"), Some(Json::Bool(true))))
         }
+        "paint" => paint(&request, root),
         _ => Err(format!("unknown kind: {kind}")),
     }
 }
@@ -241,4 +244,24 @@ fn dump(tree: &Tree, parent: NodeId, depth: usize, out: &mut Vec<String>) {
             }
         });
     }
+}
+
+/// Paints what a window shows into a file, as raw RGBA. "scale" is how many pixels of the picture stand in one of the page, and "top" how far the
+/// page is scrolled.
+fn paint(request: &Json, root: &Path) -> Result<Json, String> {
+    let to = request.get("file").and_then(Json::as_str).ok_or("the request has no file")?;
+    let number = |name: &str, usual: f64| match request.get(name) {
+        Some(Json::Number(number)) => *number,
+        _ => usual,
+    };
+    let (mut page, mut styles, view) = open(request, root)?;
+    pictures::load(&mut page, &mut styles, view, true);
+    let (boxes, flow, window) = layout::layout(&page.tree, &styles, (view.0 as f32, view.1 as f32))?;
+    let placed = layout::place::found(&page.tree, &boxes, flow, &window);
+    let scene = Scene::new(&page.tree, &styles, &boxes, placed, view);
+    let (scale, top) = (number("scale", 1.0), number("top", 0.0));
+    let (wide, high, y) = ((view.0 as f64 * scale) as i32, (view.1 as f64 * scale) as i32, (top * scale) as i32);
+    let canvas = scene.paint(Area { x0: 0, y0: y, x1: wide, y1: y + high }, scale);
+    std::fs::write(to, canvas.pixels.as_flattened()).map_err(|error| format!("cannot write {to}: {error}"))?;
+    Ok(Json::Object(Vec::new()))
 }

@@ -8,10 +8,10 @@ use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::pictures::{Natural, natural_of_svg};
 use crate::style::properties::{
-    Auto, Computed, Content as Written, ContentPart, CounterStyle, Display, Float, Image, ListStylePosition, Overflow, Position, Size, TextTransform,
-    TransformStyle, UnicodeBidi, WhiteSpaceCollapse,
+    Line as Stroke, Auto, Computed, Content as Written, ContentPart, CounterStyle, Display, Float, Image, ListStylePosition, Overflow, Position, Size, TextTransform,
+    TransformStyle, UnicodeBidi, WhiteSpaceCollapse, Words,
 };
-use crate::style::values::Length;
+use crate::style::values::{Color, Length};
 use crate::style::{Pseudo, Styles};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -81,6 +81,26 @@ pub struct BoxTree {
     /// The letters of each box of the kind Lines, once they are measured.
     pub inline: RefCell<HashMap<BoxId, Rc<Content>>>,
     pub root: Option<BoxId>,
+    /// What is seen in a box of the kind Replaced that no element stands behind.
+    pub drawn: HashMap<BoxId, Drawn>,
+    /// The borders of cells that share them with their neighbours: top, right, bottom and left.
+    pub edges: HashMap<BoxId, [Option<Edge>; 4]>,
+}
+
+pub enum Drawn {
+    /// The word of list-style-type, and how high the letters beside it are.
+    Bullet(Rc<str>, f32),
+    Picture(Image),
+    /// The sign for a picture that is missing.
+    Missing,
+}
+
+/// The border that won where two cells meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edge {
+    pub width: f32,
+    pub line: Stroke,
+    pub color: Color,
 }
 
 /// More than this is no page.
@@ -98,7 +118,7 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
     ] {
         width.0 = 0.0;
     }
-    let mut builder = Builder { tree, styles, first, boxes: Vec::new(), words: Vec::new(), counters: Counters::default(), scrolled_by_window: None, holders: [None; 2] };
+    let mut builder = Builder { drawn: HashMap::new(), tree, styles, first, boxes: Vec::new(), words: Vec::new(), counters: Counters::default(), scrolled_by_window: None, holders: [None; 2] };
     let root = tree.children(DOCUMENT).find(|node| tree.element(*node).is_some());
     let style = root.and_then(|root| styles.get(root)).filter(|style| style.layout.display != Display::None);
     let root = style.map(|style| {
@@ -127,7 +147,7 @@ pub fn build(tree: &Tree, styles: &Styles) -> BoxTree {
         builder.counters.enter(tree, Some(root), &style);
         builder.element(root, style)
     });
-    BoxTree { boxes: builder.boxes, words: builder.words, root, ..BoxTree::default() }
+    BoxTree { boxes: builder.boxes, words: builder.words, drawn: builder.drawn, root, ..BoxTree::default() }
 }
 
 pub struct Builder<'a> {
@@ -136,6 +156,7 @@ pub struct Builder<'a> {
     pub first: Computed,
     pub boxes: Vec<Box>,
     words: Vec<String>,
+    drawn: HashMap<BoxId, Drawn>,
     counters: Counters,
     scrolled_by_window: Option<NodeId>,
     /// What an absolute box would be placed in at this point, and a fixed one.
@@ -354,7 +375,7 @@ impl Builder<'_> {
             if self.boxes.len() > MOST_BOXES {
                 return;
             }
-            let Some(style) = self.styles.get(node).cloned() else {
+            let Some(mut style) = self.styles.get(node).cloned() else {
                 if let (Data::Text(_), Some(style)) = (&self.tree[node].data, self.styles.get(parent)) {
                     let id = self.add(style.clone(), None, Kind::Text(node));
                     self.text(id, content);
@@ -363,6 +384,10 @@ impl Builder<'_> {
             };
             if style.layout.display == Display::None || self.is_nothing(node) {
                 continue;
+            }
+            // The words for a missing picture are no part of a table, whatever it says, and stand in a line.
+            if is_table_part(style.layout.display) && !is_away(&style) && self.is_missing(node) {
+                Rc::make_mut(&mut Rc::make_mut(&mut style).layout).display = Display::Inline;
             }
             let style = if self.is_missing(node) { self.without_picture(node, style) } else { self.control_style(node, style) };
             let mut style = style;
@@ -459,7 +484,9 @@ impl Builder<'_> {
         if has_sign {
             let mut style = Computed::child_of(&content.style, &self.first);
             Rc::make_mut(&mut style.layout).float = Float::Left;
-            out.push(self.add(Rc::new(style), None, Kind::Replaced(Natural::new(16.0, 16.0))));
+            let sign = self.add(Rc::new(style), None, Kind::Replaced(Natural::new(16.0, 16.0)));
+            self.drawn.insert(sign, Drawn::Missing);
+            out.push(sign);
         }
         let style = Rc::new(Computed::child_of(&content.style, &self.first));
         self.words(&mut words, &style, &mut out);
@@ -535,7 +562,9 @@ impl Builder<'_> {
                 ContentPart::Image(image) => {
                     let Some(natural) = self.styles.pictures.styled(image) else { continue };
                     self.words(&mut words, &inner, &mut out);
-                    out.push(self.add(inner.clone(), None, Kind::Replaced(natural)));
+                    let picture = self.add(inner.clone(), None, Kind::Replaced(natural));
+                    self.drawn.insert(picture, Drawn::Picture(image.clone()));
+                    out.push(picture);
                 }
             }
         }
@@ -563,6 +592,10 @@ impl Builder<'_> {
         let text = Rc::make_mut(&mut style.text);
         (text.white_space_collapse, text.text_wrap_mode) = (WhiteSpaceCollapse::Preserve, item.text.text_wrap_mode);
         (text.text_transform, text.text_indent) = (TextTransform::None, self.first.text.text_indent.clone());
+        // Numbers stand under each other, unless the page says something else for the marker.
+        if style.font.font_variant_numeric == item.font.font_variant_numeric {
+            Rc::make_mut(&mut style.font).font_variant_numeric = Words::of("tabular-nums");
+        }
         let style = Rc::new(style);
         let flow = Flow::of(&item);
         let ascent = self.styles.fonts.metrics(&style.font).ascent as i32;
@@ -576,13 +609,15 @@ impl Builder<'_> {
         };
         // Beside the item the space after it is that of the whole marker.
         let (mut gap, mut ends_in_space) = (0.0, true);
-        let mut bullet = |work: &mut Self, natural: Natural, before: f32, after: f32| {
+        let mut bullet = |work: &mut Self, natural: Natural, before: f32, after: f32, drawn: Drawn| {
             let own = Computed::child_of(&style, &work.first);
             let own = if is_inside { spaced(own, before, after) } else { own };
             gap = after;
             let (width, height) = natural.size((0.0, 0.0));
             let natural = if flow.is_vertical() { Natural::new(height, width) } else { natural };
-            vec![work.add(Rc::new(own), None, Kind::Replaced(natural))]
+            let id = work.add(Rc::new(own), None, Kind::Replaced(natural));
+            work.drawn.insert(id, drawn);
+            vec![id]
         };
         // Chromium keeps the room of a missing picture inside, and shows the bullet outside.
         let picture = self.styles.pictures.styled(&style.list.list_style_image);
@@ -597,7 +632,7 @@ impl Builder<'_> {
             (_, Some(natural)) => {
                 let (width, height) = natural.size((ascent as f32 / 2.0, ascent as f32 / 2.0));
                 ends_in_space = false;
-                bullet(self, Natural::new(width, height), 0.0, 7.0)
+                bullet(self, Natural::new(width, height), 0.0, 7.0, Drawn::Picture(style.list.list_style_image.clone()))
             }
             _ => match &style.list.list_style_type {
                 CounterStyle::None => return None,
@@ -605,10 +640,10 @@ impl Builder<'_> {
                     let (width, away) = (((ascent * 2 / 3 + 1) / 2 + 2) as f32, (ascent * 2 / 3 + 8) as f32);
                     let (before, after) = if is_inside { (-1.0, floor(size)) } else { (0.0, away - width) };
                     // It lies on the line and is no reason to make that higher.
-                    bullet(self, Natural::new(width, 1.0), before, after)
+                    bullet(self, Natural::new(width, 1.0), before, after, Drawn::Bullet(name.clone(), ascent as f32))
                 }
                 CounterStyle::Name(name) if name.starts_with("disclosure-") => {
-                    bullet(self, Natural::new(floor(size * 0.66), 1.0), 0.0, if is_inside { floor(size * 0.4) } else { 8.0 })
+                    bullet(self, Natural::new(floor(size * 0.66), 1.0), 0.0, if is_inside { floor(size * 0.4) } else { 8.0 }, Drawn::Bullet(name.clone(), ascent as f32))
                 }
                 kind => {
                     let (mut words, after) = written(kind, self.counters.item());

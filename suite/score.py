@@ -95,11 +95,17 @@ def own_checks(o, sets):
         todo["tables equal Chromium's, on written pages, by rule and at random"] = [here + "/tables.py"]
         todo["grids equal Chromium's, on written pages, by rule, at random, 20 deep and with 2,000 items"] = [here + "/grid.py"]
         todo["the look of the score"] = [here + "/look.py", "check", py, here + "/score.py", "score", *o.same, "--sets", ",".join(sets)]
+    if "pictures" in sets:
+        todo["our own pages look like Chromium's stored pictures"] = [here + "/looks.py", "--engine", o.engine]
+        todo["the rule for looking right fails pages that are changed a little"] = [here + "/looks.py", "--prove"]
+        todo["small things and shadows look like Chromium's"] = [here + "/details.py", "--engine", o.engine]
+        todo["the look of looks"] = [here + "/look.py", "check", py, here + "/looks.py", "--engine", o.engine, "table.html"]
     if not o.sets:  # a minute and a half, so only in the full form
         todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
     if "pages" in sets:
         page = str(HERE / ".github/adrs/001-page-engine/research/spikes/real-pages/reports/report-plain.html")
         todo["compare names broken boxes"] = [here + "/compare.py", "check"]
+        todo["the viewer shows, scrolls, follows, searches and leaves the terminal as it was"] = [here + "/pane.py"]
         todo["the look of compare"] = [here + "/look.py", "check", py, here + "/compare.py", page, "--engine", "chromium"]
     failed = []
     for name, command in todo.items():

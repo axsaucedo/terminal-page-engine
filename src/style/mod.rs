@@ -6,7 +6,7 @@ mod declarations;
 mod hints;
 pub mod properties;
 mod selectors;
-mod syntax;
+pub mod syntax;
 pub mod values;
 
 pub use crate::text::font;
