@@ -248,8 +248,7 @@ impl Work<'_> {
             }
             items.push(self.flex_item(id, c, inner));
         }
-        // A height that comes from a column around it is no end where the items wrap.
-        let room = c.room.inline.filter(|_| c.is_definite.inline || c.is_row).unwrap_or(c.limits.inline.1);
+        let room = c.room.inline.unwrap_or(c.limits.inline.1);
         let mut lines: Vec<Line> = Vec::new();
         let (mut first, mut length) = (0, 0.0);
         for (i, item) in items.iter().enumerate() {
@@ -455,16 +454,21 @@ impl Work<'_> {
     fn lay_item(&mut self, item: &Item, cross: Option<f32>) -> Rc<Layout> {
         let forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
         let mut is_loose = !item.is_definite.turned(!item.is_along).block && forced.block.is_some();
-        if !item.is_along && !is_loose {
+        if !item.is_along {
             // What was measured stays as it is, unless the size changes or something in the item hangs on it.
             let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
             let has_part = || measured.children.iter().any(|child| self.is_part(item.id, child));
-            if !measured.hangs && main == Some(measured.size.block) && !self.has_ratio(item.id) {
+            // Of lines that run across only those of a child count here, and not if they are a part of the height.
+            let flow = Flow::of(self.style(item.id));
+            let goes_across = |child: &Placed| Flow::of(self.style(child.id)).is_across(flow) && !self.is_part(item.id, child);
+            let hangs = !is_loose && (measured.hangs || self.has_filled_rows(item.id)) || measured.children.iter().any(goes_across);
+            let has_own = is_loose && !matches!(asked(self.style(item.id)).block[0], Size::Auto);
+            if !hangs && !has_own && main == Some(measured.size.block) && !self.has_ratio(item.id) {
                 return measured;
             }
-            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
+            is_loose |= !hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
@@ -510,7 +514,7 @@ impl Work<'_> {
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
                 let hangs = item.is_along
-                    && (item.layout.hangs || item.layout.has_across || self.is_column(item.id))
+                    && (item.layout.hangs || item.layout.has_across || self.is_column(item.id) || self.has_filled_rows(item.id))
                     && !self.has_ratio(item.id);
                 if size != item.size.block || hangs {
                     if size != item.size.block {

@@ -74,7 +74,7 @@ pub struct Layout {
     pub lines: Option<Axes<f32>>,
     /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
     pub hangs: bool,
-    /// Whether lines in it run across its own, in blocks however deep. They go by the height around them.
+    /// Whether lines in it run across its own, however deep. They go by the height around them.
     pub has_across: bool,
     /// The height that the content asks for, with border and padding, whatever the style and the parent say.
     pub natural: f32,

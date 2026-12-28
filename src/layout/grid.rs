@@ -613,7 +613,10 @@ impl<'a> Work<'a> {
         let across = grid.line(true, &columns.0, columns.1, inner.inline, false);
         // Chromium shares out the room twice where the content can count more than the ratio.
         let [size, least, _] = asked(style).block;
-        let is_twice = self.has_ratio(id) && *least == Size::Auto && !matches!(size, Size::Length(Length::Px(_)));
+        let is_twice = self.has_ratio(id) 
+            && *least == Size::Auto
+            && !matches!(size, Size::Length(Length::Px(_)))
+            && !grid.items.iter().any(|item| item.is_across || self.has_ratio_within(item.id));
         let down = grid.line(false, &rows.0, rows.1, height, is_twice);
         let mut out = Content { block: length, rise: Some(0.0), ..Content::default() };
         let lines = Axes::new(across, down);
@@ -623,6 +626,12 @@ impl<'a> Work<'a> {
         self.share_baselines(&mut grid, false, &heights, &widths);
         self.place_grid(id, &grid, &lines, inner, height, &mut out);
         out
+    }
+
+    /// Whether rows repeat to fill the height. How often is only known with the height.
+    pub fn has_filled_rows(&self, id: BoxId) -> bool {
+        let is_open = |row: &TrackItem| matches!(row, TrackItem::Repeat(Times::Fill | Times::Fit, _));
+        self.boxes.boxes[id].kind == Kind::Grid && self.style(id).flex.grid_template_rows.items.iter().any(is_open)
     }
 
     fn rows_room(&self, style: &Computed, inner: &Inner) -> Room {
@@ -669,7 +678,7 @@ impl<'a> Work<'a> {
         let areas = &f.grid_template_areas;
         // A height that a column of a flexbox gives is none that rows repeat to fill, as long as percentages are of nothing known.
         let loose = Room { available: Available::Max, ..*rows };
-        let (across, down) = (widths.unwrap_or(room(columns)), room(if rows.basis.is_none() { &loose } else { rows }));
+        let (across, down) = (widths.unwrap_or(room(columns)), room(if rows.basis.is_none() && !self.has_ratio(id) { &loose } else { rows }));
         let lines = Axes::new(
             Lines::of(
                 &f.grid_template_columns,
@@ -821,6 +830,7 @@ impl<'a> Work<'a> {
         if is_own_inline {
             // The width is what is asked for, so with a ratio the height settles it.
             space.stretch = Axes::new(false, if is_inline { item.fills.block } else { item.fills.inline });
+            space.is_by_ratio = false;
         }
         let frame = self.frame(item.id, &space);
         let shim = if is_inline { item.shim.inline } else { item.shim.block }.unwrap_or(0.0);
@@ -1213,7 +1223,8 @@ impl<'a> Work<'a> {
                     || !matches!(boxes.boxes[item.id].kind, Kind::Flex | Kind::Grid)
                         && measured.size.inline == layout.size.inline
                         && settled == Some(measured.size.block);
-                if !measured.hangs && is_same {
+                let hangs = measured.hangs || item.stretch.block && self.has_filled_rows(item.id);
+                if !hangs && is_same {
                     layout = measured;
                 }
             }
