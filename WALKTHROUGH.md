@@ -1,5 +1,7 @@
 # Walkthrough
 
+**Since 2026-12-28 the program also shows pages in the terminal.** [README.md](README.md) says how. What follows is the state of 25 December: the steps still hold, but where it says that painting or the pane is missing, it is out of date.
+
 This describes the state of main at commit `21b17a1` of 2026-12-25, when grid had just landed. The program has not changed since. **The pane is not built, and this run ends without it.** You can read a page as text and ask where each box is, but you cannot see a page drawn. Numbers that move are in `STATUS.md`.
 
 ## What it is
