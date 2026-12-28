@@ -381,8 +381,10 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             shown.push(Shown { node, text, flat });
         }
         let seen = |flat: Rect| place.all.map_or(flat, |all| all.rect(flat));
+        let is_thin = matches!(spot.style.layout.display, Display::TableColumn | Display::TableColumnGroup) && flat.width() == 0.0;
         let found = Found {
-            rect: seen(flat),
+            // A column without a width is as high as the table all the same, but Chromium says that its rectangle is empty.
+            rect: if is_thin { Rect::new(flat.left, flat.top, 0.0, 0.0) } else { seen(flat) },
             flat,
             start: (flat.left, flat.top),
             scroll: spot.extent.scroll(spot.flow, scrolls(spot.style)),

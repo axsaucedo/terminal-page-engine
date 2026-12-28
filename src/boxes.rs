@@ -73,12 +73,13 @@ pub fn all(tree: &Tree, styles: &Styles, view: (u32, u32), with_words: bool) -> 
             }
             _ => (b.scroll.0.max(0.0), b.scroll.1.max(0.0)),
         };
+        let is_thin = matches!(style.layout.display, Display::TableColumn | Display::TableColumnGroup) && b.flat.width() == 0.0;
         let (client_left, client_top) = if b.is_inline { (0.0, 0.0) } else { (side(b, 3), side(b, 0)) };
         for (name, value) in [
             ("offsetLeft", left),
             ("offsetTop", top),
             ("offsetWidth", if element.name == n::BR { 0.0 } else { b.flat.width() }),
-            ("offsetHeight", if element.name == n::BR { 0.0 } else { b.flat.height() }),
+            ("offsetHeight", if element.name == n::BR || is_thin { 0.0 } else { b.flat.height() }),
             ("clientLeft", client_left),
             ("clientTop", client_top),
             ("clientWidth", client.0),

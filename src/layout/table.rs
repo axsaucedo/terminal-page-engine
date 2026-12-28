@@ -85,7 +85,7 @@ impl Line {
             end += if keeps_gap.contains(&at) { gap } else { 0.0 };
             // What is gone keeps to the end of what stands before it.
             let is_bare = bare.contains(&at);
-            let at = if *is_gone || is_bare { end - gap } else { end };
+            let at = if *is_gone || is_bare { (end - gap).max(gap) } else { end };
             end += if *is_gone { 0.0 } else { size + if is_bare { 0.0 } else { gap } };
             at
         });
@@ -238,9 +238,7 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
         own(column.id) || column.group.is_some_and(|group| own(grid.columns[group].id))
     };
     let mut starts: Vec<bool> = vec![false; columns];
-    let mut has_column = vec![false; columns];
     for column in &grid.columns {
-        has_column[column.columns.clone()].fill(true);
         if has_width(column) {
             starts[column.columns.clone()].fill(true);
         }
@@ -275,9 +273,6 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
                     .is_some_and(|e| e.name == n::TD || e.name == n::TH);
                 let span = |name| number(tree, boxes, cell, name).filter(|_| is_cell).unwrap_or(1);
                 let columns = column..column + span(n::COLSPAN).clamp(1, 1000);
-                for column in columns.clone().take_while(|column| *column < has_column.len()) {
-                    starts[column] = true;
-                }
                 let rows = match span(n::ROWSPAN) {
                     0 => end - row,
                     rows => rows.min(end - row),
@@ -1029,25 +1024,38 @@ impl Work<'_> {
         let mut content = Holding::default();
         content.gather(above, 0.0);
         let mut column_boxes: Vec<(usize, Holding)> = Vec::new();
-        // Columns without rows start where the table does.
-        let (rows_start, rows_height) = if grid.rows.is_empty() { (-edge.block_start, 0.0) } else { down.whole() };
-        let column_height = |column: &Column| if across.is_gone[column.columns.clone()].iter().all(|gone| *gone) { 0.0 } else { rows_height };
+        let is_merged = |columns: Range<usize>| grid.is_merged[columns].iter().all(|merged| *merged);
+        // Without a row a column is as high as the table if no column is wide, and without any height otherwise.
+        let (has_width, has_rows) = (!is_merged(0..grid.is_merged.len()), !grid.rows.is_empty());
+        let (rows_start, rows_height) = match down.whole() {
+            (start, height) if height > 0.0 => (origin.block + start, height),
+            _ => (captions[0], if has_width || has_rows { 0.0 } else { block }),
+        };
+        // Those at the end in which nothing starts have no height, and stand at the left of the table, or at the top if lines run down.
+        let is_past = |column: &Column| is_merged(column.columns.start..grid.is_merged.len());
+        let column_height = |column: &Column| if has_rows && is_past(column) { 0.0 } else { rows_height };
+        let column_span = |column: &Column| match is_past(column) {
+            true if !has_width => (-origin.inline, 0.0),
+            true if flow.far().inline => (row_start + row_width, 0.0),
+            true => (gap.inline, 0.0),
+            false => across.span(&column.columns),
+        };
         for (at, column) in grid.columns.iter().enumerate() {
             if column.group.is_none() {
                 column_boxes.push((at, Holding::default()));
             } else if let Some((group, holding)) = column_boxes.last_mut() {
-                let start = across.span(&grid.columns[*group].columns).0;
-                let (from, width) = across.span(&column.columns);
+                let start = column_span(&grid.columns[*group]).0;
+                let (from, width) = column_span(column);
                 let layout = Layout { size: Axes::new(width, column_height(column)), ..Layout::default() };
                 holding.children.push(placed(column.id, Axes::new(from - start, 0.0), Axes::default(), layout));
             }
         }
         for (at, holding) in column_boxes {
             let column = &grid.columns[at];
-            let (from, width) = across.span(&column.columns);
+            let (from, width) = column_span(column);
             let layout =
                 Layout { size: Axes::new(width, column_height(column)), children: holding.children, ..Layout::default() };
-            let offset = origin.plus(Axes::new(from, rows_start));
+            let offset = Axes::new(origin.inline + from, rows_start);
             content.children.push(placed(column.id, offset, Axes::default(), layout));
         }
         let mut baselines = [None, None];
