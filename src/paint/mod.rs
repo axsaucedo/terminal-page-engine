@@ -304,7 +304,8 @@ impl<'a> Scene<'a> {
         let style = self.style(piece);
         let Piece { flat, border, padding, id, .. } = self.pieces[piece];
         let l = &style.layout;
-        let is_painted = ["paint", "strict", "content"].iter().any(|word| style.paint.contain.has(word));
+        // A field and a list that opens cut off the words that do not fit.
+        let is_painted = self.is_control(id) || ["paint", "strict", "content"].iter().any(|word| style.paint.contain.has(word));
         let kind = self.boxes.boxes[id].kind;
         let is_visible = l.overflow_x == Overflow::Visible && l.overflow_y == Overflow::Visible && !is_painted;
         if is_visible || matches!(kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::Lines if self.boxes.boxes[id].node.is_none()) || matches!(kind, Kind::Inline | Kind::TablePart) {
