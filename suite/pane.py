@@ -668,6 +668,44 @@ class Checks:
         self.at("keys during a movement count from where it goes", t, "one.html", 3 * (VIEW - 1) + 1)
         self.quit("moving", t)
 
+    def step_vim(self):
+        """The keys that somebody who knows Vim or less tries. None of them may do nothing without a word."""
+        t, most, page = self.start(), self.pages.tall("one.html")[1], VIEW - 1
+        self.at("before any key", t, "one.html", 0)
+        top = 0
+        for name, key, step in [("control-F", "\x06", page), ("control-B", "\x02", -page), ("page down", "\x1b[6~", page), ("page up", "\x1b[5~", -page), ("control-E", "\x05", 1),
+                                ("Return", "\r", 1), ("control-Y", "\x19", -1), ("d", "d", VIEW // 2), ("u", "u", -(VIEW // 2)), ("10j", "10j", 10), ("3k", "3k", -3), ("2 pages", "2 ", 2 * page)]:
+            t.press(key)
+            top = max(0, top + step)
+            self.at(name, t, "one.html", top)
+        for name, key, top in [("Home", "\x1b[H", 0), ("End", "\x1b[F", most), ("Home of another terminal", "\x1b[1~", 0), ("End of another terminal", "\x1b[4~", most), ("gg", "gg", 0),
+                               ("a number and G", "12G", 11), ("a share of the page", "50%", most // 2), (":1", ":1\r", 0)]:
+            t.press(key)
+            self.at(name, t, "one.html", top, 1)
+        t.press("w")
+        self.says("a key that does nothing says so", t, "w", "?")
+        t.press("?")
+        self.says("? names the keys", t, "j k", "q")
+        t.press(":nothing\r")
+        self.says("so does a command that is not there", t, "nothing")
+        for name, key in (":q", ":q\r"), ("ZZ", "ZZ"):
+            t.press(key)
+            self.as_before(name, t, 0)
+            t = self.start("two.html") if key[0] == ":" else t
+        t = self.start("many.html")
+        self.at("a page that fits", t, "many.html", 0)
+        t.press("j")
+        self.says("says why it does not move", t, "whole page")
+        self.quit("a page that fits", t)
+        t = self.start(pictures=False)
+        self.says("without pictures the last line says so", t, "words only")
+        heading = lambda: t.line(1).strip()
+        t.press("}")
+        check(PLAIN, "} goes to the next heading", t.until(lambda: heading() == "The part"), heading())
+        t.press("{")
+        check(PLAIN, "{ goes to the one before", t.until(lambda: heading() == "First page"), heading())
+        self.quit("headings", t)
+
     def step_no_pictures(self):
         t = self.start(pictures=False)
         plain = (self.pages.program.run("text", str(self.folder / "one.html")) or "").split()

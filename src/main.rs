@@ -35,14 +35,18 @@ const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
 Keys in the terminal:
 
   j k, arrows           a line down or up, as the wheel of the mouse does by three
-  space b               a page down or up
-  control-D control-U   half a page down or up
+  space b               a page down or up, as control-F and control-B
+  d u                   half a page down or up, as control-D and control-U
+  { }                   to the heading before, or the next one
   g G                   to the start or the end
   f                     put letters on the links, and open the one whose letters are typed. A click opens one too
   H, Backspace          back to the page before
   / n N                 search, the next match, the one before
   Escape                leave the letters or the search
-  q                     quit
+  ?                     name the keys in the last line
+  q, :q, ZZ             quit
+
+A number before a key counts, as in 10j. 50% goes to the middle.
 
 A page from this Mac loads nothing from the web, and a link to the web only shows its address.
 ";
