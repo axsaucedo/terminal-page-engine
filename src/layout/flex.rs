@@ -467,11 +467,14 @@ impl Work<'_> {
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
             let has_part = || measured.children.iter().any(|child| self.is_part(item.id, child));
-            // Of lines that run across only those of a child count here, and not if they are a part of the height.
+            // Of lines that run across those of a child count here, if they are no part of the height, and without a height of its own all.
             let flow = Flow::of(self.style(item.id));
             let goes_across = |child: &Placed| Flow::of(self.style(child.id)).is_across(flow) && !self.is_part(item.id, child);
-            let hangs = !is_loose && (measured.hangs || self.has_filled_rows(item.id)) || measured.children.iter().any(goes_across);
-            let has_own = is_loose && !matches!(asked(self.style(item.id)).block[0], Size::Auto);
+            let is_open = *asked(self.style(item.id)).block[0] == Size::Auto;
+            let has_deep = is_open && measured.children.iter().any(|child| child.layout.has_across);
+            let hangs = !is_loose && (measured.hangs || self.has_filled_rows(item.id)) || measured.children.iter().any(goes_across)
+                || has_deep;
+            let has_own = is_loose && !is_open;
             if !hangs && !has_own && main == Some(measured.size.block) && !self.has_ratio(item.id) {
                 return measured;
             }
