@@ -1203,7 +1203,8 @@ fn indent(style: &Computed, room: f32, is_first: bool) -> f32 {
 pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
     match style.font.line_height {
         LineHeight::Normal => metrics.line(),
-        LineHeight::Number(factor) => snap((factor * style.font.font_size) as f64),
+        // Chromium takes the nearest 1/64 of the size first.
+        LineHeight::Number(factor) => snap((factor * ((style.font.font_size * 64.0).round() / 64.0)) as f64),
         LineHeight::Px(px) => (px * 64.0).round() / 64.0,
     }
 }
