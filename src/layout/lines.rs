@@ -111,9 +111,9 @@ impl Beside<'_> {
     /// Meets a float on the line. Gives the new room if it stands beside the line.
     fn meet(&mut self, work: &Work, item: usize, is_inside: bool, fits: impl Fn(f32) -> bool) -> Option<f32> {
         let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
-        // Neither does one stand beside the line that has to clear others further down.
+        // Neither does one stand beside the line that has to clear others further down, unless it comes before all else.
         let is_low = self.floats.cleared(clears(work.style(loose.id), self.inner.flow)) > self.top;
-        if !self.pending.is_empty() || is_low || !fits(loose.size.inline) {
+        if !self.pending.is_empty() || is_low && is_inside || !fits(loose.size.inline) {
             self.pending.push(item);
             return None;
         }
@@ -513,8 +513,6 @@ impl Work<'_> {
             match item.part {
                 _ if end.is_some() => {}
                 Part::Away => {}
-                // After a box that is too wide a float starts a new line, and nothing else that follows does. Not from inside an inline box.
-                Part::Float if is_boxed && opened == 0 && filled - tail > room && point.is_some() => end = point,
                 Part::Float => {
                     // It leaves room for the ends of the boxes around it that follow right away.
                     let mut ends = 0.0;
@@ -576,6 +574,8 @@ impl Work<'_> {
                 }
                 // The start of a box before the break does not fit any more.
                 Part::Break if width - tail > room && opened > 0 && last_wraps && (is_boxed || tail > 0.0) => end = point,
+                // A float that waits for its place takes the break along.
+                Part::Break if is_boxed && opened == 0 && filled - tail > room && beside.as_ref().is_some_and(|beside| !beside.pending.is_empty()) => end = point,
                 Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
