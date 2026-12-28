@@ -471,7 +471,7 @@ fn percents(tracks: &[Track]) -> Vec<Option<f32>> {
 
 /// Shares a width among columns: first each has its least, then the percentages are met, then the widths that are given, then all have their most.
 /// A cell that spans columns takes what they do not have from those without a width first, and widens those with one only if it must.
-fn share(tracks: &[Track], width: f32, span: Option<bool>) -> Vec<f32> {
+fn share(tracks: &[Track], width: f32, span: Option<bool>, is_least: bool) -> Vec<f32> {
     let percents = percents(tracks);
     let guess = |step: usize| -> Vec<f32> {
         let one = |(track, percent): (&Track, &Option<f32>)| match percent {
@@ -511,6 +511,8 @@ fn share(tracks: &[Track], width: f32, span: Option<bool>) -> Vec<f32> {
     let part = |at: usize| percents[at].unwrap_or(0.0);
     let weights = match span {
         None => pick(&of(false)).or_else(|| pick(&of(true))).or_else(|| pick(&part)).or_else(|| pick(&open)),
+        // The least of a cell makes given widths larger before it makes parts of the whole larger, which would make the whole wider still.
+        Some(_) if is_least && pick(&of(true)).is_some() => pick(&of(false)).or_else(|| pick(&open)).or_else(|| pick(&of(true))).or_else(|| pick(&part)),
         Some(_) => pick(&of(false)).or_else(|| pick(&part)).or_else(|| pick(&open)).or_else(|| pick(&of(true))),
     };
     if span == Some(false) && tracks.iter().all(|track| track.percent.is_none() && track.is_fixed) {
@@ -759,10 +761,10 @@ impl Work<'_> {
                 }
             }
             let gaps = gap * (columns.len() as f32 - 1.0);
-            let least = share(&inside, own.least - gaps, Some(true));
+            let least = share(&inside, own.least - gaps, Some(true), true);
             inside.iter_mut().zip(least).for_each(|(track, least)| track.least = track.least.max(least));
             inside.iter_mut().for_each(|track| track.most = track.most.max(track.least));
-            let most = share(&inside, own.most - gaps, Some(own.is_fixed));
+            let most = share(&inside, own.most - gaps, Some(own.is_fixed), false);
             inside.iter_mut().zip(most).for_each(|(track, most)| track.most = track.most.max(most));
             columns.into_iter().zip(inside).for_each(|(at, track)| tracks[at] = track);
         }
@@ -860,7 +862,7 @@ impl Work<'_> {
         let shown: Vec<usize> = (0..tracks.len()).filter(|at| !grid.is_merged[*at]).collect();
         let own: Vec<Track> = shown.iter().map(|at| tracks[*at]).collect();
         let room = inline - edge.inline() - self.gaps_inline(id, &grid);
-        let widths = if is_fixed(&style) { share_fixed(&own, room) } else { share(&own, room, None) };
+        let widths = if is_fixed(&style) { share_fixed(&own, room) } else { share(&own, room, None, false) };
         let mut sizes = vec![0.0; tracks.len()];
         shown.iter().zip(widths).for_each(|(at, width)| sizes[*at] = width);
         let full = Line::new(sizes.clone(), grid.is_merged.clone(), gap.inline, &[], &[]);
@@ -924,7 +926,9 @@ impl Work<'_> {
                 let sides = if is_across { sides.turned() } else { sides };
                 let (least, percent) = self.part_height(cell.id, flow, sides.block());
                 let is_single = cell.rows.len() == 1;
-                let baseline = self.stands_on_line(cell.id).then(|| {
+                // A cell with nothing in it has no line to stand on, and does not move its neighbours.
+                let is_bare = layout.children.is_empty() && layout.waiting.is_empty();
+                let baseline = (self.stands_on_line(cell.id) && !is_bare).then(|| {
                     layout.baselines[0].filter(|_| !is_across).unwrap_or(natural - sides.block_end)
                 });
                 if let Some(baseline) = baseline {
@@ -1029,11 +1033,11 @@ impl Work<'_> {
         let (has_width, has_rows) = (!is_merged(0..grid.is_merged.len()), !grid.rows.is_empty());
         let (rows_start, rows_height) = match down.whole() {
             (start, height) if height > 0.0 => (origin.block + start, height),
-            _ => (captions[0], if has_width || has_rows { 0.0 } else { block }),
+            _ => (captions[0], if has_width || has_rows { 0.0 } else { (block - edge.block()).max(0.0) }),
         };
         // Those at the end in which nothing starts have no height, and stand at the left of the table, or at the top if lines run down.
         let is_past = |column: &Column| is_merged(column.columns.start..grid.is_merged.len());
-        let column_height = |column: &Column| if has_rows && is_past(column) { 0.0 } else { rows_height };
+        let column_height = |column: &Column| if has_rows && has_width && is_past(column) { 0.0 } else { rows_height };
         let column_span = |column: &Column| match is_past(column) {
             true if !has_width => (-origin.inline, 0.0),
             true if flow.far().inline => (row_start + row_width, 0.0),
@@ -1055,7 +1059,8 @@ impl Work<'_> {
             let (from, width) = column_span(column);
             let layout =
                 Layout { size: Axes::new(width, column_height(column)), children: holding.children, ..Layout::default() };
-            let offset = Axes::new(origin.inline + from, rows_start);
+            // Where nothing is wide they stand in the corner of the table.
+            let offset = Axes::new(origin.inline + from, if has_width { rows_start } else { 0.0 });
             content.children.push(placed(column.id, offset, Axes::default(), layout));
         }
         let mut baselines = [None, None];
