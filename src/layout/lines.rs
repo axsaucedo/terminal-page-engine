@@ -167,6 +167,8 @@ struct Node {
     has_text: bool,
     /// It goes on over the line, and only the space that folds at its end is in it. Chromium leaves it on the baseline.
     is_plain: bool,
+    /// Only its end is on this line, with nothing before it. Chromium has no piece of it here.
+    is_gone: bool,
 }
 
 /// Something without boxes of its own on the line: text, or a box from Measured.
@@ -249,6 +251,8 @@ impl Work<'_> {
                 let counts = |piece: &Piece| {
                     let item = &content.items[piece.item];
                     match item.part {
+                        // The end of a box that started on a line before counts.
+                        Part::Close if !line.pieces.iter().any(|piece| content.items[piece.item].part == Part::Open && content.items[piece.item].id == item.id) => true,
                         Part::Open | Part::Close => boxes.boxes[item.id].is_cut != [false; 2],
                         Part::Float | Part::Away => false,
                         Part::Text => piece.from < piece.to,
@@ -923,6 +927,8 @@ impl Work<'_> {
                     is_there |= laid.has_edge && has_edge(frame);
                     nodes[current].to = at + piece.width - if laid.has_edge { frame.margin.inline_end } else { 0.0 };
                     nodes[current].is_plain = is_plain;
+                    let is_opened = line.pieces.iter().any(|piece| content.items[piece.item].part == Part::Open && content.items[piece.item].id == *own_id);
+                    nodes[current].is_gone = !is_opened && !has_edge(&nodes[current].frame) && nodes[current + 1..].iter().all(|node| node.is_gone) && leaves.iter().all(|leaf| leaf.node < current);
                     current = nodes[current].parent;
                 }
                 Part::Away => {
@@ -992,7 +998,7 @@ impl Work<'_> {
         for i in below {
             out.waiting[i].offset.block += height;
         }
-        for (node, extent) in nodes.iter().zip(extents).skip(1) {
+        for (node, extent) in nodes.iter().zip(extents).skip(1).filter(|(node, _)| !node.is_gone) {
             let block = if is_there { extent.sum() } else { 0.0 };
             let size = Axes::new((node.to - node.from).max(0.0), block);
             let top = if is_there { node.base - extent.above } else { node.base - nodes[0].base };
@@ -1087,7 +1093,7 @@ impl Work<'_> {
         let style = self.style(id);
         let metrics = middled(style, self.fonts.metrics(&style.font));
         let strut = self.strut(style, &metrics);
-        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false, is_plain: false }
+        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false, is_plain: false, is_gone: false }
     }
 
     /// The line-height of a style around the baseline of a font.
