@@ -1,4 +1,4 @@
-# page-engine
+<h1 align="center"><img src="docs/banner.png" alt="terminal-page-engine: HTML and CSS for a terminal" width="820"></h1>
 
 A small browser engine for the terminal. It opens an HTML file and shows it as a page: headings, text, lists, tables, links and pictures, with the fonts of your Mac. The keys are Vim's, and a link opens the next page.
 
@@ -11,13 +11,13 @@ It is written in Rust without a single crate: the parser, the styles, the layout
 You need a Mac, [Rust](https://rustup.rs) 1.88 or newer, and a terminal that shows pictures by characters, such as [Ghostty](https://ghostty.org) or [kitty](https://sw.kovidgoyal.net/kitty/). In any other terminal you see the text of the page, with the same keys.
 
 ```sh
-git clone https://github.com/axsaucedo/page-engine
-cd page-engine
+git clone https://github.com/axsaucedo/terminal-page-engine
+cd terminal-page-engine
 cargo build --release
 ./target/release/page-engine suite/looks/cards.html
 ```
 
-The build downloads nothing and takes a minute or two. Press `f` and then `a` to follow the first link, and `H` to come back. Then try a page of your own.
+The program is called `page-engine`. The build downloads nothing and takes a minute or two. Press `f` and then `a` to follow the first link, and `H` to come back. Then try a page of your own.
 
 ## Keys
 
@@ -50,10 +50,31 @@ These two also take a web address, and `-` for a page from a pipe. `--help` list
 - **No SVG.** The place of such a picture stays empty.
 - **Only on a Mac.** Letters and picture files come from macOS.
 
+## How it is checked
+
+`make test` compares the engine with published tests of the web standards and with a live Chromium. These are the counts of 28 December 2026:
+
+| What | Right | Judged by |
+|---|---|---|
+| Layout | 7,812 of 8,435 | web-platform-tests |
+| Broken HTML | 1,963 of 1,973 | web-platform-tests |
+| Painted pages | 956 of 1,154 | web-platform-tests, drawn by Chromium |
+| Real pages and reports | 44 of 44 checks | Chromium |
+| Keys, links and search | 288 of 288 | a script that plays the terminal |
+
+**`make test` ends with an error.** 35 other cases differ from Chromium, and 23 layout tests that passed once fail now. [The list](adrs/checks.md#what-is-red) says which and why. None of the checks uses a real window on a real screen.
+
 ## Working on it
 
-`make` lists what there is. `make test` compares the engine with published tests and with a live Chromium. It needs test data that `make setup` downloads. [The report](REPORT.md) says what was measured in the first run, and [the design](.github/adrs/001-page-engine/adrs/ADR-001-engine.md) why it is as it is.
+```sh
+make            # lists what there is
+make lint       # no forbidden dependency
+make setup      # once: Python packages, two browsers and the published tests, about 1 GB
+make test       # everything, or SETS=tokens,tree for a part
+```
+
+The real pages are other people's content and are not in this repository, so their checks are left out in a new clone. [WALKTHROUGH.md](WALKTHROUGH.md) goes through everything in 20 steps, [adrs/](adrs/README.md) says how the engine is built, and [FORBIDDEN.md](FORBIDDEN.md) what it may not borrow.
 
 ## Licence
 
-[Apache 2.0](LICENSE).
+[Apache 2.0](LICENSE). page-engine is not part of any browser project. [NOTICE](NOTICE) says what comes from others.
