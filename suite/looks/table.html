@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Runs of one week</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px 32px }
+  table { border-collapse: collapse; width: 100% }
+  caption { text-align: left; font-weight: bold; padding-bottom: 8px }
+  th, td { border: 1px solid #999; padding: 6px 10px; vertical-align: top; text-align: left }
+  th { background: #f4f0fa }
+  tr.sum td { border-top: 3px solid #6b3fa0; font-weight: bold }
+  td.number { text-align: right }
+  .good { color: #17692b } .bad { color: #aa1111 }
+  .plain { width: auto; margin-top: 24px }
+  .plain th, .plain td { border: 0; border-bottom: 1px solid #ccc; background: none }
+  .plain tr:nth-child(even) td { background: #f6f8fa }
+</style>
+<table>
+  <caption>Runs of one week</caption>
+  <tr><th rowspan="2">Project</th><th colspan="2">Checks</th><th rowspan="2">What happened</th></tr>
+  <tr><th>Right</th><th>Wrong</th></tr>
+  <tr><td>reader</td><td class="number good">1,204</td><td class="number bad">3</td><td>Quoted values that end with a line break are cut off. The column takes the room that the numbers leave.</td></tr>
+  <tr><td>writer</td><td class="number good">87</td><td class="number">0</td><td>Nothing.</td></tr>
+  <tr><td>index</td><td class="number good">412</td><td class="number bad">18</td><td>The new order of keys is not in the <i>old</i> files yet.</td></tr>
+  <tr class="sum"><td colspan="3">All together</td><td>Two projects need a look.</td></tr>
+</table>
+<table class="plain">
+  <tr><th>Day</th><th>Start</th><th>Minutes</th></tr>
+  <tr><td>Monday</td><td>09:15</td><td class="number">42</td></tr>
+  <tr><td>Tuesday</td><td>09:20</td><td class="number">7</td></tr>
+  <tr><td>Wednesday</td><td>11:05</td><td class="number">128</td></tr>
+  <tr><td>Thursday</td><td>08:50</td><td class="number">36</td></tr>
+</table>
+</html>

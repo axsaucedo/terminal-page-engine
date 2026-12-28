@@ -123,12 +123,12 @@ def serve(folder):
     return f"http://127.0.0.1:{server.server_address[1]}/"
 
 
-async def in_browser(engine, jobs, visit, css="", size=(800, 600), scripts=True):
+async def in_browser(engine, jobs, visit, css="", size=(800, 600), scripts=True, scale=1):
     """Call visit(tab, job) for every job, two tabs at a time. The css is there before the page is. Nothing leaves this machine."""
     results, queue = {}, list(jobs)[::-1]
     async with browser_async(engine) as browser:
         async def worker():
-            context = await browser.new_context(viewport={"width": size[0], "height": size[1]}, java_script_enabled=scripts, service_workers="block")
+            context = await browser.new_context(viewport={"width": size[0], "height": size[1]}, java_script_enabled=scripts, device_scale_factor=scale, service_workers="block")
             await context.route(re.compile(r"^(?!http://127\.0\.0\.1:|data:|blob:)"), lambda r: r.abort())
             tab = await context.new_page()
             tab.set_default_timeout(120000)

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Review: where results are kept</title>
+<style>
+  :root { --ink: #1f2328; --line: #d0d7de; --soft: #f6f8fa; --accent: #0969d9 }
+  * { box-sizing: border-box }
+  body { margin: 0; color: var(--ink); font-family: system-ui, sans-serif; line-height: 1.6 }
+  header { padding: 20px 32px; border-bottom: 1px solid var(--line); background: var(--soft) }
+  header h1 { margin: 0; font-size: 24px }
+  main { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 32px; padding: 24px 32px }
+  nav ul { list-style: none; margin: 0; padding: 0 }
+  nav a { color: var(--accent); text-decoration: none; display: block; padding: 4px 0 }
+  h2 { margin: 0 0 8px; font-size: 20px }
+  section { margin-bottom: 24px }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px }
+  .box { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 12px }
+  .box p { margin: 4px 0 0; font-size: 14px }
+  .box.long { grid-column: span 2 }
+  .tag { display: inline-block; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px }
+  pre { background: var(--soft); padding: 14px; margin: 16px 0 0; border-radius: 6px; font: 13px/1.5 Menlo, monospace }
+</style>
+<header><h1>Review: where results are kept</h1><span class="tag">draft</span> <span class="tag">storage</span></header>
+<main>
+<nav><ul><li><a href="#summary">Summary</a></li><li><a href="#options">Options</a></li><li><a href="#risks">Risks and open points</a></li></ul></nav>
+<article>
+<section id="summary"><h2>Summary</h2>The proposal keeps recent results in memory and writes older ones to disk. It works for the sizes we have today. Open is what happens when two programs write the same key.</section>
+<section id="options"><h2>Options</h2>
+<div class="grid">
+<div class="box"><strong>One file</strong><p>Easy to copy and to delete. Slow when it grows.</p></div>
+<div class="box"><strong>Many files</strong><p>No locks for reading, but a lot of small files.</p></div>
+<div class="box"><strong>A database</strong><p>Has locks. One more thing to learn.</p></div>
+<div class="box long"><strong>Nothing at all</strong><p>Work everything out again each time. This takes two columns.</p></div>
+<div class="box"><strong>Later</strong><p>Decide in a month.</p></div>
+</div>
+<pre>results/
+  index.json
+  ab/ab12f0.bin    # the first two letters
+  c9/c94e11.bin</pre></section>
+<section id="risks"><h2>Risks and open points</h2><ol><li>A crash between two writes leaves a file that nobody knows.</li><li>Nobody has measured a start with everything full.</li></ol></section>
+</article>
+</main>
+</html>

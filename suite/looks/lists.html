@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Lists of every kind</title>
+<style>
+  body { font: 16px/1.5 Helvetica, sans-serif; color: #222; margin: 24px 32px }
+  h1 { font-size: 28px; margin: 0 0 12px }
+  h2 { font-size: 20px; margin: 20px 0 8px }
+  .letters { list-style: lower-alpha }
+  .roman { list-style: upper-roman }
+  .square { list-style: square; color: #6b3fa0 }
+  .none { list-style: none; padding: 0 }
+  .none li { border-bottom: 1px solid #ddd; padding: 4px 0 }
+  dt { font-weight: bold }
+  a { color: #0969d9 }
+</style>
+<h1>Lists of every kind</h1>
+<h2>Bread</h2>
+<ul>
+  <li>Flour, water and salt</li>
+  <li>Something that makes it rise
+    <ul>
+      <li>yeast from the shop</li>
+      <li>or a sour dough
+        <ul><li>which takes a week</li><li>and has to be fed</li></ul>
+      </li>
+    </ul>
+  </li>
+  <li>A hot oven</li>
+</ul>
+<h2>In this order</h2>
+<ol>
+  <li>Mix everything in a bowl and wait for an hour. The dough is ready for the next step when it has doubled in size and a finger leaves a mark that closes slowly.</li>
+  <li>Shape it
+    <ol class="letters"><li>fold it in three</li><li>turn it over</li><li>and let it rest</li></ol>
+  </li>
+  <li>Bake it</li>
+</ol>
+<ol start="9"><li>The ninth</li><li>and the tenth, whose number is wider</li></ol>
+<ol class="roman"><li>First part</li><li>Second part</li><li>Third part</li><li>Fourth part</li></ol>
+<ul class="square"><li>A square mark takes the colour of its line</li></ul>
+<ul class="none"><li>No mark at all</li><li>but a thin line below each</li></ul>
+<dl><dt>Crust</dt><dd>The hard part outside.</dd><dt>Crumb</dt><dd>The soft part inside.</dd></dl>
+<p>Back to <a href="article.html">how a line is filled</a>.</p>
+</html>

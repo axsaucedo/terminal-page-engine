@@ -308,7 +308,7 @@ impl<'a> Scene<'a> {
         let is_painted = self.is_control(id) || ["paint", "strict", "content"].iter().any(|word| style.paint.contain.has(word));
         let kind = self.boxes.boxes[id].kind;
         let is_visible = l.overflow_x == Overflow::Visible && l.overflow_y == Overflow::Visible && !is_painted;
-        if is_visible || matches!(kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::Lines if self.boxes.boxes[id].node.is_none()) || matches!(kind, Kind::Inline | Kind::TablePart) {
+        if is_visible || matches!(kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::TablePart) {
             return outer;
         }
         let inner = shrunk(flat, border);
@@ -816,7 +816,8 @@ impl<'a> Scene<'a> {
 impl Rect {
     /// Its sides at the nearest whole numbers.
     fn whole(self) -> Rect {
-        Rect { left: self.left.round(), top: self.top.round(), right: self.right.round(), bottom: self.bottom.round() }
+        let near = |side: f64| (side + 0.5).floor();
+        Rect { left: near(self.left), top: near(self.top), right: near(self.right), bottom: near(self.bottom) }
     }
 }
 

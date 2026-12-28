@@ -789,7 +789,7 @@ fn words(c: C, sets: &[&str], none: &str) -> Option<Words> {
 }
 
 impl Words {
-    fn of(text: &str) -> Words {
+    pub fn of(text: &str) -> Words {
         Words(text.into())
     }
 

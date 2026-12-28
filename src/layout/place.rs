@@ -176,6 +176,11 @@ fn whole(spot: &Spot) -> Rect {
     whole
 }
 
+/// What a line is made of. It has the style of the element around it, which moves and turns only once, as a whole.
+fn is_part(kind: Kind) -> bool {
+    matches!(kind, Kind::Text(_) | Kind::Generated(_) | Kind::Break | Kind::Chance)
+}
+
 /// What the parent of a box sees of it.
 fn seen(spot: &Spot) -> Rect {
     let whole = whole(spot);
@@ -259,7 +264,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             at: wide(at),
             moved: wide((at.0 - still.0, at.1 - still.1)),
             size,
-            own: if boxed.kind == Kind::Inline { None } else { transform::of(&boxed.style, size) },
+            own: if boxed.kind == Kind::Inline || is_part(boxed.kind) { None } else { transform::of(&boxed.style, size) },
             eye: None,
             extent: Extent::new(&placed.layout, own, super::flex::reversed(&boxed.style, boxed.kind)),
         });
@@ -348,7 +353,7 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             place.all = around.inside;
             place.scroller = if is_scroller { Some(parent) } else { around.scroller };
         }
-        if spot.style.layout.position == Position::Sticky {
+        if spot.style.layout.position == Position::Sticky && !is_part(spot.kind) {
             let (x, y) = stick(spot, &place, &spots, &places, page.all.within(page.reachable()), page.padding);
             (place.x, place.y) = (place.x + x, place.y + y);
         }

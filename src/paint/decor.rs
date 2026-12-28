@@ -2,7 +2,7 @@
 
 use super::brush::{Brush, Map, mask_of, pixel};
 use super::image::{Picture, Tiles, fitted as fit, gradient, through};
-use super::raster::{Cap, Clip, Join, P, Path, Pixel, Shape, Source, blur, dashed};
+use super::raster::{Cap, Clip, Join, MOST_SOFT, P, Path, Pixel, Shape, Source, blur, dashed};
 use super::{Scene, is_seen, shrunk};
 use crate::layout::geometry::Flow;
 use crate::layout::transform::Rect;
@@ -10,8 +10,8 @@ use crate::layout::tree::{Drawn, Kind};
 use crate::parse::names as n;
 use crate::parse::tree::{NodeId, Ns};
 use crate::pictures::{Natural, pick};
-use crate::style::properties::{Attachment, BackgroundBox, BackgroundClip, BackgroundSize, Computed, EmptyCells, Image, Line, OutlineLine, Overflow, Pair, Point, Repeat, Shadow};
-use crate::style::values::{Color, Length};
+use crate::style::properties::{Attachment, BackgroundBox, BackgroundClip, BackgroundSize, Computed, Display, EmptyCells, Image, Line, OutlineLine, Overflow, Pair, Point, Repeat, Shadow};
+use crate::style::values::{Color, Ink, Length};
 use std::rc::Rc;
 
 type Radii = [P; 4];
@@ -91,12 +91,26 @@ fn round(brush: &mut Brush, rect: Rect, radii: Radii, source: &Source) {
     if radii == SHARP { brush.rect(rect, source) } else { brush.path(&Path::round(rect, radii), false, source) }
 }
 
-/// Two thirds as light, for the sides of a border that lie in the shadow.
-fn dark(color: Color) -> Color {
+/// The two sides of a border that looks raised or sunk: the one in the shadow and the lit one. Measured in Chromium with 60 colours.
+fn shades(color: Color) -> [Color; 2] {
+    const STEP: i32 = 84;
     let [r, g, b, alpha] = color.to_screen();
-    // Black has no darker side, so its lit side is lighter instead.
-    let byte = |part: f32| (part * 255.0 * 2.0 / 3.0).round() as u8;
-    Color::rgba(byte(r), byte(g), byte(b), alpha)
+    let linear = |part: f32| if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) };
+    let light = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    let bytes = [r, g, b].map(|part| (part * 255.0).round() as i32);
+    let most = bytes.iter().copied().max().unwrap_or(0);
+    // The brightest part goes up or down by the step, and the others keep their share of it.
+    let moved = |by: i32| {
+        let to = (most + by).clamp(0, 255);
+        let [r, g, b] = bytes.map(|part| if most == 0 { to } else { part * to / most } as u8);
+        Color::rgba(r, g, b, alpha)
+    };
+    match light {
+        // What is nearly black has no darker side, so both are lighter.
+        ..0.0145 => [moved(STEP), moved(2 * STEP)],
+        ..0.8315 => [moved(-STEP), moved(STEP)],
+        _ => [moved(-STEP), color],
+    }
 }
 
 impl Scene<'_> {
@@ -122,7 +136,7 @@ impl Scene<'_> {
             border = [0.0; 4];
         }
         let is_empty_cell = style.list.empty_cells == EmptyCells::Hide
-            && style.layout.display == crate::style::properties::Display::TableCell
+            && style.layout.display == Display::TableCell
             && self.pieces.get(piece + 1).is_none_or(|next| next.parent != Some(piece));
         if is_empty_cell && !self.is_collapsed(piece) {
             return;
@@ -155,7 +169,13 @@ impl Scene<'_> {
         }
         let b = &style.border;
         let lines = [b.border_top_style, b.border_right_style, b.border_bottom_style, b.border_left_style];
-        let colors = [b.border_top_color, b.border_right_color, b.border_bottom_color, b.border_left_color].map(|ink| self.color(ink, style));
+        let inks = [b.border_top_color, b.border_right_color, b.border_bottom_color, b.border_left_color];
+        // Without a colour of its own a border that looks raised or sunk is light grey in Chromium, but not that of a table.
+        let is_table = matches!(style.layout.display, Display::Table | Display::InlineTable | Display::TableCell);
+        let colors = std::array::from_fn(|i| match (inks[i], lines[i]) {
+            (Ink::Current, Line::Inset | Line::Outset | Line::Groove | Line::Ridge) if !is_table => Color::rgba(238, 238, 238, 1.0),
+            (ink, _) => self.color(ink, style),
+        });
         if self.is_themed(piece, lines, &colors) {
             let color = if style.paint.opacity < 1.0 { colors[0] } else { Color::rgba(118, 118, 118, 1.0) };
             let radii = if radii == SHARP { [(2.0, 2.0); 4] } else { radii };
@@ -190,7 +210,7 @@ impl Scene<'_> {
         let spread = if shadow.is_inset { -shadow.spread } else { shadow.spread } as f64;
         let (x, y) = (shadow.x as f64, shadow.y as f64);
         let cast = rect.grown([spread; 4]).moved(x, y);
-        let deviation = shadow.blur as f64 / 2.0 * brush.map.size();
+        let deviation = (shadow.blur as f64 / 2.0 * brush.map.size()).min(MOST_SOFT);
         // Sharp corners stay so, and small ones grow by less than the whole spread.
         let grow = |r: f64| {
             let share = if r < spread { 1.0 + (r / spread - 1.0).powi(3) } else { 1.0 };
@@ -562,14 +582,20 @@ fn frame(brush: &mut Brush, rect: Rect, radii: Radii, widths: [f32; 4], lines: [
         return;
     }
     if is_same && radii != SHARP && matches!(lines[first], Line::Dotted | Line::Dashed) && widths.iter().all(|width| *width == widths[0]) {
-        let half = widths.map(|width| width / 2.0);
+        // Chromium draws along whole pixels and cuts off what sticks out.
+        let half = widths.map(|width| (width / 2.0).floor().max(0.5));
+        let mask = mask_of(&Path::round(rect, radii), false, &brush.map, brush.area());
+        let mut clip = brush.clip.clone();
+        clip.area = clip.area.within(mask.area);
+        clip.masks.push(Rc::new(mask));
+        let mut brush = Brush { canvas: brush.canvas, clip: &clip, map: brush.map };
         let middle = Path::round(shrunk(rect, half), inner_radii(radii, half));
         let width = widths[0] as f64;
         for (points, _) in middle.flat(&|p| p) {
             let length: f64 = (0..points.len()).map(|i| (points[i], points[(i + 1) % points.len()])).map(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1)).sum();
             let (dash, gap) = dash_of(lines[first], width);
             let count = (length / (dash + gap)).round().max(1.0);
-            let is_round = lines[first] == Line::Dotted && width >= 3.0;
+            let is_round = lines[first] == Line::Dotted && width >= 4.0;
             let (dash, cap) = if is_round { (0.001, Cap::Round) } else { (dash, Cap::Butt) };
             let lines: Vec<_> = dashed(&points, true, &[dash, length / count - dash], 0.0).into_iter().map(|line| (line, false)).collect();
             brush.lines(&lines, width, Join::Bevel, cap, &ink);
@@ -577,7 +603,16 @@ fn frame(brush: &mut Brush, rect: Rect, radii: Radii, widths: [f32; 4], lines: [
         return;
     }
     for i in (0..4).filter(|i| is_there(*i)) {
-        let part = part_of(rect, radii, widths, i);
+        let is_raised = matches!(lines[i], Line::Inset | Line::Outset | Line::Groove | Line::Ridge);
+        let is_one = |a: usize, b: usize| is_raised && radii == SHARP && is_there(a) && is_there(b) && lines[a] == lines[b] && colors[a] == colors[b];
+        // Two sides of one shade are one shape, or the ground shows as a thin line between them.
+        let part = match i {
+            0 if is_one(0, 3) => part_of(rect, radii, widths, 0).and(part_of(rect, radii, widths, 3)),
+            1 if is_one(1, 2) => part_of(rect, radii, widths, 1).and(part_of(rect, radii, widths, 2)),
+            2 if is_one(1, 2) => continue,
+            3 if is_one(0, 3) => continue,
+            _ => part_of(rect, radii, widths, i),
+        };
         let (line, color) = (lines[i], colors[i]);
         if color.alpha == 0.0 {
             continue;
@@ -596,7 +631,8 @@ fn frame(brush: &mut Brush, rect: Rect, radii: Radii, widths: [f32; 4], lines: [
         let half = widths.map(|width| (width / 2.0).round());
         let third = widths.map(|width| (width / 3.0).ceil());
         let is_dark = |line: Line| (line == Line::Inset) == matches!(i, 0 | 3);
-        let shade = |line: Line| Source::Plain(pixel(if is_dark(line) { dark(color) } else { color }));
+        let [dark, lit] = shades(color);
+        let shade = |line: Line| Source::Plain(pixel(if is_dark(line) { dark } else { lit }));
         match line {
             Line::Inset | Line::Outset => brush.path(&ring([0.0; 4], widths), true, &shade(line)),
             Line::Groove | Line::Ridge => {
@@ -656,8 +692,16 @@ fn dash_of(line: Line, width: f64) -> (f64, f64) {
     }
 }
 
+/// From where to where along a side something can be seen.
+fn seen_along(brush: &Brush, rect: Rect, is_across: bool) -> P {
+    let Some(back) = brush.map.inverse() else { return (0.0, 0.0) };
+    let area = brush.area();
+    let seen = back.rect(Rect { left: area.x0 as f64, top: area.y0 as f64, right: area.x1 as f64, bottom: area.y1 as f64 });
+    if is_across { (seen.left - rect.left, seen.right - rect.left) } else { (seen.top - rect.top, seen.bottom - rect.top) }
+}
+
 /// One straight border, by the number of its side.
-fn side(brush: &mut Brush, rect: Rect, number: usize, line: Line, color: Color) {
+pub fn side(brush: &mut Brush, rect: Rect, number: usize, line: Line, color: Color) {
     let is_across = number % 2 == 0;
     let (length, width) = if is_across { (rect.width(), rect.height()) } else { (rect.height(), rect.width()) };
     let ink = Source::Plain(pixel(color));
@@ -667,15 +711,31 @@ fn side(brush: &mut Brush, rect: Rect, number: usize, line: Line, color: Color) 
     match line {
         Line::Dotted | Line::Dashed => {
             let (dash, gap) = dash_of(line, width);
-            let count = ((length + gap) / (dash + gap)).round().max(1.0);
-            let step = if count > 1.0 { (length - dash) / (count - 1.0) } else { length };
-            let is_round = line == Line::Dotted && width >= 3.0;
+            if line == Line::Dotted && width < 4.0 {
+                // Squares: one at each end, and between them as many as fit, with what is left over at both sides.
+                let inner = length - 2.0 * width;
+                let fit = (inner - width) / (2.0 * width);
+                let count = if width < 3.0 { (fit + 0.5).floor() } else { (fit - 0.5).ceil() }.max(0.0);
+                let first = width + (inner - (2.0 * count - 1.0) * width) / 2.0;
+                let seen = seen_along(brush, rect, is_across);
+                let from = ((seen.0 - first) / (2.0 * width)).floor().clamp(0.0, count) as usize;
+                let to = ((seen.1 - first) / (2.0 * width)).ceil().clamp(0.0, count) as usize;
+                for at in (from..to).map(|i| first + i as f64 * 2.0 * width).chain([0.0, length - width]) {
+                    let dot = if is_across { Rect { left: rect.left + at, right: rect.left + at + width, ..rect } } else { Rect { top: rect.top + at, bottom: rect.top + at + width, ..rect } };
+                    brush.rect(brush.map.near(dot, 1.0), &ink);
+                }
+                return;
+            }
+            // As many as leave a gap that comes closest to the usual one.
+            let step_of = |count: f64| if count > 1.0 { (length - dash) / (count - 1.0) } else { f64::MAX };
+            let fewer = ((length + gap) / (dash + gap)).floor().max(1.0);
+            let off = |count: f64| (step_of(count) - dash - gap).abs();
+            let count = if off(fewer + 1.0) <= off(fewer) { fewer + 1.0 } else { fewer };
+            let step = if count > 1.0 { step_of(count) } else { length };
+            let is_round = line == Line::Dotted;
             let mut path = Path::default();
             // Only what can be seen is made, because a side can be very long.
-            let Some(back) = brush.map.inverse() else { return };
-            let area = brush.area();
-            let seen = back.rect(Rect { left: area.x0 as f64, top: area.y0 as f64, right: area.x1 as f64, bottom: area.y1 as f64 });
-            let (from, to) = if is_across { (seen.left - rect.left, seen.right - rect.left) } else { (seen.top - rect.top, seen.bottom - rect.top) };
+            let (from, to) = seen_along(brush, rect, is_across);
             let (first, last) = (((from - dash) / step).floor().max(0.0), (to / step).ceil().min(count - 1.0));
             let mut i = first;
             while i <= last {
@@ -693,13 +753,14 @@ fn side(brush: &mut Brush, rect: Rect, number: usize, line: Line, color: Color) 
         }
         Line::Groove | Line::Ridge => {
             let half = (width / 2.0).round();
-            let (first, second) = if (line == Line::Groove) == matches!(number, 0 | 3) { (dark(color), color) } else { (color, dark(color)) };
+            let [dark, lit] = shades(color);
+            let (first, second) = if (line == Line::Groove) == matches!(number, 0 | 3) { (dark, lit) } else { (lit, dark) };
             brush.rect(part(0.0, half), &Source::Plain(pixel(first)));
             brush.rect(part(half, width), &Source::Plain(pixel(second)));
         }
         Line::Inset | Line::Outset => {
             let is_dark = (line == Line::Inset) == matches!(number, 0 | 3);
-            brush.rect(rect, &Source::Plain(pixel(if is_dark { dark(color) } else { color })));
+            brush.rect(rect, &Source::Plain(pixel(shades(color)[!is_dark as usize])));
         }
         _ => brush.rect(rect, &ink),
     }

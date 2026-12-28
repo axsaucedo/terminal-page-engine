@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font: 20px/1.4 Helvetica }
+  div { position: absolute; left: 60px; height: 30px; width: 400px }
+  .hidden::after { content: "Collapse"; position: absolute; left: -10px; top: 0; width: 0; height: 0; overflow: hidden }
+  .narrow::before { content: "Cut in half"; display: inline-block; width: 50px; overflow: hidden; white-space: nowrap }
+  .low::before { content: "One line and another one"; display: block; width: 100px; height: 25px; overflow: hidden; background: #dde }
+  .down { writing-mode: vertical-rl; height: 200px; width: auto; border: 1px solid #888 }
+</style>
+<div class="hidden" style="top: 20px">Nothing stands before this</div>
+<div class="narrow" style="top: 60px"> and the rest</div>
+<div class="low" style="top: 100px"></div>
+<div class="down" style="top: 160px">Down gypsy</div>
+<div class="down" style="top: 160px; left: 120px; font-family: Times">Down <b>gypsy</b></div>
+<div style="top: 60px; left: 560px; width: 300px; font-size: 36px">To Tu AVAW LY</div>
+<div class="down" style="top: 160px; left: 180px; font: 14px Menlo">Down gypsy</div>
+<div class="down" style="top: 160px; left: 240px; text-orientation: sideways">Down 日本 gypsy</div>
+<div class="down" style="top: 160px; left: 360px; writing-mode: vertical-lr; line-height: 2">Down gypsy, and more of it</div>
+<div class="down" style="top: 160px; left: 480px; font-size: 13px">Down <span style="font-size: 26px">gypsy</span></div>

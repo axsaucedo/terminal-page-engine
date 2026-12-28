@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Three cards</title>
+<style>
+  * { box-sizing: border-box }
+  body { font: 16px/1.5 system-ui, sans-serif; color: #222; margin: 0; background: #f6f4fa }
+  header { display: flex; align-items: center; gap: 16px; background: #2a1040; color: #ffffff; padding: 14px 32px }
+  header h1 { margin: 0; font-size: 26px }
+  nav { display: flex; gap: 16px; margin-left: auto }
+  nav a { color: #d9b8ff }
+  main { padding: 24px 32px }
+  .cards { display: flex; gap: 16px }
+  .card { flex: 1; background: #ffffff; border: 1px solid #cfc4de; border-radius: 12px; padding: 16px; display: flex; flex-direction: column }
+  .card.wide { flex: 2 }
+  .card h2 { margin: 0; font-size: 20px }
+  .card a { margin-top: auto; align-self: flex-start; color: #0969d9 }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; width: 420px }
+  .tag { border: 1px solid #a870ff; border-radius: 999px; padding: 2px 12px; font-size: 13px }
+  .tag.full { background: #6b3fa0; border-color: #6b3fa0; color: #ffffff }
+  .numbers { display: flex; justify-content: space-between; margin-top: 20px; border-top: 1px solid #cfc4de; padding-top: 12px }
+  .numbers b { display: block; font-size: 28px; line-height: 1.2 }
+</style>
+<header><h1>Three cards</h1><nav><a href="article.html">Article</a><a href="lists.html">Lists</a><a href="table.html">Table</a></nav></header>
+<main>
+<div class="cards">
+  <div class="card"><h2>One share</h2><p>A short card.</p><a href="ledger.html">Open</a></div>
+  <div class="card wide"><h2>Two shares</h2><p>This card is twice as wide, because it takes two shares of the free room. Its text is longer and makes the whole row taller.</p><a href="review.html">Open</a></div>
+  <div class="card"><h2>One share</h2><p>The links stand on one line at the bottom, whatever the text above them does.</p><a href="plain.html">Open</a></div>
+</div>
+<div class="tags"><span class="tag full">all</span><span class="tag">layout</span><span class="tag">letters</span><span class="tag">pictures</span><span class="tag">round corners</span><span class="tag">a second row</span><span class="tag">done</span></div>
+<div class="numbers"><div><b>316</b>checks passed</div><div><b>2</b>checks failed</div><div><b>0</b>checks skipped</div></div>
+</main>
+</html>
