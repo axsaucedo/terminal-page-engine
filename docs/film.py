@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "suite"))
 import look, pane
 from PIL import Image, ImageDraw, ImageFont
 
-SIZE, (W, H), BAR, GROUND = (90, 28), pane.CELL, 64, (18, 8, 28)
+SIZE, (W, H), BAR, GROUND = (96, 28), pane.CELL, 64, (18, 8, 28)
 TICK = 0.05
 MENLO, LABEL = (ImageFont.truetype(f, s) for f, s in (("/System/Library/Fonts/Menlo.ttc", 26), ("/System/Library/Fonts/HelveticaNeue.ttc", 32)))
 OPEN = "page-engine suite/looks/cards.html"
@@ -19,9 +19,8 @@ OPEN = "page-engine suite/looks/cards.html"
 # What is typed, the key as the line names it, what the line says, what must be on the screen then, and how long to watch.
 STORY = [
     (OPEN + "\r", "", "Open an HTML file in the terminal", lambda t: t.screen(), 2.2),
-    ("j", "j", "a line down", None, 0.35),
-    ("j", "j", "a line down", None, 0.35),
-    ("j", "j", "a line down", None, 0.9),
+    ("d", "d", "half a page down", None, 1.2),
+    ("?", "?", "names the keys in the last line", lambda t: "j k" in t.status(), 2.2),
     ("g", "g", "to the start", None, 1),
     ("f", "f", "puts a letter on each link", pane.labels, 1.8),
     ("a", "a", "follows the first link", lambda t: "How a line" in t.status(), 2),
@@ -30,7 +29,6 @@ STORY = [
     ("/card", "/", "search", lambda t: "/card" in t.status(), 0.6),
     ("\r", "Enter", "marks the first match", lambda t: "1 of" in t.status(), 1.5),
     ("n", "n", "the next match", lambda t: "2 of" in t.status(), 1.2),
-    ("n", "n", "the next match", lambda t: "3 of" in t.status(), 1.2),
     ("q", "q", "quit, and the terminal is as it was", lambda t: "$" in t.line(2), 1.8),
 ]
 
@@ -93,13 +91,15 @@ def record(folder):
         t.until(lambda: t.line(1) == "$")
         film, still = Recorder(t), None
         film.says = STORY[0][1:3]
-        film.watch(0.6)
+        film.watch(0.3)
         for typed, key, words, there, seconds in STORY:
             film.says = key, words
-            for i, c in enumerate(typed):
-                t.press(c)
-                if len(typed) > 1 and c != "\r":
-                    film.watch(TICK if len(typed) > 9 else 0.15)
+            # The command is typed two letters at a time, so that the page is seen soon.
+            parts = [OPEN[i:i + 2] for i in range(0, len(OPEN), 2)] + ["\r"] if typed.startswith(OPEN) else typed
+            for part in parts:
+                t.press(part)
+                if len(parts) > 1 and part != "\r":
+                    film.watch(TICK if typed.startswith(OPEN) else 0.15)
             if there:
                 film.watch(20, there)
             film.watch(seconds)

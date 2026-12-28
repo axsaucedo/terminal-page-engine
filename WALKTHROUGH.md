@@ -265,7 +265,7 @@ target/release/page-engine suite/looks/cards.html
 
 ![A page with three cards, and a letter on each link](docs/viewer.png)
 
-*File: `docs/viewer.png`. What the viewer sends to a terminal of 90 columns, after `f` was pressed. Drawn by `make film`.*
+*File: `docs/viewer.png`. What the viewer sends to a terminal of 96 columns, after `f` was pressed. Drawn by `make film`.*
 
 Press `f` and then `a` to open the first link, `j` and `k` to scroll, `/` to search, `H` to go back and `q` to quit. `target/release/page-engine --help` lists all keys.
 
