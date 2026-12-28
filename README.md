@@ -2,7 +2,7 @@
 
 A small browser engine for the terminal. It opens an HTML file and shows it as a page: headings, text, lists, tables, links and pictures, with the fonts of your Mac. The keys are Vim's, and a link opens the next page.
 
-![A page in the terminal, with a letter on each link](docs/viewer.png)
+![A film of the program. A shell opens an HTML file, and three cards appear in the terminal as a page. j scrolls it, f puts a letter on each link, and a opens the first one, an article. Space goes a page down and H back to the cards. A search for "card" marks one match after the other, and q returns to the shell.](docs/film.webp)
 
 It is written in Rust without a single crate: the parser, the styles, the layout and the painter are all in `src/`.
 
