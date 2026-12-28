@@ -248,6 +248,11 @@ impl Work<'_> {
             }
             items.push(self.flex_item(id, c, inner));
         }
+        // In a container whose size is known only a size that could have changed beside other items is still taken as it was asked.
+        if c.is_definite.inline {
+            let is_alone = items.len() == 1;
+            items.iter_mut().filter(|item| is_alone || item.grow == 0.0 && item.shrink == 0.0).for_each(|item| item.asked = None);
+        }
         let room = c.room.inline.unwrap_or(c.limits.inline.1);
         let mut lines: Vec<Line> = Vec::new();
         let (mut first, mut length) = (0, 0.0);
@@ -395,7 +400,7 @@ impl Work<'_> {
         .max(edges.inline);
         let limits = Axes::new((least, most), cross_limits);
         let hypothetical = clamp(base, limits.inline);
-        let is_asked = !c.is_definite.inline && !is_across && matches!(main_size, Size::Length(Length::Px(_)));
+        let is_asked = !is_across && matches!(main_size, Size::Length(Length::Px(_)));
         Item {
             id,
             own,

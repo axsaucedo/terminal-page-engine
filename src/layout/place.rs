@@ -300,11 +300,12 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
             let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
             let height = if is_vertical { whole.width() } else { whole.height() };
+            let is_whole = scrolls(spot.style);
             let is_auto = autos(spot.style);
             let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
             in_flow = Some(whole.grown(std::array::from_fn(|side| {
                 let is_across = (side % 2 == 0) != is_vertical;
-                let margin = if is_across && height == 0.0 { 0.0 } else { spot.placed.margin[side] as f64 };
+                let margin = if is_across && height == 0.0 && !is_whole { 0.0 } else { spot.placed.margin[side] as f64 };
                 margin.max(if is_auto[side] { 0.0 } else { least[side] })
             })));
         }

@@ -791,7 +791,8 @@ impl<'a> Work<'a> {
             if known != heights {
                 across = self.size_tracks(grid, true, columns, &known);
                 let again = grid.areas(true, &across, columns);
-                if again != widths {
+                let differs = |item: usize| grid.items[item].is_across && known[item] != heights[item];
+                if again != widths || (0..grid.items.len()).any(differs) && rows.limits.1 < length {
                     // By now the height is settled.
                     let height = length.min(rows.limits.1).max(rows.limits.0);
                     let available =
@@ -1250,6 +1251,14 @@ impl<'a> Work<'a> {
                 let is_word = matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
                 let is_cut = boxes.boxes[item.id].kind == Kind::Grid && is_word && told != Some(measured.size.block);
                 if !hangs && !is_cut && is_same {
+                    layout = measured;
+                }
+            }
+            if item.is_across && !self.has_filled_rows(item.id) {
+                // What fills the room down its lines had none when it was measured.
+                let known = Axes::new(Available::Max, Available::Length(height));
+                let measured = self.lay(item.id, &self.space_in_area(grid, item, known));
+                if !measured.hangs && measured.size == layout.size {
                     layout = measured;
                 }
             }
