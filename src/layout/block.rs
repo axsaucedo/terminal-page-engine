@@ -295,7 +295,8 @@ impl Work<'_> {
             content.least = layout.size.block;
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
-        let offset = Axes::new(content.start - gap - layout.size.inline, inner.origin.block + top);
+        // Floats from the other end that leave no room do not push it out.
+        let offset = Axes::new(content.start.max(0.0) - gap - layout.size.inline, inner.origin.block + top);
         content.children.push(Placed { id: marker, offset, moved: Axes::default(), margin: [0.0; 4], layout });
         content
     }

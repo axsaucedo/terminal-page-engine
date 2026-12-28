@@ -846,7 +846,8 @@ impl Work<'_> {
         nodes[0].from = shift;
         // The box in which a wbr stood last.
         let (mut current, mut chance) = (0, 0);
-        let (mut at, mut is_there) = (shift, false);
+        // The marker beside an item makes a line of an empty inline box.
+        let (mut at, mut is_there) = (shift, self.boxes.boxes[id].marker.is_some() && out.baselines[0].is_none() && order.iter().any(|laid| laid.part == Part::Open));
         let (mut leaves, mut below): (Vec<Leaf>, Vec<usize>) = (Vec::new(), Vec::new());
         for laid in &order {
             let Laid { piece, id: own_id, .. } = laid;
