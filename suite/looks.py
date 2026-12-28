@@ -7,6 +7,9 @@
 The rule: each pixel must lie, in red, green and blue, between the darkest and the lightest value within NEAR pixels of its place in the other
 picture, give or take SOFT, and this is asked both ways. A page is wrong if any square of 25 by 25 pixels has more than SPOT pixels that do not.
 
+Firefox passes only table.html, with 0. Where its letters stand in the same place they give nearly nothing, so the rule is strict about places and
+not about how letters are drawn. It fails by lines that stand more than a point elsewhere, and by its own dashes and greys of old table borders.
+
 Source of truth: Chromium's pictures of the same pages, recorded, 900 CSS pixels wide, 2 pixels a point, the whole page.
 A wrong page leaves theirs, ours and the difference side by side in tmp/looks.
 """
@@ -91,7 +94,7 @@ def painted(engine, heights):
     return pictures
 
 
-def keep(page, right, ours, marks):
+def keep(page, right, ours, marks, engine):
     """Theirs, ours, and theirs in the dark with the strays in red, side by side."""
     KEEP.mkdir(parents=True, exist_ok=True)
     dark = Image.blend(right, Image.new("RGB", right.size, (20, 8, 30)), 0.8)
@@ -99,7 +102,7 @@ def keep(page, right, ours, marks):
     w, h, top = *right.size, 60
     sheet = Image.new("RGB", (3 * w + 80, h + top + 20), (20, 8, 30))
     draw = ImageDraw.Draw(sheet)
-    for n, (name, picture) in enumerate((("Chromium", right), ("ours", ours), ("what differs", dark))):
+    for n, (name, picture) in enumerate((("Chromium", right), (engine if engine in BROWSERS else "ours", ours), ("what differs", dark))):
         x = 20 + n * (w + 20)
         draw.text((x, 12), name, fill=look.STOPS[n], font_size=32)
         sheet.paste(picture, (x, top))
@@ -122,7 +125,7 @@ def compare(engine, pages):
         most, (x, y), marks = judge(truth(page), pictures[page])
         rows.append((page, f"{most} of {SPOT}"))
         if most > SPOT:
-            notes.append(f"{page}: worst at {x}, {y} points, see {keep(page, truth(page), pictures[page], marks)}")
+            notes.append(f"{page}: worst at {x}, {y} points, see {keep(page, truth(page), pictures[page], marks, engine)}")
     print(look.table("strays in the worst square", rows))
     print("\n".join([look.ink("wrong  ", look.ERROR) + note for note in notes] or [look.ink("right  ", look.DONE) + "every page looks right"]))
     return bool(notes)
