@@ -278,16 +278,18 @@ impl Work<'_> {
         });
         // In a box of lines the lines have the baseline, and else the first child that has one.
         let (first, line) = match self.boxes.boxes[id].kind {
-            Kind::Lines => (0, content.baselines[0]),
-            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((0, None), |(i, line)| (i, Some(line))),
+            Kind::Lines => (None, content.baselines[0]),
+            _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((None, None), |(i, line)| (Some(i), Some(line))),
         };
         let mut top = 0.0;
         if let Some(line) = line {
             let line = line - inner.origin.block;
-            let shift = (own - line).max(0.0);
+            // What counts is how far down the line is in the child, wherever that stands.
+            let inside = first.and_then(|first| content.children[first].layout.baselines[0]).unwrap_or(line);
+            let shift = (own - inside).max(0.0);
             top = line + shift - own;
             if shift > 0.0 {
-                content.children[first..].iter_mut().for_each(|child| child.offset.block += shift);
+                content.children[first.unwrap_or(0)..].iter_mut().for_each(|child| child.offset.block += shift);
                 content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
                 content.baselines = content.baselines.map(|line| line.map(|line| line + shift));
                 content.block += shift;
