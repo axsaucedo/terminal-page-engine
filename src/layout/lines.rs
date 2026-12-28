@@ -96,6 +96,8 @@ struct Beside<'a> {
     placed: Vec<(usize, (f32, f32), usize)>,
     /// Those that did not fit on the line. They come below it.
     pending: Vec<usize>,
+    /// The first in placed that met the line behind something else on it.
+    own: Option<usize>,
 }
 
 impl Beside<'_> {
@@ -107,13 +109,16 @@ impl Beside<'_> {
     }
 
     /// Meets a float on the line. Gives the new room if it stands beside the line.
-    fn meet(&mut self, work: &Work, item: usize, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    fn meet(&mut self, work: &Work, item: usize, is_inside: bool, fits: impl Fn(f32) -> bool) -> Option<f32> {
         let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
         // Neither does one stand beside the line that has to clear others further down.
         let is_low = self.floats.cleared(clears(work.style(loose.id), self.inner.flow)) > self.top;
         if !self.pending.is_empty() || is_low || !fits(loose.size.inline) {
             self.pending.push(item);
             return None;
+        }
+        if is_inside {
+            self.own = self.own.or(Some(self.placed.len()));
         }
         self.place(work, item, self.top);
         self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
@@ -130,6 +135,7 @@ impl Beside<'_> {
         if let Some(first) = self.placed.iter().position(|(item, ..)| *item >= line.next.item) {
             self.floats.truncate(self.placed[first].2);
             self.placed.truncate(first);
+            self.own = self.own.filter(|own| *own < first);
             self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
         }
     }
@@ -233,11 +239,11 @@ impl Work<'_> {
             _ => inner.at.top,
         };
         let ends = inner.ends();
-        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new() };
+        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new(), own: None };
         loop {
             let indent = indent(style, inner.inline, is_first);
             let (first, count_before) = (beside.placed.len(), beside.floats.count());
-            beside.height = 0.0;
+            (beside.height, beside.own) = (0.0, None);
             let (line, height) = loop {
                 beside.top = base + top;
                 beside.ends = beside.floats.sides(beside.top, beside.height, ends);
@@ -263,7 +269,17 @@ impl Work<'_> {
                 let last = if has_marker { line.pieces.len() } else { line.pieces.iter().rposition(counts).map_or(0, |last| last + 1) };
                 let is_opened = |piece: &&Piece| content.items[piece.item].part == Part::Open;
                 let empty: f32 = line.pieces[last..].iter().skip_while(|piece| last > 0 && !is_opened(piece)).map(|piece| piece.width).sum();
-                let is_long = line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 && beside.ends != ends;
+                let mut is_long = line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 && beside.ends != ends;
+                // A line goes below the floats that were there before it, and takes its own along.
+                if let Some((own, count)) = beside.own.filter(|_| is_long).map(|own| (own, beside.placed[own].2)) {
+                    let before = beside.floats.first(count);
+                    is_long = before.sides(beside.top, beside.height, ends) != ends;
+                    if is_long {
+                        beside.floats.truncate(count);
+                        beside.placed.truncate(own);
+                        beside.own = None;
+                    }
+                }
                 if (is_long || beside.floats.is_lost(beside.top, beside.height, ends))
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -500,18 +516,18 @@ impl Work<'_> {
                 // After a box that is too wide a float starts a new line, and nothing else that follows does. Not from inside an inline box.
                 Part::Float if is_boxed && opened == 0 && filled - tail > room && point.is_some() => end = point,
                 Part::Float => {
-                    // It leaves room for the ends of the boxes around it.
-                    let (mut depth, mut ends) = (0, 0.0);
+                    // It leaves room for the ends of the boxes around it that follow right away.
+                    let mut ends = 0.0;
                     for (item, width) in items[index..].iter().zip(&widths[index..]) {
                         match item.part {
-                            Part::Open => depth += 1,
-                            Part::Close if depth > 0 => depth -= 1,
                             Part::Close => ends += width,
-                            _ => {}
+                            Part::Float | Part::Away => {}
+                            Part::Text if item.from == item.to => {}
+                            _ => break,
                         }
                     }
                     let fits = |float: f32| point.is_none() && width <= indent || width - tail + ends + float <= room;
-                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
+                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, width > indent, fits)) {
                         room = new + 1.0 / 64.0;
                     }
                 }

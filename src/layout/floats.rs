@@ -48,6 +48,11 @@ impl Floats {
         self.all.truncate(count);
     }
 
+    /// The floats as they were when there were so many.
+    pub fn first(&self, count: usize) -> Floats {
+        Floats { all: self.all[..count].to_vec(), ..Floats::default() }
+    }
+
     pub fn guess(&mut self, margins: f32) {
         let (least, most) = self.guessed.unwrap_or((margins, margins));
         self.guessed = Some((least.min(margins), most.max(margins)));
