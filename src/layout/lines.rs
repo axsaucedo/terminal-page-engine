@@ -269,7 +269,8 @@ impl Work<'_> {
                 }
                 let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
                 if count == 0 {
-                    out.start = start;
+                    // A float of its own that is wider than the item does not push the marker.
+                    out.start = if start > inner.inline && beside.placed.len() > first { 0.0 } else { start };
                 }
                 let start = Axes::new(inner.origin.inline + start, inner.origin.block + top);
                 let before = (out.children.len(), out.waiting.len(), out.baselines, around.clone());
