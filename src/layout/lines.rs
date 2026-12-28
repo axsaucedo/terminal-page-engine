@@ -96,6 +96,8 @@ struct Beside<'a> {
     placed: Vec<(usize, (f32, f32), usize)>,
     /// Those that did not fit on the line. They come below it.
     pending: Vec<usize>,
+    /// The first in placed that met the line behind something else on it.
+    own: Option<usize>,
 }
 
 impl Beside<'_> {
@@ -107,13 +109,16 @@ impl Beside<'_> {
     }
 
     /// Meets a float on the line. Gives the new room if it stands beside the line.
-    fn meet(&mut self, work: &Work, item: usize, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    fn meet(&mut self, work: &Work, item: usize, is_inside: bool, fits: impl Fn(f32) -> bool) -> Option<f32> {
         let loose = self.loose[item].as_ref().filter(|_| !self.placed.iter().any(|(placed, ..)| *placed == item))?;
-        // Neither does one stand beside the line that has to clear others further down.
+        // Neither does one stand beside the line that has to clear others further down, unless it comes before all else.
         let is_low = self.floats.cleared(clears(work.style(loose.id), self.inner.flow)) > self.top;
-        if !self.pending.is_empty() || is_low || !fits(loose.size.inline) {
+        if !self.pending.is_empty() || is_low && is_inside || !fits(loose.size.inline) {
             self.pending.push(item);
             return None;
+        }
+        if is_inside {
+            self.own = self.own.or(Some(self.placed.len()));
         }
         self.place(work, item, self.top);
         self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
@@ -130,6 +135,7 @@ impl Beside<'_> {
         if let Some(first) = self.placed.iter().position(|(item, ..)| *item >= line.next.item) {
             self.floats.truncate(self.placed[first].2);
             self.placed.truncate(first);
+            self.own = self.own.filter(|own| *own < first);
             self.ends = self.floats.sides(self.top, self.height, self.inner.ends());
         }
     }
@@ -165,6 +171,10 @@ struct Node {
     base: f32,
     frame: Frame,
     has_text: bool,
+    /// It goes on over the line, and only the space that folds at its end is in it. Chromium leaves it on the baseline.
+    is_plain: bool,
+    /// Only its end is on this line, with nothing before it. Chromium has no piece of it here.
+    is_gone: bool,
 }
 
 /// Something without boxes of its own on the line: text, or a box from Measured.
@@ -231,11 +241,11 @@ impl Work<'_> {
             _ => inner.at.top,
         };
         let ends = inner.ends();
-        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new() };
+        let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new(), own: None };
         loop {
             let indent = indent(style, inner.inline, is_first);
             let (first, count_before) = (beside.placed.len(), beside.floats.count());
-            beside.height = 0.0;
+            (beside.height, beside.own) = (0.0, None);
             let (line, height) = loop {
                 beside.top = base + top;
                 beside.ends = beside.floats.sides(beside.top, beside.height, ends);
@@ -245,8 +255,34 @@ impl Work<'_> {
                 let (left, right) = beside.ends;
                 let room = right - left;
                 // Where not even one word fits, the line goes down to where the floats leave more room.
-                if (line.width + indent > room + 1.0 / 64.0 && ends.0 < ends.1 || beside.floats.is_lost(beside.top, ends))
-                    && beside.ends != ends
+                // Empty inline boxes at the end do not count, but the marker of an item beside the line makes it one that is not empty.
+                let counts = |piece: &Piece| {
+                    let item = &content.items[piece.item];
+                    match item.part {
+                        // The end of a box that started on a line before counts.
+                        Part::Close if !line.pieces.iter().any(|piece| content.items[piece.item].part == Part::Open && content.items[piece.item].id == item.id) => true,
+                        Part::Open | Part::Close => boxes.boxes[item.id].is_cut != [false; 2],
+                        Part::Float | Part::Away => false,
+                        Part::Text => piece.from < piece.to,
+                        _ => true,
+                    }
+                };
+                let has_marker = beside.floats.has_marker;
+                let last = if has_marker { line.pieces.len() } else { line.pieces.iter().rposition(counts).map_or(0, |last| last + 1) };
+                let is_opened = |piece: &&Piece| content.items[piece.item].part == Part::Open;
+                let empty: f32 = line.pieces[last..].iter().skip_while(|piece| last > 0 && !is_opened(piece)).map(|piece| piece.width).sum();
+                let mut is_long = line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 && beside.ends != ends;
+                // A line goes below the floats that were there before it, and takes its own along.
+                if let Some((own, count)) = beside.own.filter(|_| is_long).map(|own| (own, beside.placed[own].2)) {
+                    let before = beside.floats.first(count);
+                    is_long = before.sides(beside.top, beside.height, ends) != ends;
+                    if is_long {
+                        beside.floats.truncate(count);
+                        beside.placed.truncate(own);
+                        beside.own = None;
+                    }
+                }
+                if (is_long || beside.floats.is_lost(beside.top, beside.height, ends))
                     && let Some(below) = beside.floats.below(beside.top)
                 {
                     (top, beside.height) = (below - base, 0.0);
@@ -255,7 +291,8 @@ impl Work<'_> {
                 }
                 let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
                 if count == 0 {
-                    out.start = start;
+                    // A float of its own that is wider than the item does not push the marker.
+                    out.start = if start > inner.inline && beside.placed.len() > first { 0.0 } else { start };
                 }
                 let start = Axes::new(inner.origin.inline + start, inner.origin.block + top);
                 let before = (out.children.len(), out.waiting.len(), out.baselines, around.clone());
@@ -280,7 +317,12 @@ impl Work<'_> {
             if let Some(height) = height {
                 top += height;
                 count += 1;
+                beside.floats.has_marker = false;
                 is_first = style.text.text_indent.is_each_line && line.is_ended;
+            }
+            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
+            if inner.flow.is_rtl {
+                beside.pending.reverse();
             }
             for item in std::mem::take(&mut beside.pending) {
                 beside.place(self, item, base + top);
@@ -414,6 +456,23 @@ impl Work<'_> {
         Some(snap(high as f64))
     }
 
+    /// The items that end inline boxes right after a break still stand on its line, and so do spaces before them that fold.
+    fn after_closes(&self, content: &Content, pieces: &mut Vec<Piece>, mut index: usize, widths: &[f32]) -> Place {
+        let items = &content.items;
+        loop {
+            let folds = |item: &&Item| {
+                item.part == Part::Text && content.text[item.from..item.to].iter().all(|c| *c != '\n' && vanishes(*c, self.style(item.id)))
+            };
+            let folded = items[index..].iter().take_while(folds).count();
+            if items.get(index + folded).is_none_or(|item| item.part != Part::Close) {
+                return Place { item: index, at: items.get(index).map_or(0, |item| item.from) };
+            }
+            index += folded;
+            pieces.push(Piece { item: index, from: items[index].from, to: items[index].from, width: widths[index] });
+            index += 1;
+        }
+    }
+
     /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
     #[allow(clippy::too_many_arguments)]
     fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool, mut beside: Option<&mut Beside>) -> Line {
@@ -438,6 +497,10 @@ impl Work<'_> {
         let (mut tail, mut is_boxed) = (0.0, false);
         // Whether the last character lets a line end after it.
         let mut last_wraps = false;
+        // The last place in or right after a text that may be split anywhere, and how far the line went without the starts of boxes behind that.
+        let (mut split, mut filled): (Option<Stop>, f32) = (None, 0.0);
+        // Behind closed boxes with nothing in them, before anything else on the line. Beside floats Chromium leaves those there though they do not fit.
+        let mut empty: Option<Stop> = None;
         let mut index = start.item;
         while let Some(item) = items.get(index) {
             let boxed = &self.boxes.boxes[item.id];
@@ -446,13 +509,26 @@ impl Work<'_> {
             let stop = |line: &Line, to: usize, next: Place| Stop { pieces: line.pieces.len(), to, next, is_hyphen: false };
             let whole = |line: &mut Line| line.pieces.iter_mut().last().into_iter().for_each(|piece| piece.to = item.to);
             let mut end = None;
+            let is_beside = beside.as_ref().is_some_and(|beside| beside.ends != beside.inner.ends());
+            if matches!(item.part, Part::Text | Part::Atomic | Part::Break) && from < item.to && width > room && is_beside && opened == 0 {
+                end = empty;
+            }
             match item.part {
+                _ if end.is_some() => {}
                 Part::Away => {}
-                // After a box that is too wide a float starts a new line, and nothing else that follows does.
-                Part::Float if is_boxed && width - tail > room && point.is_some() => end = point,
                 Part::Float => {
-                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + float <= room;
-                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
+                    // It leaves room for the ends of the boxes around it that follow right away.
+                    let mut ends = 0.0;
+                    for (item, width) in items[index..].iter().zip(&widths[index..]) {
+                        match item.part {
+                            Part::Close => ends += width,
+                            Part::Float | Part::Away => {}
+                            Part::Text if item.from == item.to => {}
+                            _ => break,
+                        }
+                    }
+                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + ends + float <= room;
+                    if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, width > indent, fits)) {
                         room = new + 1.0 / 64.0;
                     }
                 }
@@ -465,6 +541,9 @@ impl Work<'_> {
                 Part::Close => {
                     width += widths[index];
                     opened = opened.saturating_sub(1);
+                    if point.is_none() && opened == 0 && !boxed.is_cut[0] {
+                        empty = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
+                    }
                     // An empty inline box stays on the line of what is before it.
                     if opened == 0 && point.is_some() {
                         let next = Place { item: index + 1, at: item.to };
@@ -477,7 +556,7 @@ impl Work<'_> {
                     });
                     if width - tail > room && widths[index] > 0.0 && is_after_text {
                         if tail > 0.0 && breaks.get(item.to) == Some(&true) {
-                            line.next = after_closes(items, &mut line.pieces, index + 1, widths);
+                            line.next = self.after_closes(content, &mut line.pieces, index + 1, widths);
                             line.is_ended = false;
                             break;
                         }
@@ -490,22 +569,27 @@ impl Work<'_> {
                     }
                     width += widths[index];
                     if width > room {
-                        end = best;
+                        end = best.or(empty.filter(|_| is_beside));
                     }
                     whole(&mut line);
-                    (opened, tail, is_boxed, last_wraps) = (0, 0.0, true, true);
+                    (opened, tail, is_boxed, last_wraps, filled) = (0, 0.0, true, true, width);
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                 }
+                // The start of a box before the break does not fit any more.
+                Part::Break if width - tail > room && opened > 0 && last_wraps && (is_boxed || tail > 0.0) => end = point,
+                // A float that waits for its place takes the break along.
+                Part::Break if is_boxed && opened == 0 && filled - tail > room && beside.as_ref().is_some_and(|beside| !beside.pending.is_empty()) => end = point,
                 Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
-                    line.next = after_closes(items, &mut line.pieces, index + 1, widths);
+                    line.next = self.after_closes(content, &mut line.pieces, index + 1, widths);
                     break;
                 }
                 Part::Chance => {
                     whole(&mut line);
                     opened = 0;
                     point = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
+                    best = point;
                 }
                 Part::Text => {
                     let style = &*boxed.style;
@@ -522,9 +606,9 @@ impl Work<'_> {
                         // The edges of an inline box, or a box, were too much already.
                         if i == from && width > room && !for_width && style.text.text_wrap_mode == TextWrapMode::Wrap {
                             end = match best {
-                                _ if is_boxed && !vanishes(c, style) => point,
-                                _ if tail > 0.0 || !hangs(c, style) => None,
-                                None if opened > 0 => point,
+                                _ if is_boxed && if opened > 0 { !vanishes(c, style) } else { !hangs(c, style) } => point,
+                                _ if tail > 0.0 || !hangs(c, style) || is_boxed && opened == 0 => None,
+                                None if opened > 0 && (is_boxed || !last_wraps || filled <= room) => point,
                                 best => best,
                             };
                             if end.is_some() {
@@ -538,7 +622,7 @@ impl Work<'_> {
                                 line.pieces[last].width = content.width(piece.0, i);
                             }
                             line.next = if i + 1 == item.to {
-                                after_closes(items, &mut line.pieces, index + 1, widths)
+                                self.after_closes(content, &mut line.pieces, index + 1, widths)
                             } else {
                                 Place { item: index, at: i + 1 }
                             };
@@ -570,6 +654,12 @@ impl Work<'_> {
                             if end.is_none() && is_split && is_start && last_wraps {
                                 end = point;
                             }
+                            if end.is_none() && !is_split {
+                                end = split;
+                            }
+                            if end.is_none() && is_beside {
+                                end = empty;
+                            }
                             if end.is_some() {
                                 break;
                             }
@@ -581,7 +671,7 @@ impl Work<'_> {
                         }
                         let had = tail;
                         tail = if hangs(c, style) { had + width - reached } else { 0.0 };
-                        (reached, is_boxed) = (width, false);
+                        (reached, is_boxed, filled) = (width, false, width - tail);
                         last_wraps = style.text.text_wrap_mode == TextWrapMode::Wrap;
                         let next = if i + 1 == item.to { Place { item: index + 1, at: i + 1 } } else { Place { item: index, at: i + 1 } };
                         let is_hyphen = c == '\u{AD}';
@@ -589,6 +679,7 @@ impl Work<'_> {
                         // A hyphen has to fit too.
                         if !is_hyphen || width + self.hyphen(style) <= room || best.is_none() {
                             point = Some(Stop { is_hyphen, ..stop(&line, i + 1, next) });
+                            split = if is_split { point } else { split };
                         }
                     }
                 }
@@ -607,7 +698,16 @@ impl Work<'_> {
             }
             index += 1;
         }
-        self.finished(content, line, for_width && room < f32::INFINITY)
+        // Chromium does not look again at the letter before the last space of a text if that space does not fit.
+        let total = indent + line.pieces.iter().map(|piece| piece.width).sum::<f32>();
+        let is_last = |piece: &Piece| piece.to == items[piece.item].to && piece.to > piece.from + 1 && text[piece.to - 1] == ' ';
+        let is_kept = total > room && line.pieces.iter().rev().find(|piece| piece.from < piece.to).is_some_and(is_last);
+        let mut line = self.finished(content, line, for_width && room < f32::INFINITY);
+        if is_kept && let Some(last) = line.pieces.iter_mut().rev().find(|piece| piece.from < piece.to) {
+            let pair = content.moved_pair(last.to);
+            (last.width, line.width) = (last.width + pair, line.width + pair);
+        }
+        line
     }
 
     /// Takes the spaces at the end away, and adds up what is left.
@@ -819,8 +919,10 @@ impl Work<'_> {
         let (gap, shift) = self.aligned(style, content, line, room - indent - line.width - more);
         let shift = shift + indent;
         nodes[0].from = shift;
-        let mut current = 0;
-        let (mut at, mut is_there) = (shift, false);
+        // The box in which a wbr stood last.
+        let (mut current, mut chance) = (0, 0);
+        // The marker beside an item makes a line of an empty inline box.
+        let (mut at, mut is_there) = (shift, self.boxes.boxes[id].marker.is_some() && out.baselines[0].is_none() && order.iter().any(|laid| laid.part == Part::Open));
         let (mut leaves, mut below): (Vec<Leaf>, Vec<usize>) = (Vec::new(), Vec::new());
         for laid in &order {
             let Laid { piece, id: own_id, .. } = laid;
@@ -836,9 +938,16 @@ impl Work<'_> {
                     current = nodes.len() - 1;
                 }
                 Part::Close => {
+                    let last = nodes.len() - 1;
+                    let is_alike = nodes[last].strut == nodes[current].strut && self.style(nodes[last].id).layout.vertical_align == VerticalAlign::Baseline;
                     let frame = &nodes[current].frame;
+                    let is_bare = !laid.has_edge && !has_edge(frame) && chance < current && leaves.iter().all(|leaf| leaf.node < current);
+                    let is_plain = is_bare && (current == last || is_alike);
                     is_there |= laid.has_edge && has_edge(frame);
                     nodes[current].to = at + piece.width - if laid.has_edge { frame.margin.inline_end } else { 0.0 };
+                    nodes[current].is_plain = is_plain;
+                    let is_opened = line.pieces.iter().any(|piece| content.items[piece.item].part == Part::Open && content.items[piece.item].id == *own_id);
+                    nodes[current].is_gone = !is_opened && !has_edge(&nodes[current].frame) && nodes[current + 1..].iter().all(|node| node.is_gone) && leaves.iter().all(|leaf| leaf.node < current);
                     current = nodes[current].parent;
                 }
                 Part::Away => {
@@ -852,7 +961,7 @@ impl Work<'_> {
                     out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None, is_in_column: false });
                 }
                 Part::Float => {}
-                Part::Chance => is_there = true,
+                Part::Chance => (is_there, chance) = (true, current),
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;
                     let (mut height, mut drop, mut is_bare) = (Height::NONE, 0.0, false);
@@ -914,7 +1023,7 @@ impl Work<'_> {
         for i in below {
             out.waiting[i].offset.block += height;
         }
-        for (node, extent) in nodes.iter().zip(extents).skip(1) {
+        for (node, extent) in nodes.iter().zip(extents).skip(1).filter(|(node, _)| !node.is_gone) {
             let block = if is_there { extent.sum() } else { 0.0 };
             let size = Axes::new((node.to - node.from).max(0.0), block);
             let top = if is_there { node.base - extent.above } else { node.base - nodes[0].base };
@@ -1009,7 +1118,7 @@ impl Work<'_> {
         let style = self.style(id);
         let metrics = middled(style, self.fonts.metrics(&style.font));
         let strut = self.strut(style, &metrics);
-        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false }
+        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false, is_plain: false, is_gone: false }
     }
 
     /// The line-height of a style around the baseline of a font.
@@ -1018,6 +1127,10 @@ impl Work<'_> {
         let line = line_height(style, metrics);
         let above = above + ((line - above - below) / 2.0).floor();
         Height { above, below: line - above }
+    }
+
+    fn edge_of(&self, node: &Node) -> Option<bool> {
+        if node.is_plain { None } else { edge_of(self.style(node.id)) }
     }
 
     /// How far a box is moved down from the baseline of its parent.
@@ -1064,7 +1177,7 @@ impl Work<'_> {
 
     /// What the word top or bottom goes by in this box: the nearest one around that stands at an edge itself, or the line.
     fn owner(&self, nodes: &[Node], mut at: usize) -> usize {
-        while at > 0 && edge_of(self.style(nodes[at].id)).is_none() {
+        while at > 0 && self.edge_of(&nodes[at]).is_none() {
             at = nodes[at].parent;
         }
         at
@@ -1112,7 +1225,7 @@ impl Work<'_> {
         }
         for i in (1..nodes.len()).rev() {
             let parent = nodes[i].parent;
-            if let Some(edge) = edge_of(self.style(nodes[i].id)) {
+            if let Some(edge) = self.edge_of(&nodes[i]) {
                 if nodes[i].reach != Height::NONE || edges.iter().any(|edge| edge.0 == i) {
                     nodes[i].reach = grown(&edges, i, nodes[i].reach);
                 }
@@ -1120,7 +1233,7 @@ impl Work<'_> {
             } else {
                 // All that is in it is known now, and some kinds of vertical-align go by that.
                 let own = if nodes[i].reach == Height::NONE { nodes[i].strut } else { nodes[i].reach };
-                nodes[i].shift = self.shift(self.style(nodes[i].id), &nodes[parent], own);
+                nodes[i].shift = if nodes[i].is_plain { 0.0 } else { self.shift(self.style(nodes[i].id), &nodes[parent], own) };
                 let reach = nodes[i].reach.down(nodes[i].shift);
                 nodes[parent].reach = nodes[parent].reach.and(reach);
             }
@@ -1128,7 +1241,7 @@ impl Work<'_> {
         let line = grown(&edges, 0, nodes[0].reach);
         (nodes[0].reach, nodes[0].base) = (line, line.above);
         for i in 1..nodes.len() {
-            nodes[i].base = match edge_of(self.style(nodes[i].id)) {
+            nodes[i].base = match self.edge_of(&nodes[i]) {
                 // Chromium moves such a box with the raised or lowered ones around it, though the line does not grow for that.
                 Some(is_top) if nodes[i].reach != Height::NONE => {
                     self.at_edge(nodes, nodes[i].parent, is_top, nodes[i].reach.sum()) + nodes[i].reach.above
@@ -1172,15 +1285,6 @@ impl Work<'_> {
     }
 }
 
-/// The items that end inline boxes right after a break still stand on its line.
-fn after_closes(items: &[Item], pieces: &mut Vec<Piece>, mut index: usize, widths: &[f32]) -> Place {
-    while items.get(index).is_some_and(|item| item.part == Part::Close) {
-        pieces.push(Piece { item: index, from: items[index].from, to: items[index].from, width: widths[index] });
-        index += 1;
-    }
-    Place { item: index, at: items.get(index).map_or(0, |item| item.from) }
-}
-
 /// The margin, border and padding at one end of an inline box.
 fn edge(frame: &Frame, part: Part) -> f32 {
     if part == Part::Open {
@@ -1212,7 +1316,8 @@ fn indent(style: &Computed, room: f32, is_first: bool) -> f32 {
 pub fn line_height(style: &Computed, metrics: &Metrics) -> f32 {
     match style.font.line_height {
         LineHeight::Normal => metrics.line(),
-        LineHeight::Number(factor) => snap((factor * style.font.font_size) as f64),
+        // Chromium takes the nearest 1/64 of the size first.
+        LineHeight::Number(factor) => snap((factor * ((style.font.font_size * 64.0).round() / 64.0)) as f64),
         LineHeight::Px(px) => (px * 64.0).round() / 64.0,
     }
 }
@@ -1242,8 +1347,11 @@ fn gaps_in(content: &Content, piece: &Piece) -> usize {
     (piece.from..piece.to).map(|i| gaps(&content.text, i)).sum()
 }
 
-/// A gap that is the last on the line stays as it is.
+/// A gap that is the last on the line stays as it is, and so do all spaces at its end.
 fn gap_at_end(content: &Content, line: &Line) -> usize {
     let last = line.pieces.iter().rev().find(|piece| piece.from < piece.to);
-    last.map_or(0, |piece| gaps(&content.text, piece.to - 1).min(1))
+    last.map_or(0, |piece| {
+        let spaces = content.text[piece.from..piece.to].iter().rev().take_while(|c| **c == ' ').count();
+        if spaces > 0 { spaces } else { gaps(&content.text, piece.to - 1) }
+    })
 }

@@ -9,7 +9,7 @@ use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::pictures::{Natural, natural_of_svg};
 use crate::style::properties::{
     Line as Stroke, Auto, Computed, Content as Written, ContentPart, CounterStyle, Display, Float, Image, ListStylePosition, Overflow, Position, Size, TextTransform,
-    TransformStyle, UnicodeBidi, WhiteSpaceCollapse,
+    TransformStyle, UnicodeBidi, WhiteSpaceCollapse, Words,
 };
 use crate::style::values::{Color, Length};
 use crate::style::{Pseudo, Styles};
@@ -592,6 +592,10 @@ impl Builder<'_> {
         let text = Rc::make_mut(&mut style.text);
         (text.white_space_collapse, text.text_wrap_mode) = (WhiteSpaceCollapse::Preserve, item.text.text_wrap_mode);
         (text.text_transform, text.text_indent) = (TextTransform::None, self.first.text.text_indent.clone());
+        // Numbers stand under each other, unless the page says something else for the marker.
+        if style.font.font_variant_numeric == item.font.font_variant_numeric {
+            Rc::make_mut(&mut style.font).font_variant_numeric = Words::of("tabular-nums");
+        }
         let style = Rc::new(style);
         let flow = Flow::of(&item);
         let ascent = self.styles.fonts.metrics(&style.font).ascent as i32;

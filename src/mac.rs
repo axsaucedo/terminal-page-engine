@@ -271,7 +271,12 @@ pub fn members(name: &str) -> Vec<Member> {
             let (weight, width, slant) = (read(kCTFontWeightTrait), read(kCTFontWidthTrait), read(kCTFontSlantTrait));
             // Chromium goes by the number in the font itself, and a few fonts say there something else than to Core Text.
             let mut member = Member { descriptor, weight: 0.0, width, slant };
-            let said = Font::of(&member, 16.0).and_then(|font| font.table(b"OS/2")).and_then(|os2| {
+            let font = Font::of(&member, 16.0);
+            // A script font slants by nature, and Chromium leans it further for italics unless the font calls itself italic.
+            if font.as_ref().is_some_and(|font| CTFontGetSymbolicTraits(font.0.0) & 1 == 0) {
+                member.slant = 0.0;
+            }
+            let said = font.and_then(|font| font.table(b"OS/2")).and_then(|os2| {
                 let weight = u16::from_be_bytes([*os2.get(4)?, *os2.get(5)?]) as f64;
                 (1.0..=1000.0).contains(&weight).then_some(weight)
             });
@@ -416,7 +421,8 @@ impl Font {
         self.table(b"kern").is_some() && self.table(b"GPOS").is_none()
     }
 
-    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system.
+    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system. Chromium passes over
+    /// the table in a font with Apple's own rules for glyphs, morx, as measured in Apple Chancery, Hoefler Text and Skia.
     pub fn tracking(&self, size: f64) -> f64 {
         let read = || {
             let (table, head) = (self.table(b"trak")?, self.table(b"head")?);
@@ -435,7 +441,16 @@ impl Font {
             let share = if high > low { ((size - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
             Some((from + (to - from) * share) / em * size)
         };
-        if self.name().starts_with('.') { 0.0 } else { read().unwrap_or(0.0) }
+        if self.name().starts_with('.') || self.table(b"morx").is_some() { 0.0 } else { read().unwrap_or(0.0) }
+    }
+
+    /// What the font itself says is above and below its baseline and between two lines, as shares of its size. Core Text says for the
+    /// stand-ins of the system font what that font has.
+    pub fn heights(&self) -> Option<[f64; 3]> {
+        let (table, head) = (self.table(b"hhea")?, self.table(b"head")?);
+        let em = u16::from_be_bytes([*head.get(18)?, *head.get(19)?]) as f64;
+        let word = |at: usize| Some(i16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]) as f64 / em);
+        Some([word(4)?, -word(6)?, word(8)?])
     }
 
     /// The name that no other font has.
@@ -543,6 +558,14 @@ impl Font {
     /// Tells one font from another as long as both are alive.
     pub fn key(&self) -> usize {
         self.0.0 as usize
+    }
+
+    /// How far a glyph moves the pen.
+    pub fn advance(&self, glyph: u16) -> f64 {
+        let mut advance = [[0.0; 2]];
+        // SAFETY: the font is alive, and both buffers hold the one glyph that is asked for.
+        unsafe { CTFontGetAdvancesForGlyphs(self.0.0, 0, &glyph, advance.as_mut_ptr(), 1) };
+        advance[0][0]
     }
 
     pub fn size(&self) -> f64 {

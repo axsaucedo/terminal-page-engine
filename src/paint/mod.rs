@@ -14,7 +14,7 @@ use crate::layout::transform::Rect;
 use crate::layout::tree::{BoxId, BoxTree, Kind, is_away};
 use crate::layout::{is_vertical, scrolls};
 use crate::parse::names as n;
-use crate::parse::tree::{Quirks, Tree};
+use crate::parse::tree::Tree;
 use crate::style::Styles;
 use crate::style::properties::{Auto, BackgroundBox, BlendMode, BorderCollapse, ClipMargin, Computed, Display, Float, Image, Isolation, Overflow, Position, Px, Repeat, TransformStyle, Visibility};
 use crate::style::values::{Color, Ink, Length};
@@ -308,7 +308,7 @@ impl<'a> Scene<'a> {
         let is_painted = self.is_control(id) || ["paint", "strict", "content"].iter().any(|word| style.paint.contain.has(word));
         let kind = self.boxes.boxes[id].kind;
         let is_visible = l.overflow_x == Overflow::Visible && l.overflow_y == Overflow::Visible && !is_painted;
-        if is_visible || matches!(kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::Lines if self.boxes.boxes[id].node.is_none()) || matches!(kind, Kind::Inline | Kind::TablePart) {
+        if is_visible || matches!(kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::TablePart) {
             return outer;
         }
         let inner = shrunk(flat, border);
@@ -807,16 +807,13 @@ impl<'a> Scene<'a> {
         let id = self.pieces[piece].id;
         self.boxes.edges.contains_key(&id) || self.boxes.boxes[id].kind == Kind::Table && self.style(piece).list.border_collapse == BorderCollapse::Collapse
     }
-
-    fn is_quirky(&self) -> bool {
-        self.tree.quirks == Quirks::Yes
-    }
 }
 
 impl Rect {
     /// Its sides at the nearest whole numbers.
     fn whole(self) -> Rect {
-        Rect { left: self.left.round(), top: self.top.round(), right: self.right.round(), bottom: self.bottom.round() }
+        let near = |side: f64| (side + 0.5).floor();
+        Rect { left: near(self.left), top: near(self.top), right: near(self.right), bottom: near(self.bottom) }
     }
 }
 

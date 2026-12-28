@@ -4,7 +4,7 @@ use super::breaks::{class, is_joined};
 use crate::mac;
 use super::font::{Faces, Fonts, Metrics};
 use crate::style::values::Length;
-use crate::style::properties::{Computed, Font, FontCaps, FontKerning, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
+use crate::style::properties::{Computed, Font, FontCaps, FontKerning, FontStyle, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
 
 /// The widths of the characters, and the fonts that stand in for those that lack some.
 #[derive(Default)]
@@ -45,6 +45,15 @@ pub fn is_cut(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{FFFC}')
 }
 
+/// 1 for a letter, 2 for one of East Asia, and 0 for all that goes with the letters before it.
+pub fn script(c: char) -> u8 {
+    match class(c) {
+        b'i' | b'N' | b'J' | b'j' | b't' | b'v' if c.is_alphabetic() => 2,
+        _ if c.is_alphabetic() => 1,
+        _ => 0,
+    }
+}
+
 pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&str>) -> Shaped {
     let mut out = Shaped { widths: vec![0.0; text.len()], pairs: vec![[0.0; 2]; text.len()], ..Shaped::default() };
     let font = &*style.font;
@@ -60,11 +69,6 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
         (is_small, faces.iter().position(|face| face.has(c)).unwrap_or(0))
     };
     // Letters of Latin and of East Asia are not kerned with each other, and the spaces and signs go with what is before them.
-    let script = |c: char| match class(c) {
-        b'i' | b'N' | b'J' | b'j' | b't' | b'v' if c.is_alphabetic() => 2,
-        _ if c.is_alphabetic() => 1,
-        _ => 0,
-    };
     let mut from = 0;
     while from < text.len() {
         if is_cut(text[from]) {
@@ -157,15 +161,30 @@ fn piece(
             continue;
         }
         let is_other = name != used.name;
-        let metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
+        let mut metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
+        if is_other
+            && name.starts_with('.')
+            && let Some(heights) = run.font.heights()
+        {
+            [metrics.ascent, metrics.descent, metrics.leading] = heights.map(|share| share * used.size);
+            (metrics.ascent, metrics.descent) = (metrics.ascent.round(), metrics.descent.round());
+        }
         // Chromium takes the emoji that are no part of the system font, and sets them as wide as that font is high.
         let emoji = name.contains("AppleColorEmoji").then(|| fonts.emoji(used.size)).flatten();
         let metrics = emoji.unwrap_or(metrics);
         let emoji = emoji.map(|metrics| metrics.ascent);
-        let tracking = run.font.tracking(used.size);
+        // Below 20 pixels the system has a wider cut of its East Asian fonts. Chromium has it for kana too, and not for kanji where the text leans.
+        let is_small = used.size < 20.0;
+        let cut = match () {
+            _ if is_small && name.starts_with(".CJKSymbolsFallback") => 0.0337,
+            _ if is_small && style.font.font_style != FontStyle::Normal && name.starts_with(".PingFangUIText") => -0.0337,
+            _ => 0.0,
+        };
+        let tracking = run.font.tracking(used.size) + cut * used.size;
         let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
         // Several glyphs of one character stand side by side from its place on.
         let mut pen = (usize::MAX, 0.0);
+        let (first, mut shifts) = (out.glyphs.len(), vec![0.0; text.len()]);
         for ((at, advance, _), (id, off)) in run.glyphs.iter().zip(&run.drawn) {
             let at = places[*at];
             pen = if pen.0 == at { pen } else { (at, 0.0) };
@@ -205,8 +224,11 @@ fn piece(
             if let Some(next) = next {
                 (out.widths[place], out.widths[next]) = (out.widths[place] - half, out.widths[next] + half);
                 out.pairs[next][0] += half as f32;
+                shifts[next - from] += half as f32;
             }
         }
+        // The second letter of a pair stands where the whole pair puts it, though its width takes only half.
+        out.glyphs[first..].iter_mut().for_each(|glyph| glyph.off.0 += shifts[glyph.at - from]);
         if is_other || face > 0 {
             others.push((low, high + 1, metrics));
         }

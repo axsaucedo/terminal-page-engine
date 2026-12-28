@@ -10,7 +10,7 @@ mod floats;
 pub mod geometry;
 mod grid;
 pub mod inline;
-mod lines;
+pub mod lines;
 pub mod place;
 mod position;
 mod sizes;

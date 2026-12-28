@@ -1,6 +1,6 @@
 //! From rules to one value for each property of each element.
 
-use super::conditions::{self, Support};
+use super::conditions::{self, Screen, Support};
 use super::declarations::{self, Declaration, Names, Target, Value, Wide};
 use super::font::{Fonts, Load, Source, WebFont};
 use super::hints;
@@ -15,7 +15,7 @@ use crate::load::{self, Page};
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns};
 use crate::parse::url::{self, Url};
-use crate::pictures::Pictures;
+use crate::pictures::{self, Pictures};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -641,7 +641,8 @@ impl Rules<'_> {
                 texts.insert(key, rules.blocks.len() - 1);
                 Some(rules.blocks.len() - 1)
             };
-            let hint = add(true, hints::css(self.facts, node), &mut self);
+            let sized_by = pictures::sized_by(tree, node, || Screen::new((self.view.0 as u32, self.view.1 as u32)));
+            let hint = add(true, hints::css(self.facts, node, sized_by), &mut self);
             let inline = add(false, tree.attr(node, n::STYLE).unwrap_or("").to_string(), &mut self);
 
             let parent = self.facts.parent(node).and_then(|parent| styles.get(parent)).cloned();

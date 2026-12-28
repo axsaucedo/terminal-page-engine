@@ -1,4 +1,26 @@
-# Learnings: layout, grids, flexboxes and tables
+# Learnings of the finish
+
+- 2026-12-28: The first run of our engine on the eight pages of `suite/looks` had 4 right. Firefox has 1 right by the same rule: its lines of text stand more than a point elsewhere, and its dashes and greys of old table borders are its own.
+- 2026-12-28: `pictures.html` stays red with 44 strays, limit 40. macOS decodes the JPEG `hills.jpg` up to 17 steps of brightness away from Chromium, which gives the plain values of the JPEG standard. Four public calls of macOS give the same smoothed values. Our scaling of the picture is the same as Chromium's. The owner can choose: leave it, store the picture with a higher quality (at 95 the decoders are nearly equal), or write a JPEG decoder. The rule, the page and the picture stay as they are, because our engine has been measured.
+- 2026-12-28: Chromium's pictures with two device pixels a point have box edges on whole points. Whether a real window on a Retina screen does the same is not checked.
+- 2026-12-28: A raised or sunk border without a colour of its own starts from `#eeeeee` in Chromium and not from the colour of the text, except on tables. List numbers have digits of equal width.
+- 2026-12-28: The text of a transformed box was turned twice, with or without a shadow, because a piece of text carries the whole style of its element. No layout test saw it. A picture did.
+- 2026-12-28: `overflow` was ignored on `::before` and `::after`. That was the "Collapse" on rustdoc-vec.
+- 2026-12-28: The second letter of a kerned pair such as "Tu" stood up to 0.8 points beside its place in fonts with the old kern table. The widths were right, so the text checks passed it.
+- 2026-12-28: Chromium makes no box shadow softer than about 133 device pixels. The old painter ran into the time limit of 60 seconds on the page of huge shadows.
+- 2026-12-28: Still different from Chromium and not on the pages of `suite/details`: `text-underline-position: under` (1 to 3 points lower in ours), lines under text that runs down, kanji in such lines (about a point lower), the blurred shadow of skewed text, collapsed borders with groove or ridge, and Apple Chancery (a point to the side).
+- 2026-12-28: `suite/text.py` has 24 of 83 wrong. The state before the painter's changes gives the same output, letter for letter.
+- 2026-12-28: The first count of the picture tests is 942 of 1,154 open ones, taken shortly before the last changes to kerning and upright letters.
+- 2026-12-28: The end of `suite/text.py` is 5 of 83 wrong, from 24. Two are Core Text itself: the system font at sizes such as 21.5 is up to 0.008 points a letter off ("fonts", "random 9"), and the Hebrew word in "other fonts" is 0.62 points wider behind a space.
+- 2026-12-28: "balance and clamp" stays red although the layout is equal. Chromium counts the words of the line with the dots of `-webkit-line-clamp` twice, so it has 26 pieces of words and ours 19.
+- 2026-12-28: "white space across boxes" stays red although the layout is equal. Around U+200B and a line break in the source the check splits a word where the source does, and our list of words does not.
+- 2026-12-28: The 11 red ones of `suite/blocks.py` are one cause, and there Chromium contradicts the public tests. In a box from the right it lets `justify-self: left` and `right` of a positioned box act as start and end. With that rule all 667 pass, and four subtests of `css/css-align/abspos/justify-self-static-position-htb-rtl-htb.html` (6, 7, 13, 14) fail, so the public count drops from 7,810 to 7,806. The rule is not in.
+- 2026-12-28: Kerning works across the borders of inline elements now, but the letters "fi" are not joined across them, because the painter shapes each element alone.
+- 2026-12-28: In a box that clears floats Chromium lets no block in its flow start above the edge that it cleared, not even with a negative margin. The specification does not say so.
+- 2026-12-28: What stays in `suite/floats.py`, besides the settled empty canvas: the rectangle of an inline element around a cleared block reaches up to where that block would stand without `clear` (flow 119), a marker inside an item from the right reaches a point less far when it is alone on its line (flow 152), and an empty element beside floats without a height stands beside a float that starts a point lower (flow 13).
+- 2026-12-28: 150 fresh random pages of `suite/floats.py` (flow 2000 to 2149) had 20 wrong before the mending and 12 after it. So the fixed seeds flatter us. More seeds are the cheapest way to more causes. `random 2000` to `2099` had none wrong.
+
+## Grids, flexboxes and tables
 
 - 2026-12-28. Random pages of the seeds that a builder looks at every day flatter. After the known seeds were down to 6 red of 300 in grids, 16 of 150 new ones were still red. New seeds found causes that matter more than the last old ones, such as a table four times too wide.
 - 2026-12-28. Chromium keeps the layout with which it measured an item if the size stays and no percentage in it hangs on the height. `stretch` does not count as such, so a child that fills the height stays at 0 where one with 100% fills it. Most of what is left in flexboxes and grids is this.

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>A table with room between its cells</title>
+<style>
+  body { font: 15px/1.4 "Helvetica Neue", Helvetica, sans-serif; color: #1f2328; margin: 24px 32px; background: #fbfaf7 }
+  h1 { font-size: 26px; margin: 0 0 16px }
+  .apart { border-collapse: separate; border-spacing: 8px 6px; border: 2px solid #6b3fa0; border-radius: 10px; background: #ffffff }
+  .apart th { background: #6b3fa0; color: #ffffff; padding: 6px 14px }
+  .apart td { border: 1px solid #c9b8e0; padding: 6px 14px }
+  .apart td.warm { background: #fff1d6 }
+  .edges { margin-top: 24px; width: 520px; border-spacing: 12px }
+  .edges td { height: 44px; text-align: center; vertical-align: middle }
+</style>
+<h1>A table with room between its cells</h1>
+<table class="apart">
+  <tr><th>Item</th><th>Count</th><th>Place</th></tr>
+  <tr><td>Paper</td><td>12</td><td class="warm">Upper shelf</td></tr>
+  <tr><td>Ink</td><td class="warm">3</td><td>Drawer on the left</td></tr>
+  <tr><td>Envelopes</td><td>240</td><td>Box below the desk</td></tr>
+</table>
+<table class="edges">
+  <tr><td style="border: 3px solid #0969d9">solid</td><td style="border: 3px dashed #0969d9">dashed</td><td style="border: 3px dotted #0969d9">dotted</td></tr>
+  <tr><td style="border: 6px double #0969d9">double</td><td style="border-top: 6px solid #aa1111; border-left: 6px solid #17692b">two sides</td><td style="border: 1px solid #0969d9; border-radius: 22px">round</td></tr>
+</table>
+<table border="1" cellpadding="4" style="margin-top: 24px">
+  <tr><th>Old</th><th>way</th></tr>
+  <tr><td>a border</td><td>from the markup</td></tr>
+</table>
+</html>
