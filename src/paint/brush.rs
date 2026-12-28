@@ -64,12 +64,17 @@ impl Map {
         (self.0[0][0] * self.0[1][1] - self.0[0][1] * self.0[1][0]).abs().sqrt()
     }
 
-    /// A rectangle whose edges stand between pixels, before anything is turned.
+    /// The edges of a box: first at whole pixels of the page, as in Chromium's pictures, then between those of the screen.
     pub fn snapped(&self, r: Rect, scale: f64) -> Rect {
+        self.near(r.whole(), scale)
+    }
+
+    /// A rectangle whose edges stand between pixels of the screen, before anything is turned.
+    pub fn near(&self, r: Rect, scale: f64) -> Rect {
         if self.is_straight() {
-            let (m, x, y) = (&self.0, |x: f64| (x + 0.5).floor(), |y: f64| (y + 0.5).floor());
-            let back_x = |at: f64| (x(at * m[0][0] + m[0][2]) - m[0][2]) / m[0][0];
-            let back_y = |at: f64| (y(at * m[1][1] + m[1][2]) - m[1][2]) / m[1][1];
+            let (m, whole) = (&self.0, |at: f64| (at + 0.5).floor());
+            let back_x = |at: f64| (whole(at * m[0][0] + m[0][2]) - m[0][2]) / m[0][0];
+            let back_y = |at: f64| (whole(at * m[1][1] + m[1][2]) - m[1][2]) / m[1][1];
             return Rect { left: back_x(r.left), top: back_y(r.top), right: back_x(r.right), bottom: back_y(r.bottom) };
         }
         let whole = |at: f64| (at * scale + 0.5).floor() / scale;

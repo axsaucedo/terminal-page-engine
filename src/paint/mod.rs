@@ -792,7 +792,8 @@ impl<'a> Scene<'a> {
 impl Rect {
     /// Its sides at the nearest whole numbers.
     fn whole(self) -> Rect {
-        Rect { left: self.left.round(), top: self.top.round(), right: self.right.round(), bottom: self.bottom.round() }
+        let near = |side: f64| (side + 0.5).floor();
+        Rect { left: near(self.left), top: near(self.top), right: near(self.right), bottom: near(self.bottom) }
     }
 }
 
