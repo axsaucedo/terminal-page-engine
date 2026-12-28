@@ -98,6 +98,7 @@ def own_checks(o, sets):
     if "pictures" in sets:
         todo["our own pages look like Chromium's stored pictures"] = [here + "/looks.py", "--engine", o.engine]
         todo["the rule for looking right fails pages that are changed a little"] = [here + "/looks.py", "--prove"]
+        todo["small things and shadows look like Chromium's"] = [here + "/details.py", "--engine", o.engine]
         todo["the look of looks"] = [here + "/look.py", "check", py, here + "/looks.py", "--engine", o.engine, "table.html"]
     if not o.sets:  # a minute and a half, so only in the full form
         todo["cheating engines are caught"] = [here + "/cheat.py", "--wpt", str(MAIN / "tmp/refs/wpt")]
