@@ -2,9 +2,10 @@
 
 use super::brush::{Brush, Map, pixel};
 use super::decor::side;
-use super::raster::{Cap, Clip, Join, Mask, P, Path, Shape, Source, Step, blur, over};
+use super::raster::{Cap, Clip, Join, MOST_SOFT, Mask, P, Path, Shape, Source, Step, blur, over};
 use super::{Area, Canvas, Scene};
 use crate::layout::inline::{Content, gaps, language_of};
+use crate::layout::lines::is_middled;
 use crate::layout::transform::Rect;
 use crate::layout::tree::{Kind, is_away, is_inline_level};
 use crate::mac::Pen;
@@ -78,7 +79,10 @@ impl Scene<'_> {
         let own = &self.pieces[piece];
         let text = own.text?;
         let content = self.boxes.inline.borrow().get(&text.lines)?.clone();
-        let (flat, above) = (own.flat, own.ascent as f64);
+        // Where letters may stand upright, layout goes by the middle of the line, and letters are drawn from their baseline.
+        let style = self.style(piece);
+        let above = if is_middled(style) { self.styles.fonts.metrics(&style.font).ascent } else { own.ascent as f64 };
+        let flat = own.flat;
         let mode = self.boxes.boxes[text.lines].style.text.writing_mode;
         let map = match mode {
             WritingMode::HorizontalTb => Map::shift(flat.left, flat.top + above),
@@ -88,7 +92,7 @@ impl Scene<'_> {
         let is_vertical = mode != WritingMode::HorizontalTb;
         let length = if is_vertical { flat.height() } else { flat.width() };
         let (from, to) = (text.from.min(content.text.len()), text.to.min(content.text.len()));
-        Some(Line { content, style: self.style(piece), from, to, gap: text.gap, is_back: text.is_back, length, seen: length - text.hanging as f64, map, is_vertical })
+        Some(Line { content, style, from, to, gap: text.gap, is_back: text.is_back, length, seen: length - text.hanging as f64, map, is_vertical })
     }
 
     /// Where some letters of a text stand on the page, before transforms.
@@ -106,11 +110,17 @@ impl Scene<'_> {
             if color.alpha == 0.0 {
                 continue;
             }
-            let size = brush.map.size();
-            let deviation = shadow.blur as f64 / 2.0 * size;
+            let deviation = (shadow.blur as f64 / 2.0 * brush.map.size()).min(MOST_SOFT);
             let around = brush.map.rect(self.reach(piece, super::What::Text));
-            let (x, y) = ((shadow.x as f64 * size).round() as i32, (shadow.y as f64 * size).round() as i32);
-            let seen = brush.area().grown((deviation * 3.0) as i32 + 2 + x.abs().max(y.abs()));
+            // The shadow turns with the box, and in Chromium with a line that runs down too.
+            let Some(line) = self.line(piece) else { continue };
+            let map = brush.map.after(line.map);
+            let (from, to) = (map.point((0.0, 0.0)), map.point((shadow.x as f64, shadow.y as f64)));
+            let whole = |by: f64| by.round().clamp(-1e8, 1e8) as i32;
+            let (x, y) = (whole(to.0 - from.0), whole(to.1 - from.1));
+            // Only the letters whose shadow can be seen, wherever they stand.
+            let seen = brush.area();
+            let seen = Area { x0: seen.x0 - x, x1: seen.x1 - x, y0: seen.y0 - y, y1: seen.y1 - y }.grown((deviation * 3.0) as i32 + 2);
             let area = Area::around(around).within(seen);
             if area.is_empty() {
                 continue;
@@ -217,7 +227,7 @@ impl Scene<'_> {
         let size = line.style.font.drawn_size() as f64;
         let middle = (metrics.descent - metrics.ascent) / 2.0;
         // Back to a glyph that stands, whose middle lies on the middle of the line.
-        let stands = Map([[0.0, 1.0, at.0 + size * 0.88], [-1.0, 0.0, middle + size / 2.0], [0.0, 0.0, 1.0]]);
+        let stands = Map([[0.0, 1.0, at.0 + size * 0.88], [-1.0, 0.0, middle + glyph.font.advance(glyph.id) / 2.0], [0.0, 0.0, 1.0]]);
         (map.after(stands), (0.0, 0.0))
     }
 
@@ -248,7 +258,7 @@ impl Scene<'_> {
         let ((x, part_x), (y, part_y)) = (quarter(x, right[0] == 0.0), quarter(y, right[1] == 0.0));
         let size = glyph.font.size();
         // Measured in Chromium from 10 to 60 pixels.
-        let thicker = if glyph.is_thicker { size * (0.0045 + 0.00029 * size.min(60.0)) } else { 0.0 };
+        let thicker = if glyph.is_thicker { size * (0.0225 + 0.0003 * (size.min(60.0) - 36.0).max(0.0)) } else { 0.0 };
         let key = (glyph.font.key(), glyph.id, [right[0], right[1], down[0], down[1]].map(|part| (part as f32).to_bits()), [part_x, part_y], (thicker as f32).to_bits());
         let mut stamps = self.stamps.borrow_mut();
         if stamps.known.len() > MOST_STAMPS {
@@ -358,11 +368,13 @@ impl Scene<'_> {
         let is_over = top < 0.0 && !line.is_through;
         match line.style {
             DecorationStyle::Wavy => {
-                let step = (line.exact * 2.0 + 1.0).ceil();
-                let reach = line.exact * 3.3;
+                // Measured in Chromium from 10 to 48 pixels.
+                let step = (line.exact * 2.0).floor() + 1.5;
+                let reach = line.exact * 3.0 + 1.0;
                 // The part that is seen is enough of a long line.
                 let count = (length / (2.0 * step)).ceil().min(5000.0) as usize;
-                let middle = if is_over { middle - reach / 3.0 } else { middle + reach / 3.0 };
+                let away = ((line.exact + 1.5) * 2.0).round() / 2.0;
+                let middle = if is_over { top + thick / 2.0 - away } else { top + away };
                 let mut path = Path(vec![Step::Move((0.0, middle))]);
                 for i in 0..count {
                     let x = i as f64 * 2.0 * step;

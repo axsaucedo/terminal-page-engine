@@ -270,7 +270,12 @@ pub fn members(name: &str) -> Vec<Member> {
             let (weight, width, slant) = (read(kCTFontWeightTrait), read(kCTFontWidthTrait), read(kCTFontSlantTrait));
             // Chromium goes by the number in the font itself, and a few fonts say there something else than to Core Text.
             let mut member = Member { descriptor, weight: 0.0, width, slant };
-            let said = Font::of(&member, 16.0).and_then(|font| font.table(b"OS/2")).and_then(|os2| {
+            let font = Font::of(&member, 16.0);
+            // A script font slants by nature, and Chromium leans it further for italics unless the font calls itself italic.
+            if font.as_ref().is_some_and(|font| CTFontGetSymbolicTraits(font.0.0) & 1 == 0) {
+                member.slant = 0.0;
+            }
+            let said = font.and_then(|font| font.table(b"OS/2")).and_then(|os2| {
                 let weight = u16::from_be_bytes([*os2.get(4)?, *os2.get(5)?]) as f64;
                 (1.0..=1000.0).contains(&weight).then_some(weight)
             });
@@ -542,6 +547,14 @@ impl Font {
     /// Tells one font from another as long as both are alive.
     pub fn key(&self) -> usize {
         self.0.0 as usize
+    }
+
+    /// How far a glyph moves the pen.
+    pub fn advance(&self, glyph: u16) -> f64 {
+        let mut advance = [[0.0; 2]];
+        // SAFETY: the font is alive, and both buffers hold the one glyph that is asked for.
+        unsafe { CTFontGetAdvancesForGlyphs(self.0.0, 0, &glyph, advance.as_mut_ptr(), 1) };
+        advance[0][0]
     }
 
     pub fn size(&self) -> f64 {
