@@ -395,7 +395,7 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     let wide = |id: BoxId, end: usize| if is_drawn(id).contains(&true) { end.min(columns) } else { 0 };
     let parts = [id].into_iter().chain(grid.groups.iter().map(|group| group.id)).chain(grid.rows.iter().map(|row| row.id)).map(long);
     let parts = parts.chain(grid.columns.iter().map(|column| wide(column.id, column.columns.end)));
-    let known = parts.chain(grid.cells.iter().map(|cell| if cell.rows.len() + cell.columns.len() > 2 { cell.columns.end.min(columns) } else { wide(cell.id, cell.columns.end) })).max().unwrap_or(0) + 1;
+    let known = parts.chain(grid.cells.iter().map(|cell| if cell.rows.len() + within(&cell.columns).len() > 2 { cell.columns.end.min(columns) } else { wide(cell.id, cell.columns.end) })).max().unwrap_or(0) + 1;
     let end = |row: usize, column: usize| {
         let at = row * known + column;
         let (row, column) = (at / known, at % known);
