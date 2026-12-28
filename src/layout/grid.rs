@@ -52,6 +52,8 @@ struct Track {
     is_open: bool,
     /// A track of auto-fit without items. It has no size, and no gap beside it.
     is_gone: bool,
+    /// The tracks that one definition makes between two edges of items count as one in Chromium. This is where the first of them stands.
+    set: usize,
 }
 
 /// Which size of an item its tracks have to hold.
@@ -406,7 +408,7 @@ fn place_items(
 }
 
 impl Track {
-    fn of(track: &Asked, basis: Option<f32>, is_gone: bool) -> Track {
+    fn of(track: &Asked, basis: Option<f32>, is_gone: bool, set: usize) -> Track {
         // A part of what is not known is as good as auto.
         let length = |length: &Length| {
             match length {
@@ -434,7 +436,7 @@ impl Track {
             Asked::MinMax(a, b) => (least(a), most(b)),
             Asked::FitContent(size) => (Least::Auto, length(size).map_or(Most::MaxContent, Most::Fit)),
         };
-        Track { least, most, size: 0.0, limit: 0.0, is_open: false, is_gone }
+        Track { least, most, size: 0.0, limit: 0.0, is_open: false, is_gone, set }
     }
 
     fn share(&self) -> Option<f32> {
@@ -493,14 +495,15 @@ fn share_in(tracks: &[Track], gap: f32, length: f32) -> f64 {
     let shown = tracks.iter().filter(|track| !track.is_gone).count();
     let mut is_firm = vec![false; tracks.len()];
     loop {
-        let (mut left, mut shares) = ((length - gaps(shown, gap)) as f64, 0.0);
+        // The shares are summed with single precision, as in Chromium, so that 984 for 2fr and 0.4fr makes a little less than 820.
+        let (mut left, mut shares) = ((length - gaps(shown, gap)) as f64, 0.0f32);
         for (track, is_firm) in tracks.iter().zip(&is_firm) {
             match track.share() {
-                Some(share) if !is_firm => shares += share as f64,
+                Some(share) if !is_firm => shares += share,
                 _ => left -= track.size as f64,
             }
         }
-        let one = left.max(0.0) / shares.max(1.0);
+        let one = left.max(0.0) / shares.max(1.0) as f64;
         let mut is_done = true;
         for (track, is_firm) in tracks.iter().zip(&mut is_firm) {
             if !*is_firm && track.share().is_some_and(|share| share as f64 * one < track.size as f64) {
@@ -748,6 +751,7 @@ impl<'a> Work<'a> {
             fills(align.inline) && !auto.inline_start && !auto.inline_end,
             fills(align.block) && !auto.block_start && !auto.block_end,
         );
+        let moved = |range: Range<i32>, by: i32| (range.start + by) as usize..(range.end + by) as usize;
         let fills = stretch;
         let sizes = asked(style).turned(is_across);
         match sizes.inline[0] {
@@ -773,7 +777,6 @@ impl<'a> Work<'a> {
                 stretch.block = false
             }
         }
-        let moved = |range: Range<i32>, by: i32| (range.start + by) as usize..(range.end + by) as usize;
         Item {
             id,
             own,
@@ -1025,6 +1028,16 @@ impl<'a> Work<'a> {
     /// Tracks that take shares of what is left.
     fn size_shares(&mut self, grid: &Grid, is_inline: bool, room: &Room, others: &[Option<f32>], tracks: &mut [Track]) {
         let gap = room.gap;
+        // Tracks that count as one share what they have, and what is cut off one of them does not make 1fr larger.
+        let mut sums = vec![(0.0, 0.0); tracks.len()];
+        for track in tracks.iter() {
+            let (size, count) = &mut sums[track.set];
+            (*size, *count) = (*size + track.size as f64, *count + 1.0);
+        }
+        let whole: Vec<f64> = tracks.iter().map(|track| sums[track.set].0 / sums[track.set].1).collect();
+        for (track, size) in tracks.iter_mut().zip(&whole).filter(|(track, _)| track.share().is_some()) {
+            track.size = floor(*size);
+        }
         let set = |tracks: &mut [Track], one: f64| {
             let sizes = by_weight(one, tracks.iter().map(|track| track.share().unwrap_or(0.0) as f64));
             for (track, size) in tracks.iter_mut().zip(sizes) {
@@ -1037,7 +1050,7 @@ impl<'a> Work<'a> {
             Available::Length(length) => set(tracks, share_in(tracks, gap, length)),
             Available::Min => {}
             Available::Max => {
-                let own = tracks.iter().filter_map(|track| Some(track.size as f64 / track.share()?.max(1.0) as f64));
+                let own = tracks.iter().zip(&whole).filter_map(|(track, size)| Some(size / track.share()?.max(1.0) as f64));
                 let mut one = own.fold(0.0, f64::max);
                 for (item, other) in grid.items.iter().zip(others) {
                     let range = if is_inline { item.area.inline.clone() } else { item.area.block.clone() };
@@ -1413,7 +1426,16 @@ impl Grid<'_> {
         }
         let is_gone =
             |at: i32| at >= before && lines.fitted.contains(&((at - before) as usize)) && !is_used[at as usize];
-        (0..end).map(|at| Track::of(lines.track(at - before), basis, is_gone(at))).collect()
+        let mut is_edge = vec![false; end as usize + 1];
+        areas().for_each(|area| (is_edge[area.start], is_edge[area.end]) = (true, true));
+        let (mut part, mut firsts) = (0, HashMap::new());
+        let track = |at: i32| {
+            let asked = lines.track(at - before);
+            part += is_edge[at as usize] as usize;
+            let set = *firsts.entry((asked as *const Asked, part)).or_insert(at as usize);
+            Track::of(asked, basis, is_gone(at), set)
+        };
+        (0..end).map(track).collect()
     }
 
     /// Where the area of an absolute child starts and ends. None is the edge of the padding.
