@@ -59,6 +59,9 @@ pub fn run(name: &OsStr) -> Result<(), String> {
     let mut page = load::open(name)?;
     let mut tty = Tty::open()?;
     let (mut kept, mut at) = (Kept::default(), None);
+    if !tty.shows {
+        kept.says = Some(("words only: this terminal shows no pictures".into(), false));
+    }
     loop {
         match show(&mut tty, &mut page, at.take(), &mut kept)? {
             Next::Quit => return Ok(()),
@@ -90,8 +93,7 @@ fn show(tty: &mut Tty, page: &mut Page, at: Option<Anchor>, kept: &mut Kept) -> 
             Ok(plain) => plain,
             Err(why) => return Ok(Next::Broken(why)),
         };
-        let mut facts = Facts::new(page, &[]);
-        facts.parts.insert(0, "words only".into());
+        let facts = Facts::new(page, &[]);
         let text = Text::new(&page.tree, &text, places, size.cols);
         return View::new(tty, text, page, kept, facts).run(at);
     }
