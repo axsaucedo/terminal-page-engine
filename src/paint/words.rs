@@ -1,13 +1,14 @@
 //! Letters, and the lines under, over and through them.
 
 use super::brush::{Brush, Map, pixel};
+use super::decor::side;
 use super::raster::{Cap, Clip, Join, Mask, P, Path, Shape, Source, Step, blur, over};
 use super::{Area, Canvas, Scene};
 use crate::layout::inline::{Content, gaps, language_of};
 use crate::layout::transform::Rect;
 use crate::layout::tree::{Kind, is_away, is_inline_level};
 use crate::mac::Pen;
-use crate::style::properties::{Auto, Computed, DecorationStyle, Float, Overflow, TextOrientation, TextOverflow, Thickness, WritingMode};
+use crate::style::properties::{Auto, Computed, DecorationStyle, Float, Line as Stroke, Overflow, TextOrientation, TextOverflow, Thickness, WritingMode};
 use crate::style::values::Color;
 use crate::text::breaks::class;
 use crate::text::shape::{Glyph, shape};
@@ -36,6 +37,8 @@ struct Decoration {
     /// From the baseline down to its upper edge.
     top: f64,
     thickness: f64,
+    /// Before it went down to whole pixels. The size of dots, dashes and waves follows it.
+    exact: f64,
     style: DecorationStyle,
     color: Color,
     is_through: bool,
@@ -244,7 +247,8 @@ impl Scene<'_> {
         };
         let ((x, part_x), (y, part_y)) = (quarter(x, right[0] == 0.0), quarter(y, right[1] == 0.0));
         let size = glyph.font.size();
-        let thicker = if glyph.is_thicker { size / 24.0 } else { 0.0 };
+        // Measured in Chromium from 10 to 60 pixels.
+        let thicker = if glyph.is_thicker { size * (0.0045 + 0.00029 * size.min(60.0)) } else { 0.0 };
         let key = (glyph.font.key(), glyph.id, [right[0], right[1], down[0], down[1]].map(|part| (part as f32).to_bits()), [part_x, part_y], (thicker as f32).to_bits());
         let mut stamps = self.stamps.borrow_mut();
         if stamps.known.len() > MOST_STAMPS {
@@ -314,20 +318,21 @@ impl Scene<'_> {
                     Thickness::FromFont => face.map_or(size as f64 / 10.0, |face| face.1),
                     Thickness::Length(length) => length.exact(size),
                 };
-                let thickness = thickness.round().max(1.0);
+                let exact = thickness.max(1.0);
+                let thickness = exact.floor();
                 let color = self.color(e.text_decoration_color, style);
-                let mut add = |top: f64, is_through: bool, skips: bool| out.push(Decoration { top, thickness, style: e.text_decoration_style, color, is_through, skips });
+                let mut add = |top: f64, is_through: bool, skips: bool| out.push(Decoration { top, thickness, exact, style: e.text_decoration_style, color, is_through, skips });
                 if e.text_decoration_line.has("underline") {
                     let is_under = style.text.text_underline_position.has("under");
                     let gap = match &style.text.text_underline_offset {
                         Auto::Is(offset) => offset.exact(size),
                         _ if style.text.text_underline_position.has("from-font") => face.map_or(1.0, |face| face.0 - face.1 / 2.0),
-                        _ => (thickness / 2.0).ceil().max(1.0),
+                        _ => (exact / 2.0).ceil(),
                     };
                     add(if is_under { self.styles.fonts.metrics(&style.font).descent + gap } else { gap }.round(), false, !is_under);
                 }
                 if e.text_decoration_line.has("overline") {
-                    add(-ascent, false, false);
+                    add(-ascent - thickness, false, false);
                 }
                 if e.text_decoration_line.has("line-through") {
                     add((-ascent / 3.0 - thickness / 2.0).round(), true, false);
@@ -349,30 +354,39 @@ impl Scene<'_> {
         let (top, thick) = (line.top, line.thickness);
         let mut brush = Brush { canvas: brush.canvas, clip: brush.clip, map };
         let middle = top + thick / 2.0;
+        // Those above the letters grow upwards.
+        let is_over = top < 0.0 && !line.is_through;
         match line.style {
             DecorationStyle::Wavy => {
-                let step = thick * 2.0 + 1.0;
+                let step = (line.exact * 2.0 + 1.0).ceil();
+                let reach = line.exact * 3.3;
                 // The part that is seen is enough of a long line.
                 let count = (length / (2.0 * step)).ceil().min(5000.0) as usize;
-                let middle = middle + step / 2.0;
+                let middle = if is_over { middle - reach / 3.0 } else { middle + reach / 3.0 };
                 let mut path = Path(vec![Step::Move((0.0, middle))]);
                 for i in 0..count {
                     let x = i as f64 * 2.0 * step;
-                    path.0.push(Step::Curve((x + step, middle + step), (x + step, middle - step), (x + 2.0 * step, middle)));
+                    path.0.push(Step::Curve((x + step, middle + reach), (x + step, middle - reach), (x + 2.0 * step, middle)));
                 }
-                let lines = path.flat(&|p| p);
-                brush.lines(&lines, thick, Join::Round, Cap::Butt, &source);
+                let mut lines = path.flat(&|p| p);
+                lines.iter_mut().for_each(|line| line.0.retain(|point| point.0 <= length));
+                brush.lines(&lines, line.exact, Join::Round, Cap::Butt, &source);
             }
             DecorationStyle::Dotted | DecorationStyle::Dashed => {
-                let (dash, gap) = if line.style == DecorationStyle::Dotted { (thick, thick) } else { (thick * 3.0, thick * 2.0) };
+                let wide = line.exact.round();
+                let rect = Rect::new(0.0, middle - wide / 2.0, length, wide);
+                let kind = if line.style == DecorationStyle::Dotted { Stroke::Dotted } else { Stroke::Dashed };
+                if kind == Stroke::Dashed || wide >= 4.0 {
+                    return side(&mut brush, rect, 0, kind, only.unwrap_or(line.color));
+                }
                 let mut x = 0.0;
-                while x < length {
-                    brush.rect(brush.map.snapped(Rect::new(x, top, dash.min(length - x), thick), 1.0), &source);
-                    x += dash + gap;
+                while x + wide <= length {
+                    brush.rect(brush.map.near(Rect { left: x, right: x + wide, ..rect }, 1.0), &source);
+                    x += 2.0 * wide;
                 }
             }
             _ => {
-                let rows = if line.style == DecorationStyle::Double { vec![top, top + thick + 1.0] } else { vec![top] };
+                let rows = if line.style == DecorationStyle::Double { vec![top, top + if is_over { -1.0 } else { 1.0 } * (line.exact + 1.0).round()] } else { vec![top] };
                 for top in rows {
                     let mut holes: Vec<P> = Vec::new();
                     if line.skips {
@@ -385,7 +399,7 @@ impl Scene<'_> {
                     for (start, end) in holes.into_iter().chain([(length, length)]) {
                         if start - from >= thick.max(1.0) || from == 0.0 && start >= length {
                             let rect = Rect { left: from, right: start.min(length), top, bottom: top + thick };
-                            let rect = brush.map.snapped(rect, 1.0);
+                            let rect = brush.map.near(rect, 1.0);
                             brush.rect(rect, &source);
                         }
                         from = f64::max(from, end);
