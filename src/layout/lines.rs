@@ -433,6 +433,23 @@ impl Work<'_> {
     }
 
     /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
+    /// The items that end inline boxes right after a break still stand on its line, and so do spaces before them that fold.
+    fn after_closes(&self, content: &Content, pieces: &mut Vec<Piece>, mut index: usize, widths: &[f32]) -> Place {
+        let items = &content.items;
+        loop {
+            let folds = |item: &&Item| {
+                item.part == Part::Text && content.text[item.from..item.to].iter().all(|c| *c != '\n' && vanishes(*c, self.style(item.id)))
+            };
+            let folded = items[index..].iter().take_while(folds).count();
+            if items.get(index + folded).is_none_or(|item| item.part != Part::Close) {
+                return Place { item: index, at: items.get(index).map_or(0, |item| item.from) };
+            }
+            index += folded;
+            pieces.push(Piece { item: index, from: items[index].from, to: items[index].from, width: widths[index] });
+            index += 1;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool, mut beside: Option<&mut Beside>) -> Line {
         let Content { items, text, breaks, .. } = content;
@@ -517,7 +534,7 @@ impl Work<'_> {
                     });
                     if width - tail > room && widths[index] > 0.0 && is_after_text {
                         if tail > 0.0 && breaks.get(item.to) == Some(&true) {
-                            line.next = after_closes(items, &mut line.pieces, index + 1, widths);
+                            line.next = self.after_closes(content, &mut line.pieces, index + 1, widths);
                             line.is_ended = false;
                             break;
                         }
@@ -541,7 +558,7 @@ impl Work<'_> {
                 Part::Break if width - tail > room && best.is_some() => end = if is_boxed { point } else { best },
                 Part::Break => {
                     whole(&mut line);
-                    line.next = after_closes(items, &mut line.pieces, index + 1, widths);
+                    line.next = self.after_closes(content, &mut line.pieces, index + 1, widths);
                     break;
                 }
                 Part::Chance => {
@@ -581,7 +598,7 @@ impl Work<'_> {
                                 line.pieces[last].width = content.width(piece.0, i);
                             }
                             line.next = if i + 1 == item.to {
-                                after_closes(items, &mut line.pieces, index + 1, widths)
+                                self.after_closes(content, &mut line.pieces, index + 1, widths)
                             } else {
                                 Place { item: index, at: i + 1 }
                             };
@@ -1234,15 +1251,6 @@ impl Work<'_> {
             _ => (0.0, 0.0),
         }
     }
-}
-
-/// The items that end inline boxes right after a break still stand on its line.
-fn after_closes(items: &[Item], pieces: &mut Vec<Piece>, mut index: usize, widths: &[f32]) -> Place {
-    while items.get(index).is_some_and(|item| item.part == Part::Close) {
-        pieces.push(Piece { item: index, from: items[index].from, to: items[index].from, width: widths[index] });
-        index += 1;
-    }
-    Place { item: index, at: items.get(index).map_or(0, |item| item.from) }
 }
 
 /// The margin, border and padding at one end of an inline box.
