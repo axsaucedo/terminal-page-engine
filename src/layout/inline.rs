@@ -402,12 +402,8 @@ fn is_east(c: char) -> bool {
 
 /// How many places at a character a justified line makes wider: at a space, and on both sides of a Chinese letter.
 pub fn gaps(text: &[char], i: usize) -> usize {
-    let is_space = |c: char| matches!(c, ' ' | '\u{A0}');
-    if !is_east(text[i]) {
-        return is_space(text[i]) as usize;
-    }
-    let is_alone = i > 0 && !is_east(text[i - 1]) && !is_space(text[i - 1]) && !text[i - 1].is_control();
-    1 + is_alone as usize
+    let is_before_east = || !text[i].is_control() && text.get(i + 1).is_some_and(|next| is_east(*next));
+    (matches!(text[i], ' ' | '\u{A0}') || is_east(text[i]) || is_before_east()) as usize
 }
 
 pub fn is_tab(c: char) -> bool {

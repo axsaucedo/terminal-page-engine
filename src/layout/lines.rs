@@ -1234,8 +1234,11 @@ fn gaps_in(content: &Content, piece: &Piece) -> usize {
     (piece.from..piece.to).map(|i| gaps(&content.text, i)).sum()
 }
 
-/// A gap that is the last on the line stays as it is.
+/// A gap that is the last on the line stays as it is, and so do all spaces at its end.
 fn gap_at_end(content: &Content, line: &Line) -> usize {
     let last = line.pieces.iter().rev().find(|piece| piece.from < piece.to);
-    last.map_or(0, |piece| gaps(&content.text, piece.to - 1).min(1))
+    last.map_or(0, |piece| {
+        let spaces = content.text[piece.from..piece.to].iter().rev().take_while(|c| **c == ' ').count();
+        if spaces > 0 { spaces } else { gaps(&content.text, piece.to - 1) }
+    })
 }
