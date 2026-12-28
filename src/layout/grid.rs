@@ -86,6 +86,8 @@ struct Item {
     fills: Axes<bool>,
     /// The room it leaves so that its baseline stands on that of its neighbours, and whether that is at its end.
     shim: Axes<Option<f32>>,
+    /// Where its baseline along the lines was when that room was found.
+    measured: f32,
     is_at_end: Axes<bool>,
 }
 
@@ -764,6 +766,7 @@ impl<'a> Work<'a> {
             stretch,
             fills,
             shim: Axes::default(),
+            measured: 0.0,
             is_at_end: Axes::default(),
         }
     }
@@ -834,7 +837,14 @@ impl<'a> Work<'a> {
         }
         let frame = self.frame(item.id, &space);
         let shim = if is_inline { item.shim.inline } else { item.shim.block }.unwrap_or(0.0);
-        shim + if is_own_inline {
+        // The room was found with the least width, and in Chromium the baseline of another width moves the item but not its neighbours.
+        let moved = if is_inline && item.shim.inline.is_some() {
+            let layout = self.lay(item.id, &space);
+            item.measured - self.baseline_in(grid, item, true, &layout, &space).1
+        } else {
+            0.0
+        };
+        moved + shim + if is_own_inline {
             self.inline_size(item.id, &space, &frame) + frame.margin.inline()
         } else {
             let fills = item.fills.turned(item.is_across);
@@ -1141,7 +1151,7 @@ impl<'a> Work<'a> {
                 continue;
             }
             let hangs = !is_firm && sizes.into_iter().any(is_part);
-            let own = if item.is_across && !is_inline { Available::Min } else { Available::Max };
+            let own = if item.is_across || is_inline { Available::Min } else { Available::Max };
             let own = owns[at].map_or(own, Available::Length);
             let other = others[at].map_or(Available::Max, Available::Length);
             let space = self.space_in_area(grid, item, Axes::new(own, other).turned(!is_inline));
@@ -1162,7 +1172,7 @@ impl<'a> Work<'a> {
             let shim = Some(shared[&key].before(key.1) - before);
             let item = &mut grid.items[at];
             if is_inline {
-                (item.shim.inline, item.is_at_end.inline) = (shim, key.1);
+                (item.shim.inline, item.is_at_end.inline, item.measured) = (shim, key.1, before);
             } else {
                 (item.shim.block, item.is_at_end.block) = (shim, key.1);
             }
