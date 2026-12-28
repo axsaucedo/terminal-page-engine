@@ -165,6 +165,8 @@ struct Node {
     base: f32,
     frame: Frame,
     has_text: bool,
+    /// It goes on over the line, and only the space that folds at its end is in it. Chromium leaves it on the baseline.
+    is_plain: bool,
 }
 
 /// Something without boxes of its own on the line: text, or a box from Measured.
@@ -834,7 +836,8 @@ impl Work<'_> {
         let (gap, shift) = self.aligned(style, content, line, room - indent - line.width - more);
         let shift = shift + indent;
         nodes[0].from = shift;
-        let mut current = 0;
+        // The box in which a wbr stood last.
+        let (mut current, mut chance) = (0, 0);
         let (mut at, mut is_there) = (shift, false);
         let (mut leaves, mut below): (Vec<Leaf>, Vec<usize>) = (Vec::new(), Vec::new());
         for laid in &order {
@@ -851,9 +854,14 @@ impl Work<'_> {
                     current = nodes.len() - 1;
                 }
                 Part::Close => {
+                    let last = nodes.len() - 1;
+                    let is_alike = nodes[last].strut == nodes[current].strut && self.style(nodes[last].id).layout.vertical_align == VerticalAlign::Baseline;
                     let frame = &nodes[current].frame;
+                    let is_bare = !laid.has_edge && !has_edge(frame) && chance < current && leaves.iter().all(|leaf| leaf.node < current);
+                    let is_plain = is_bare && (current == last || is_alike);
                     is_there |= laid.has_edge && has_edge(frame);
                     nodes[current].to = at + piece.width - if laid.has_edge { frame.margin.inline_end } else { 0.0 };
+                    nodes[current].is_plain = is_plain;
                     current = nodes[current].parent;
                 }
                 Part::Away => {
@@ -867,7 +875,7 @@ impl Work<'_> {
                     out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None });
                 }
                 Part::Float => {}
-                Part::Chance => is_there = true,
+                Part::Chance => (is_there, chance) = (true, current),
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;
                     let (mut height, mut drop) = (Height::NONE, 0.0);
@@ -1018,7 +1026,7 @@ impl Work<'_> {
         let style = self.style(id);
         let metrics = middled(style, self.fonts.metrics(&style.font));
         let strut = self.strut(style, &metrics);
-        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false }
+        Node { id, parent, from, to: f32::NEG_INFINITY, metrics, strut, reach: Height::NONE, shift: 0.0, moved: Axes::default(), base: 0.0, frame, has_text: false, is_plain: false }
     }
 
     /// The line-height of a style around the baseline of a font.
@@ -1027,6 +1035,10 @@ impl Work<'_> {
         let line = line_height(style, metrics);
         let above = above + ((line - above - below) / 2.0).floor();
         Height { above, below: line - above }
+    }
+
+    fn edge_of(&self, node: &Node) -> Option<bool> {
+        if node.is_plain { None } else { edge_of(self.style(node.id)) }
     }
 
     /// How far a box is moved down from the baseline of its parent.
@@ -1073,7 +1085,7 @@ impl Work<'_> {
 
     /// What the word top or bottom goes by in this box: the nearest one around that stands at an edge itself, or the line.
     fn owner(&self, nodes: &[Node], mut at: usize) -> usize {
-        while at > 0 && edge_of(self.style(nodes[at].id)).is_none() {
+        while at > 0 && self.edge_of(&nodes[at]).is_none() {
             at = nodes[at].parent;
         }
         at
@@ -1121,7 +1133,7 @@ impl Work<'_> {
         }
         for i in (1..nodes.len()).rev() {
             let parent = nodes[i].parent;
-            if let Some(edge) = edge_of(self.style(nodes[i].id)) {
+            if let Some(edge) = self.edge_of(&nodes[i]) {
                 if nodes[i].reach != Height::NONE || edges.iter().any(|edge| edge.0 == i) {
                     nodes[i].reach = grown(&edges, i, nodes[i].reach);
                 }
@@ -1129,7 +1141,7 @@ impl Work<'_> {
             } else {
                 // All that is in it is known now, and some kinds of vertical-align go by that.
                 let own = if nodes[i].reach == Height::NONE { nodes[i].strut } else { nodes[i].reach };
-                nodes[i].shift = self.shift(self.style(nodes[i].id), &nodes[parent], own);
+                nodes[i].shift = if nodes[i].is_plain { 0.0 } else { self.shift(self.style(nodes[i].id), &nodes[parent], own) };
                 let reach = nodes[i].reach.down(nodes[i].shift);
                 nodes[parent].reach = nodes[parent].reach.and(reach);
             }
@@ -1137,7 +1149,7 @@ impl Work<'_> {
         let line = grown(&edges, 0, nodes[0].reach);
         (nodes[0].reach, nodes[0].base) = (line, line.above);
         for i in 1..nodes.len() {
-            nodes[i].base = match edge_of(self.style(nodes[i].id)) {
+            nodes[i].base = match self.edge_of(&nodes[i]) {
                 // Chromium moves such a box with the raised or lowered ones around it, though the line does not grow for that.
                 Some(is_top) if nodes[i].reach != Height::NONE => {
                     self.at_edge(nodes, nodes[i].parent, is_top, nodes[i].reach.sum()) + nodes[i].reach.above
