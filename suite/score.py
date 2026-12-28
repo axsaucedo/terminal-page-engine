@@ -100,6 +100,7 @@ def own_checks(o, sets):
     if "pages" in sets:
         page = str(HERE / ".github/adrs/001-page-engine/research/spikes/real-pages/reports/report-plain.html")
         todo["compare names broken boxes"] = [here + "/compare.py", "check"]
+        todo["the viewer shows, scrolls, follows, searches and leaves the terminal as it was"] = [here + "/pane.py"]
         todo["the look of compare"] = [here + "/look.py", "check", py, here + "/compare.py", page, "--engine", "chromium"]
     failed = []
     for name, command in todo.items():

@@ -8,7 +8,8 @@ use crate::style::Styles;
 use crate::style::properties::{Display, Position, Visibility};
 use std::collections::HashMap;
 
-pub fn plain(tree: &Tree, styles: &Styles) -> Result<String, String> {
+/// The text, and from which byte to which each element reaches in it, for the pane. Line breaks before its words count as its own.
+pub fn plain(tree: &Tree, styles: &Styles) -> Result<(String, Vec<(NodeId, usize, usize)>), String> {
     let boxes = tree::build(tree, styles);
     if boxes.boxes.len() > tree::MOST_BOXES {
         return Err(format!("too much work: more than {} boxes", tree::MOST_BOXES));
@@ -24,12 +25,12 @@ pub fn plain(tree: &Tree, styles: &Styles) -> Result<String, String> {
             }
         }
     }
-    let mut plain = Plain { tree, styles, texts, out: String::new(), breaks: 0 };
+    let mut plain = Plain { tree, styles, texts, out: String::new(), breaks: 0, places: Vec::new() };
     plain.children(DOCUMENT);
     if !plain.out.is_empty() && !plain.out.ends_with('\n') {
         plain.out.push('\n');
     }
-    Ok(plain.out)
+    Ok((plain.out, plain.places))
 }
 
 struct Plain<'a> {
@@ -40,6 +41,7 @@ struct Plain<'a> {
     out: String,
     /// So many line breaks come before the next word. At the start and at the end there are none.
     breaks: usize,
+    places: Vec<(NodeId, usize, usize)>,
 }
 
 impl Plain<'_> {
@@ -85,7 +87,9 @@ impl Plain<'_> {
                 _ => 1,
             };
             self.breaks = self.breaks.max(breaks);
+            let start = self.out.len();
             self.children(node);
+            self.places.push((node, start, self.out.len()));
             self.breaks = self.breaks.max(breaks);
             match display {
                 Display::TableCell if self.has_next(node, display) => self.push("\t"),
