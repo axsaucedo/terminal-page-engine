@@ -321,7 +321,7 @@ impl Content {
                 continue;
             }
             // A line break in the source after a place without width is no space. Chromium keeps the one between Chinese letters.
-            let is_dropped = has_newline && self.text.last() == Some(&'\u{200B}');
+            let is_dropped = has_newline && (self.text.last() == Some(&'\u{200B}') || chars.peek() == Some(&'\u{200B}'));
             if !state.after_space && !is_dropped {
                 self.text.push(' ');
                 state.after_space = true;
