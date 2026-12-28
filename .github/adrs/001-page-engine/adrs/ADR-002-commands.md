@@ -48,8 +48,6 @@ Status: accepted on 2026-12-24.
 
 ## The pane
 
-**This part is designed and not built.** `page-engine PAGE` in a terminal says so and ends with exit 2.
-
 The page is drawn into strips 8 rows high. Each goes out once as a file, and placeholder characters say where it is. The program asks the terminal first. Without pictures it shows the text view with the same keys.
 
 **Nothing from the web.** In the pane a page from this Mac loads no style sheet, font or picture over http or https. Each counts as missing, and the status line says how many were left out. A link to the web is not opened, whatever page it stands on: the status line shows its address. An address that is typed after `page-engine` is still opened, and `text` and `boxes` load as they always do.
@@ -68,4 +66,4 @@ Keys: `j` `k` and arrows by line, space and `b` by page, `g` `G` to the ends, `/
 
 **Leaving.** `q`, control-C, SIGTERM and SIGHUP put the terminal back as it was and remove the picture files. So does a panic. `q` ends with exit 0, control-C with 130, and a signal with 128 and its number, as shells expect. For ph, each picture comes with its words, so that `ph read` works.
 
-The page keeps the colours a browser gives it. The status line, search and link marks are neon, with none down the sides, because ph's shader would then search the whole picture. Movement takes 200 ms. The status line says if the page has scripts, forms or video, which version 1 does not run.
+The page keeps the colours a browser gives it. The status line, search and link marks are neon, with none down the sides, because ph's shader would then search the whole picture. Movement takes 200 ms. A jump further than one window starts one window before its goal, because what lies between is not painted. The status line says if the page has scripts, forms or video, which version 1 does not run.
