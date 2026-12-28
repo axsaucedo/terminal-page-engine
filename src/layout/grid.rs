@@ -1267,7 +1267,13 @@ impl<'a> Work<'a> {
             let margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
             let free = Axes::new(width - size.inline - margin.inline(), height - size.block - margin.block());
             let across = margin.inline_start + self.move_in(grid, item, true, free.inline);
-            let down = margin.block_start + self.move_in(grid, item, false, free.block);
+            // Beside lines of another mode that stack the same way Chromium takes the margin of the other side.
+            let is_other = item.shim.block.is_some()
+                && !item.is_across
+                && item.own.mode != grid.flow.mode
+                && item.own.far().block == grid.flow.far().block;
+            let before = if is_other { margin.block_end } else { margin.block_start };
+            let down = before + self.move_in(grid, item, false, free.block);
             let place = inner.origin.plus(Axes::new(left + across, top + down));
             let moved = moved(self.style(item.id), grid.flow, Axes::new(Some(width), Some(height)));
             let offset = place.plus(moved);
@@ -1348,7 +1354,11 @@ impl<'a> Work<'a> {
             [false, true] => return 0.0,
             _ => {}
         }
+        // Without a baseline of their own they stand at the side. Down the page Chromium takes the wrong one where the text runs from the right.
+        let is_turned = is_inline && !item.is_across && grid.flow.is_vertical() && grid.flow.is_rtl;
         match (align.word, shim) {
+            (AlignWord::Baseline, None) if is_turned => free.max(0.0),
+            (AlignWord::LastBaseline, None) if is_turned => 0.0,
             // Lines that run across have their last one at the end of their own way down.
             (AlignWord::LastBaseline, None) if !item.is_across || is_inline && item.own.far().block == grid.flow.far().inline => free.max(0.0),
             (AlignWord::LastBaseline, None) => 0.0,
