@@ -630,7 +630,10 @@ impl<'a> Work<'a> {
         let across = grid.line(true, &columns.0, columns.1, inner.inline, false);
         // Chromium shares out the room twice where the content can count more than the ratio.
         let least = asked(style).block[1];
-        let is_twice = self.has_ratio(id) 
+        // A gap that hangs on the height makes it do all of it again, and then the room is shared out once.
+        let is_part = matches!(grid.style.flex.row_gap.0, Some(Length::Percent(_) | Length::Calc(_)));
+        let is_twice = self.has_ratio(id)
+            && !is_part
             && *least == Size::Auto
             && !grid.items.iter().any(|item| {
                 item.is_across || self.has_ratio_within(item.id) && firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_none()
@@ -731,6 +734,16 @@ impl<'a> Work<'a> {
         let mut grid = Grid { style, flow, lines, before, tracks: Axes::default(), items: Vec::new() };
         grid.items = children.into_iter().zip(places).map(|(id, place)| self.grid_item(id, &grid, place)).collect();
         grid.tracks = Axes::new(grid.tracks_of(true, columns.basis), grid.tracks_of(false, rows.basis));
+        for item in &mut grid.items {
+            // Lines that run across fill a row whose height is given, and the ratio makes the width.
+            let sizes = super::sizes::asked(self.style(item.id)).turned(true).block;
+            let has_word = sizes[1..].iter().any(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+            let is_open = *sizes[0] == Size::Auto && !has_word && item.align.inline.word != AlignWord::Stretch;
+            let is_firm = || firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_some();
+            if item.is_across && is_open && item.stretch.inline && item.fills.block && self.has_ratio(item.id) && is_firm() {
+                item.stretch = Axes::new(false, true);
+            }
+        }
         grid
     }
 
@@ -1332,6 +1345,10 @@ impl<'a> Work<'a> {
         for waiting in out.waiting.iter_mut().filter(|waiting| waiting.area.is_none()) {
             waiting.area = self.area_of(id, waiting.id, grid, lines, inner);
         }
+        // A limit by content holds also for the area in which an absolute child stands.
+        let [_, least, most] = asked(grid.style).block.map(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+        let height = if most { height.min(out.block) } else { height };
+        let height = if least { height.max(out.block) } else { height };
         for &child in boxes.boxes[id].children.iter().filter(|id| is_away(self.style(**id))) {
             let item = self.grid_item(child, grid, Axes::new(0..1, 0..1));
             // It stands as if it were the only item of a grid with one area.
