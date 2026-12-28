@@ -683,7 +683,9 @@ impl<'a> Work<'a> {
         };
         let areas = &f.grid_template_areas;
         // A height that a column of a flexbox gives is none that rows repeat to fill, as long as percentages are of nothing known.
-        let loose = Room { available: Available::Max, ..*rows };
+        // Only a least height of its own still counts, and not the one that was given.
+        let own = if let Size::Length(Length::Px(least)) = asked(style).block[1] { snap(*least as f64) } else if is_of_area(asked(style).block[1]) && *asked(style).block[1] != Size::Auto { rows.limits.0 } else { 0.0 };
+        let loose = Room { available: Available::Max, limits: (rows.limits.0.min(own), rows.limits.1), ..*rows };
         let (across, down) = (widths.unwrap_or(room(columns)), room(if rows.basis.is_none() && !self.has_ratio(id) { &loose } else { rows }));
         let lines = Axes::new(
             Lines::of(
@@ -751,11 +753,12 @@ impl<'a> Work<'a> {
             && stretch.block
             && !(is_told(align.inline) && is_told(align.block) && *sizes.block[0] == Size::Auto)
         {
-            // A most width by content is that which the height of the area makes with the ratio.
-            let is_word = matches!(sizes.inline[2], Size::MinContent | Size::MaxContent | Size::FitContent);
-            if (is_told(align.block) || is_word || *sizes.inline[0] != Size::Auto) && *sizes.block[0] == Size::Auto {
+            // A least or a most width by content is that which the height of the area makes with the ratio.
+            let has_word = sizes.inline[1..].iter().any(|size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent));
+            let is_open = *sizes.block[0] == Size::Auto;
+            if (is_told(align.block) || *sizes.inline[0] != Size::Auto) && is_open {
                 stretch.inline = false
-            } else {
+            } else if !(has_word && is_open) {
                 stretch.block = false
             }
         }
@@ -898,7 +901,7 @@ impl<'a> Work<'a> {
             let least = least.clone();
             return self
                 .resolved(item.id, &space, &frame, &least, is_own_inline)
-                .map_or(nothing, |least| least.max(edge) + margin + shim);
+                .map_or(nothing, |least| least.max(edge) + margin + if is_inline { 0.0 } else { shim });
         }
         let scrolled = self.boxes.boxes[item.id].scrolled.turned(item.is_across);
         let is_scrolled = scrolls(style) && if is_inline { scrolled.inline } else { scrolled.block };
