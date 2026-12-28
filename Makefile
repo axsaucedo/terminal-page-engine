@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup build built run test score accept compare lint count look pictures stop-browsers clean install start serve tests
+.PHONY: help setup build built run test score accept compare lint count look pictures film stop-browsers clean install start serve tests
 
 install: setup
 start serve: run
@@ -58,6 +58,9 @@ look: ## show the look, and check its colours and that a pipe gets plain text
 
 pictures: built ## draw the pictures of WALKTHROUGH.md again, or only those with PART=name in their name
 	@$(PY) docs/walkthrough/render.py walkthrough $(PART)
+
+film: built ## draw the film of the README and the still of the viewer again
+	@$(PY) docs/film.py
 
 clean: ## remove what was built, but not ./tmp with the test data
 	@cargo clean --quiet
