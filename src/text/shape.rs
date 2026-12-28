@@ -166,6 +166,7 @@ fn piece(
         let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
         // Several glyphs of one character stand side by side from its place on.
         let mut pen = (usize::MAX, 0.0);
+        let (first, mut shifts) = (out.glyphs.len(), vec![0.0; text.len()]);
         for ((at, advance, _), (id, off)) in run.glyphs.iter().zip(&run.drawn) {
             let at = places[*at];
             pen = if pen.0 == at { pen } else { (at, 0.0) };
@@ -205,8 +206,11 @@ fn piece(
             if let Some(next) = next {
                 (out.widths[place], out.widths[next]) = (out.widths[place] - half, out.widths[next] + half);
                 out.pairs[next][0] += half as f32;
+                shifts[next - from] += half as f32;
             }
         }
+        // The second letter of a pair stands where the whole pair puts it, though its width takes only half.
+        out.glyphs[first..].iter_mut().for_each(|glyph| glyph.off.0 += shifts[glyph.at - from]);
         if is_other || face > 0 {
             others.push((low, high + 1, metrics));
         }
