@@ -259,8 +259,8 @@ impl Work<'_> {
                 let last = if has_marker { line.pieces.len() } else { line.pieces.iter().rposition(counts).map_or(0, |last| last + 1) };
                 let is_opened = |piece: &&Piece| content.items[piece.item].part == Part::Open;
                 let empty: f32 = line.pieces[last..].iter().skip_while(|piece| last > 0 && !is_opened(piece)).map(|piece| piece.width).sum();
-                if (line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 || beside.floats.is_lost(beside.top, beside.height, ends))
-                    && beside.ends != ends
+                let is_long = line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 && beside.ends != ends;
+                if (is_long || beside.floats.is_lost(beside.top, beside.height, ends))
                     && let Some(below) = beside.floats.below(beside.top)
                 {
                     (top, beside.height) = (below - base, 0.0);
