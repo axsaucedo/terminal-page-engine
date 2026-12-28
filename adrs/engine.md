@@ -2,17 +2,17 @@
 
 Scope: `src/`, `Cargo.toml`, `FORBIDDEN.md`
 
-The engine turns the bytes of a page into a tree, the tree into styles and the styles into boxes. It is for static pages: no scripts, cookies, logins or forms. Chromium is the judge of its answers, so where a standard is silent or browsers differ it does what Chromium does.
+The engine turns the bytes of a page into a tree, the tree into styles, the styles into boxes and the boxes into pixels. It is for static pages: no scripts, cookies, logins or forms. Chromium is the judge of its answers, so where a standard is silent or browsers differ it does what Chromium does.
 
 ## Own code, no crates
 
-Parser, styles and layout are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for the size of pictures, CoreFoundation for rare encodings, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
+Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for rare encodings, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
 
 Why: building the hard part is the point of the project, and with no crates nothing can come in unseen.
 
 ## A straight line of steps
 
-Bytes to tree (`src/load.rs`, `src/parse/`), tree to styles (`src/style/`), styles to boxes (`src/layout/`, `src/text/`). Plain functions and data. Each step reads the results before it and changes none of them. A page is laid out whole each time.
+Bytes to tree (`src/load.rs`, `src/parse/`), tree to styles (`src/style/`), styles to boxes (`src/layout/`, `src/text/`), boxes to pixels (`src/paint/`). Plain functions and data. Each step reads the results before it and changes none of them. A page is laid out whole each time.
 
 Why: nothing has to be kept in step with anything else, and every command reads the result it needs.
 
@@ -46,6 +46,10 @@ Why: without kept results, nested flexboxes and grids cost exponential time.
 
 Core Text gives glyphs, widths, metrics and fallback fonts. Lines break as UAX 14 says, and as Chromium where the two differ. `src/text/break_table.rs` is made by `suite/linebreaks.py` from the Unicode data. Web fonts are always waited for, whatever `font-display` says.
 
+## Painting
+
+A scene is the list of all that is drawn, in its order, made once from the placed boxes. Any part of the page is painted from it. A shape becomes a mask, which says how much of each pixel it covers, and the mask is filled with a colour or a picture. SVG pictures are not painted: their place stays empty.
+
 ## Encodings
 
 The order is byte order mark, HTTP header, a `meta` in the head, then a guess: windows-1252 for a page from a server, and for a local file UTF-8 if the bytes are valid UTF-8.
@@ -55,4 +59,4 @@ The order is byte order mark, HTTP header, a `meta` in the head, then a guess: w
 - Safe Rust outside `src/mac.rs`. Each page is laid out on its own thread with a large stack, and a panic there becomes one line of error.
 - The work limit is a count of layout calls and never a time, so a busy machine changes no result. A grid has at most 10,000 tracks in each direction.
 - `curl` runs with `-q`, so that no `.curlrc` is read, with only http and https, also after a redirect, and with limits on time, redirects and size. An address with a name or password in it is refused.
-- A page from the network never loads a local file. A local page may load from the network, as in a browser.
+- A page from the network never loads a local file. A local page may load from the network for `text` and `boxes`, and never in the viewer.

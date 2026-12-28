@@ -39,3 +39,27 @@ Nested flexboxes and grids are laid out, and the check fails if the number of la
 ## Three kinds of commit are counted
 
 `make count` prints the commits that touch the product, its checks, or only records.
+
+## The viewer is checked by a script that plays the terminal
+
+`suite/pane.py` starts the program in a pseudo-terminal, answers its questions, presses keys, decodes the pictures it names and puts the screen together again. That is compared with our own painter, and the painter with Chromium: `suite/pictures.py` on published tests, `suite/looks.py` on eight pages of our own beside stored pictures of Chromium, and `suite/details.py` on small things.
+
+None of these checks uses a real window on a real screen.
+
+## What is red
+
+As of 28 December 2026 `make test` ends with an error. These checks fail, and each stays as it is until the engine does better:
+
+| Check | Red | Why |
+|---|---|---|
+| Grids, `suite/grid.py` | 8 of 395 | random pages with odd rules |
+| Flexboxes, `suite/flexbox.py` | 6 of 373 | the same |
+| Blocks, `suite/blocks.py` | 11 of 667 | one rule for right-to-left text, where Chromium contradicts the published tests. The tests count |
+| Words, `suite/text.py` | 5 of 83 | rounding of Apple's fonts, and how words are counted |
+| Floats, `suite/floats.py` | 4 of 245 | three random pages, and the size of an empty canvas |
+| Pictures, `suite/looks.py` | 1 of 8 | macOS decodes a JPEG a little differently from Chromium |
+| Published layout tests | 23 passed once and fail now | most are grid lanes, a layout that is left out on purpose. 7,812 of 8,435 pass |
+
+The other sets on the same day: tokenizer 6,817 of 6,824, trees 1,963 of 1,973, addresses 986 of 987, pictures of published tests 956 of 1,154, real pages 44 of 44, and the viewer 288 of 288.
+
+The checks in `holdout/` are stricter: tables 1,554 of 1,960, grids 2,684 of 2,992, text and floats 1,425 of 1,696, flexboxes 2,052 of 2,137, blocks 1,705 of 1,716, styles 602 of 604, opening pages 126 of 127, broken pages 79 of 80 and the viewer 124 of 126. Whole documents with tables are right in 39 of 39 cases, odd random tables in 85 of 300.

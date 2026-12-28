@@ -1,6 +1,6 @@
 # Commands
 
-Scope: `src/main.rs`, `src/boxes.rs`, `src/serve.rs`, `src/json.rs`
+Scope: `src/main.rs`, `src/pane.rs`, `src/term.rs`, `src/boxes.rs`, `src/serve.rs`, `src/json.rs`
 
 What a person or an agent can ask of the program. `page-engine --help` prints the same list. `make compare` and `make score` belong to the repository and not to the program, so the program never starts a browser.
 
@@ -9,7 +9,7 @@ What a person or an agent can ask of the program. `page-engine --help` prints th
 | `page-engine text PAGE` | the page as plain text in reading order |
 | `page-engine boxes PAGE SELECTOR` | position and size of every match as JSON |
 | `page-engine serve ROOT` | one JSON request per line in, one line out |
-| `page-engine PAGE` | the text if the output is no terminal. In a terminal it says that the pane comes later and exits with 2 |
+| `page-engine PAGE` | shows the page in the terminal, or prints its text if the output is no terminal |
 
 PAGE is a file, an http, https or file address, or `-` for HTML from standard input. `--width N` and `--height N` set the window, 1000 by 800 if not given.
 
@@ -31,11 +31,20 @@ Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its 
 
 ## Serve is for programs
 
-`serve ROOT` answers requests of the kinds `tokens`, `tree`, `url`, `style` and `boxes`. A bad line or a page that breaks the engine gets `{"error": "..."}` and the next line is still answered. The end of input ends it with exit 0. The exact form of each request is at the top of the runners in `suite/`, which are its main user.
+`serve ROOT` answers requests of the kinds `tokens`, `tree`, `url`, `style`, `boxes` and `paint`. A bad line or a page that breaks the engine gets `{"error": "..."}` and the next line is still answered. The end of input ends it with exit 0. The exact form of each request is at the top of the runners in `suite/`, which are its main user.
 
-## The pane is designed and not built
+## The viewer draws strips and needs a terminal that shows pictures
 
-The plan is to draw the page as pictures in a pane of phactory, a terminal multiplexer, with keys to scroll, search and follow links. Nothing of it is in `src/`. The design is in `.github/adrs/001-page-engine/adrs/ADR-002-commands.md`, and `holdout/pane.py` and `holdout/viewer.py` hold checks that were written for it ahead of time.
+The page is laid out as wide as the window and painted into pictures 8 rows high. Each goes out once, by the kitty graphics protocol, and placeholder characters say where it stands. The program asks the terminal first what it can show. Without pictures it shows the text of the page with the same keys. `--help` lists the keys.
+
+- A change of size lays the page out again and keeps the place. A key that is pressed during a movement counts from where the movement goes.
+- Fixed and sticky boxes are painted once, where they stand at the top of the page, because each strip is sent once.
+- The last line shows the title, errors, what is typed in a search, and what is left out: `script`, `form`, `video` and the number of missing files.
+- `q`, control-C, a signal and a panic all put the terminal back as it was and remove the picture files.
+
+## The viewer takes nothing from the web
+
+A page from this Mac loads no style sheet, font or picture over http or https. Each counts as missing. A link to the web is not opened, and the last line shows its address. An address that is typed as PAGE is opened. `text` and `boxes` load as a browser does.
 
 ## The look of our own output
 
