@@ -407,6 +407,9 @@ pub fn dashed(points: &[P], is_closed: bool, pattern: &[f64], offset: f64) -> Ve
     out
 }
 
+/// The softest shadow, in pixels of the screen, measured in Chromium. It also bounds the memory that a shadow takes.
+pub const MOST_SOFT: f64 = 133.0;
+
 /// Makes a mask soft, as if each pixel ran out by this much on all sides. The area has to have room for it.
 pub fn blur(mask: &mut Mask, deviation: f64) {
     let (wide, high) = (mask.area.wide(), mask.area.high());
@@ -414,7 +417,7 @@ pub fn blur(mask: &mut Mask, deviation: f64) {
         return;
     }
     // Three times the middle of so many pixels comes close to a bell.
-    let size = ((deviation * 3.0 * std::f64::consts::TAU.sqrt() / 4.0 + 0.5).floor() as usize).max(1);
+    let size = ((deviation.min(1e6) * 3.0 * std::f64::consts::TAU.sqrt() / 4.0 + 0.5).floor() as usize).max(1);
     // An even number of pixels has no middle, so two of the passes lean to either side.
     let half = size / 2;
     let sides = if size % 2 == 1 { [(half, half); 3] } else { [(half, half - 1), (half - 1, half), (half, half)] };

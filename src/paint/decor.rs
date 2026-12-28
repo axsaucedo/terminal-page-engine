@@ -2,7 +2,7 @@
 
 use super::brush::{Brush, Map, mask_of, pixel};
 use super::image::{Picture, Tiles, fitted as fit, gradient, through};
-use super::raster::{Cap, Clip, Join, P, Path, Pixel, Shape, Source, blur, dashed};
+use super::raster::{Cap, Clip, Join, MOST_SOFT, P, Path, Pixel, Shape, Source, blur, dashed};
 use super::{Scene, is_seen, shrunk};
 use crate::layout::geometry::Flow;
 use crate::layout::transform::Rect;
@@ -210,7 +210,7 @@ impl Scene<'_> {
         let spread = if shadow.is_inset { -shadow.spread } else { shadow.spread } as f64;
         let (x, y) = (shadow.x as f64, shadow.y as f64);
         let cast = rect.grown([spread; 4]).moved(x, y);
-        let deviation = shadow.blur as f64 / 2.0 * brush.map.size();
+        let deviation = (shadow.blur as f64 / 2.0 * brush.map.size()).min(MOST_SOFT);
         // Sharp corners stay so, and small ones grow by less than the whole spread.
         let grow = |r: f64| {
             let share = if r < spread { 1.0 + (r / spread - 1.0).powi(3) } else { 1.0 };
@@ -603,7 +603,16 @@ fn frame(brush: &mut Brush, rect: Rect, radii: Radii, widths: [f32; 4], lines: [
         return;
     }
     for i in (0..4).filter(|i| is_there(*i)) {
-        let part = part_of(rect, radii, widths, i);
+        let is_raised = matches!(lines[i], Line::Inset | Line::Outset | Line::Groove | Line::Ridge);
+        let is_one = |a: usize, b: usize| is_raised && radii == SHARP && is_there(a) && is_there(b) && lines[a] == lines[b] && colors[a] == colors[b];
+        // Two sides of one shade are one shape, or the ground shows as a thin line between them.
+        let part = match i {
+            0 if is_one(0, 3) => part_of(rect, radii, widths, 0).and(part_of(rect, radii, widths, 3)),
+            1 if is_one(1, 2) => part_of(rect, radii, widths, 1).and(part_of(rect, radii, widths, 2)),
+            2 if is_one(1, 2) => continue,
+            3 if is_one(0, 3) => continue,
+            _ => part_of(rect, radii, widths, i),
+        };
         let (line, color) = (lines[i], colors[i]);
         if color.alpha == 0.0 {
             continue;
