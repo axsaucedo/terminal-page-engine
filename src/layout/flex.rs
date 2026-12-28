@@ -494,7 +494,8 @@ impl Work<'_> {
                 // Its columns were measured before anything was known of its height.
                 forced.inline = Some(measured.size.inline);
             }
-            is_loose |= !hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
+            let has_least = self.has_ratio(item.id) && *asked(self.style(item.id)).block[1] != Size::Auto;
+            is_loose |= !hangs && !has_least && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }

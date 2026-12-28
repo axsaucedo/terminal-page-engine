@@ -10,6 +10,7 @@ use super::tree::{BoxId, Kind, is_away};
 use super::{Available, Inner, Layout, Placed, Space, Work, scrolls};
 use crate::style::properties::{
     Align, AlignWord, Areas, Auto, Breadth, Computed, Gap, GridLine, Size, Times, Track as Asked, TrackItem, Tracks,
+    WritingMode,
 };
 use crate::style::values::{Length, snap};
 use std::collections::HashMap;
@@ -512,6 +513,17 @@ fn share_in(tracks: &[Track], gap: f32, length: f32) -> f64 {
     }
 }
 
+impl Item {
+    /// Whether Chromium takes the margin of the other side where this item stands on a shared baseline: along text that runs upwards, and beside
+    /// lines of another mode that stack the same way.
+    fn is_turned(&self, grid: &Grid, is_inline: bool) -> bool {
+        if is_inline {
+            return grid.flow.mode == WritingMode::SidewaysLr;
+        }
+        !self.is_across && self.own.mode != grid.flow.mode && self.own.far().block == grid.flow.far().block
+    }
+}
+
 /// Whether a size hangs on the area, and so is as good as auto as long as that is not known.
 fn is_of_area(size: &Size) -> bool {
     matches!(size, Size::Auto | Size::Stretch | Size::FitContent | Size::Length(Length::Percent(_) | Length::Calc(_)))
@@ -614,10 +626,9 @@ impl<'a> Work<'a> {
         };
         let across = grid.line(true, &columns.0, columns.1, inner.inline, false);
         // Chromium shares out the room twice where the content can count more than the ratio.
-        let [size, least, _] = asked(style).block;
+        let least = asked(style).block[1];
         let is_twice = self.has_ratio(id) 
             && *least == Size::Auto
-            && !matches!(size, Size::Length(Length::Px(_)))
             && !grid.items.iter().any(|item| {
                 item.is_across || self.has_ratio_within(item.id) && firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_none()
             });
@@ -1210,7 +1221,7 @@ impl<'a> Work<'a> {
         } else {
             (margin.block_start, margin.block_end, size.block)
         };
-        (is_at_end, before + if is_at_end { end } else { start }, start + size + end)
+        (is_at_end, before + if is_at_end != item.is_turned(grid, is_inline) { end } else { start }, start + size + end)
     }
 
     /// Lays every item out in its area, and hands on the absolute children.
@@ -1266,13 +1277,9 @@ impl<'a> Work<'a> {
             // Auto margins move the item, and Chromium reports them as 0.
             let margin = grid.flow.sides(item.own.edges(self.frame(item.id, &space).margin));
             let free = Axes::new(width - size.inline - margin.inline(), height - size.block - margin.block());
-            let across = margin.inline_start + self.move_in(grid, item, true, free.inline);
-            // Beside lines of another mode that stack the same way Chromium takes the margin of the other side.
-            let is_other = item.shim.block.is_some()
-                && !item.is_across
-                && item.own.mode != grid.flow.mode
-                && item.own.far().block == grid.flow.far().block;
-            let before = if is_other { margin.block_end } else { margin.block_start };
+            let before = if item.shim.inline.is_some() && item.is_turned(grid, true) { margin.inline_end } else { margin.inline_start };
+            let across = before + self.move_in(grid, item, true, free.inline);
+            let before = if item.shim.block.is_some() && item.is_turned(grid, false) { margin.block_end } else { margin.block_start };
             let down = before + self.move_in(grid, item, false, free.block);
             let place = inner.origin.plus(Axes::new(left + across, top + down));
             let moved = moved(self.style(item.id), grid.flow, Axes::new(Some(width), Some(height)));
