@@ -155,7 +155,7 @@ impl Tty {
         });
         let size = Size { cols: 80, rows: 24, cell: (8, 16) };
         let mut out = Tty { tty, buf: Vec::new(), next: 1, size, shows: false };
-        out.shows = out.measure(Duration::from_secs(2));
+        out.shows = out.measure(Duration::from_secs(5));
         if out.shows {
             // One of a dead program with the same number may be there.
             let _ = fs::remove_dir_all(&folder);
