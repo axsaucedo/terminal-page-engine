@@ -171,14 +171,6 @@ impl Path {
         }
         out
     }
-
-    /// The smallest rectangle around it. None if it has no point.
-    pub fn bounds(&self, map: &dyn Fn(P) -> P) -> Option<Rect> {
-        let parts = self.flat(map);
-        // A part that is only a point stands for nothing.
-        let points = parts.iter().filter(|part| part.0.len() > 1).flat_map(|part| &part.0);
-        points.map(|(x, y)| Rect::new(*x, *y, 0.0, 0.0)).reduce(Rect::around_both)
-    }
 }
 
 /// Rows in a pixel. Along a row the edges are exact.

@@ -2,7 +2,7 @@
 
 A small browser engine for the terminal. It opens an HTML file and shows it as a page: headings, text, lists, tables, links and pictures, with the fonts of your Mac. The keys are Vim's, and a link opens the next page.
 
-![Four pages, painted by page-engine](.github/adrs/001-page-engine/research/spikes/painting/first-pixels.png)
+![A page in the terminal, with a letter on each link](docs/viewer.png)
 
 It is written in Rust without a single crate: the parser, the styles, the layout and the painter are all in `src/`.
 
@@ -14,7 +14,7 @@ You need a Mac, [Rust](https://rustup.rs) 1.88 or newer, and a terminal that sho
 git clone https://github.com/axsaucedo/page-engine
 cd page-engine
 cargo build --release
-./target/release/page-engine suite/looks/article.html
+./target/release/page-engine suite/looks/cards.html
 ```
 
 The build downloads nothing and takes a minute or two. Press `f` and then `a` to follow the first link, and `H` to come back. Then try a page of your own.

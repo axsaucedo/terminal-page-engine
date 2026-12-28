@@ -14,7 +14,7 @@ use crate::layout::transform::Rect;
 use crate::layout::tree::{BoxId, BoxTree, Kind, is_away};
 use crate::layout::{is_vertical, scrolls};
 use crate::parse::names as n;
-use crate::parse::tree::{Quirks, Tree};
+use crate::parse::tree::Tree;
 use crate::style::Styles;
 use crate::style::properties::{Auto, BackgroundBox, BlendMode, BorderCollapse, ClipMargin, Computed, Display, Float, Image, Isolation, Overflow, Position, Px, Repeat, TransformStyle, Visibility};
 use crate::style::values::{Color, Ink, Length};
@@ -806,10 +806,6 @@ impl<'a> Scene<'a> {
     fn is_collapsed(&self, piece: usize) -> bool {
         let id = self.pieces[piece].id;
         self.boxes.edges.contains_key(&id) || self.boxes.boxes[id].kind == Kind::Table && self.style(piece).list.border_collapse == BorderCollapse::Collapse
-    }
-
-    fn is_quirky(&self) -> bool {
-        self.tree.quirks == Quirks::Yes
     }
 }
 
