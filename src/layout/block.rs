@@ -281,7 +281,7 @@ impl Work<'_> {
             Kind::Lines => (None, content.baselines[0]),
             _ => baselines.into_iter().find(|(_, line)| !line.is_nan()).map_or((None, None), |(i, line)| (Some(i), Some(line))),
         };
-        let mut top = 0.0;
+        let top;
         if let Some(line) = line {
             let line = line - inner.origin.block;
             // What counts is how far down the line is in the child, wherever that stands.
@@ -296,7 +296,7 @@ impl Work<'_> {
                 content.deep += shift;
             }
         } else {
-            // Chromium lets no height go below that of the marker here.
+            // Chromium lets no height go below that of the marker here, which stands at the very top.
             content.least = layout.size.block;
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
