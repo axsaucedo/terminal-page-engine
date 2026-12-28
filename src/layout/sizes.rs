@@ -366,7 +366,12 @@ impl Work<'_> {
                 (Size::Stretch, Available::Length(room)) => Some((room - frame.margin.inline() - edge).max(0.0)),
                 _ => length(size, space.basis.inline).map(|size| if is_border { (size - edge).max(0.0) } else { size }),
             });
-            let least = least.unwrap_or(0.0);
+            // A least height makes a least width with a ratio, unless the box fills the height of its area.
+            let by_ratio = self.ratio(id).filter(|_| !space.is_by_ratio).zip(length(asked(self.style(id)).block[1], space.basis.block)).map(|(ratio, height)| {
+                let height = if is_border { height } else { height + frame.edge.block() };
+                (ratio.to_inline(height, frame) - edge).max(0.0)
+            });
+            let least = least.unwrap_or(0.0).max(by_ratio.unwrap_or(0.0));
             widths = (most.map(|most| most.max(least)), least);
         }
         let key = (id, is_widest, [bits(block), bits(basis), bits(most), bits(widths.0), widths.1.to_bits()]);

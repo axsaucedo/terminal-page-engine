@@ -618,9 +618,13 @@ impl<'a> Work<'a> {
         let is_twice = self.has_ratio(id) 
             && *least == Size::Auto
             && !matches!(size, Size::Length(Length::Px(_)))
-            && !grid.items.iter().any(|item| item.is_across || self.has_ratio_within(item.id));
+            && !grid.items.iter().any(|item| {
+                item.is_across || self.has_ratio_within(item.id) && firm_length(&grid.tracks.block[item.area.block.clone()], 0.0).is_none()
+            });
         let down = grid.line(false, &rows.0, rows.1, height, is_twice);
-        let mut out = Content { block: length, rise: Some(0.0), ..Content::default() };
+        // With a height the room between the lines counts as content.
+        let spread = down.ends.first().zip(down.ends.last()).filter(|_| inner.block.is_some() && !self.has_ratio(id)).map_or(length, |(first, last)| last.1 - first.0);
+        let mut out = Content { block: spread.max(length), rise: Some(0.0), ..Content::default() };
         let lines = Axes::new(across, down);
         let widths: Vec<_> = grid.items.iter().map(|item| Some(lines.inline.span(&item.area.inline).1)).collect();
         let heights: Vec<_> = grid.items.iter().map(|item| Some(lines.block.span(&item.area.block).1)).collect();
@@ -1234,7 +1238,11 @@ impl<'a> Work<'a> {
                         && measured.size.inline == layout.size.inline
                         && settled == Some(measured.size.block);
                 let hangs = measured.hangs || item.stretch.block && self.has_filled_rows(item.id);
-                if !hangs && is_same {
+                // The room that the lines of a grid stand in is what it was told to fill, also if a most height by its content takes that back.
+                let told = self.block_size(item.id, &space, &frame, Some(layout.size.inline), None);
+                let is_word = matches!(asked(self.style(item.id)).block[2], Size::MinContent | Size::MaxContent | Size::FitContent);
+                let is_cut = boxes.boxes[item.id].kind == Kind::Grid && is_word && told != Some(measured.size.block);
+                if !hangs && !is_cut && is_same {
                     layout = measured;
                 }
             }
@@ -1250,14 +1258,15 @@ impl<'a> Work<'a> {
             for (n, first) in firsts.iter_mut().enumerate() {
                 let is_last = n == 1;
                 // An item that shares its first baseline has only that one for the lines around the grid, and the same with its last.
-                let own = match item.align.block.word {
+                let word = if item.auto.block_start || item.auto.block_end { AlignWord::Start } else { item.align.block.word };
+                let own = match word {
                     AlignWord::Baseline => 0,
                     AlignWord::LastBaseline => 1,
                     _ => n,
                 };
                 let line = layout.baselines[own].filter(|_| !item.is_across);
                 let line = place.block + line.unwrap_or(align::edge_line(grid.style, grid.flow.mode, size.block));
-                let is_on_line = matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
+                let is_on_line = matches!(word, AlignWord::Baseline | AlignWord::LastBaseline);
                 let (rows, columns) = (lines.block.tracks.len(), lines.inline.tracks.len());
                 let key = if is_last {
                     (rows - item.area.block.end, !is_on_line, columns - item.area.inline.end)
