@@ -161,7 +161,14 @@ fn piece(
             continue;
         }
         let is_other = name != used.name;
-        let metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
+        let mut metrics = if is_other { Metrics::of(&run.font, used.size, 1.0) } else { used.metrics };
+        if is_other
+            && name.starts_with('.')
+            && let Some(heights) = run.font.heights()
+        {
+            [metrics.ascent, metrics.descent, metrics.leading] = heights.map(|share| share * used.size);
+            (metrics.ascent, metrics.descent) = (metrics.ascent.round(), metrics.descent.round());
+        }
         // Chromium takes the emoji that are no part of the system font, and sets them as wide as that font is high.
         let emoji = name.contains("AppleColorEmoji").then(|| fonts.emoji(used.size)).flatten();
         let metrics = emoji.unwrap_or(metrics);

@@ -444,6 +444,15 @@ impl Font {
         if self.name().starts_with('.') || self.table(b"morx").is_some() { 0.0 } else { read().unwrap_or(0.0) }
     }
 
+    /// What the font itself says is above and below its baseline and between two lines, as shares of its size. Core Text says for the
+    /// stand-ins of the system font what that font has.
+    pub fn heights(&self) -> Option<[f64; 3]> {
+        let (table, head) = (self.table(b"hhea")?, self.table(b"head")?);
+        let em = u16::from_be_bytes([*head.get(18)?, *head.get(19)?]) as f64;
+        let word = |at: usize| Some(i16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]) as f64 / em);
+        Some([word(4)?, -word(6)?, word(8)?])
+    }
+
     /// The name that no other font has.
     pub fn name(&self) -> String {
         // SAFETY: the font is alive, and the name is owned.
