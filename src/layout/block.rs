@@ -196,6 +196,8 @@ impl Work<'_> {
         let hangs = has_filled_rows
             || has_items && !matches!(gap, None | Some(Length::Px(_)))
             || content.children.iter().any(|child| self.hangs(id, child));
+        let has_across = !has_items
+            && content.children.iter().any(|child| child.layout.has_across || Flow::of(self.style(child.id)).is_across(inner.flow));
         let border = inner.flow.sides(frame.border);
         let room = (
             Axes::new(border.inline_start, border.block_start),
@@ -210,6 +212,7 @@ impl Work<'_> {
             reach: edge.block_start + if has_items { 0.0 } else { taken + shift + flowing },
             lines: (self.boxes.boxes[id].kind == Kind::Lines).then(|| Axes::new(content.wide, content.deep + shift)),
             hangs,
+            has_across,
             natural: asked,
             children: content.children,
             waiting,
@@ -227,6 +230,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::new(Some(inner.inline), None),
@@ -260,6 +264,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::default(),
@@ -310,6 +315,8 @@ impl Work<'_> {
         let is_moved = moved_in(0.0) != moved_in(100.0);
         is_moved
             || (is_flex || !is_across) && self.is_part(around, child)
+            // Chromium sees only that such a child is a part of something along its own height.
+            || !is_flex && is_across && asked(self.style(child.id)).block.into_iter().any(is_percentage)
             || is_flex && (child.layout.hangs || self.has_ratio(child.id) || self.is_full(Flow::of(style), child))
     }
 
@@ -323,9 +330,8 @@ impl Work<'_> {
     pub fn is_part(&self, around: BoxId, child: &Placed) -> bool {
         let style = self.style(child.id);
         let flow = Flow::of(self.style(around));
-        let is_part = |size: &Size| matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)));
-        self.is_column(around) && is_part(&style.flex.flex_basis)
-            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_part)
+        self.is_column(around) && is_percentage(&style.flex.flex_basis)
+            || asked(style).turned(Flow::of(style).is_across(flow)).block.into_iter().any(is_percentage)
     }
 
     /// How far align-content moves the whole content down, if this much is free below it.
@@ -421,7 +427,7 @@ impl Work<'_> {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
                 let (at, edge) = self.static_place(id, around_style, inner);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
-                out.waiting.push(Waiting { id, offset, edge, area: None });
+                out.waiting.push(Waiting { id, offset, edge, area: None, is_in_column: false });
                 continue;
             }
             let own = Flow::of(self.style(id));
@@ -445,6 +451,8 @@ impl Work<'_> {
             let fills = matches!(justified.word, AlignWord::Normal | AlignWord::Auto) && !self.shrinks(id);
             // Only the word stretches a box whose lines run across.
             space.stretch = Axes::new(!is_across && (is_told || fills), is_across && is_told);
+            // The word also counts more than a ratio and the height that is given.
+            space.stretch.block |= is_told && *asked(self.style(id)).block[0] != Size::Auto;
             let is_context = self.starts_context(id, around_style);
             let clears = clears(self.style(id), inner.flow);
             // Where the box starts in the formatting context, if floats have a say in it, and what they leave of the lines around it.
@@ -637,6 +645,7 @@ impl Work<'_> {
             forced: Axes::default(),
             stretch: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             basis: Axes::new(Some(inner.inline), inner.basis.or(around)),
@@ -714,4 +723,8 @@ impl Work<'_> {
             || self.is_page_part(id, n::FIELDSET)
             || self.is_page_part(id, n::BUTTON)
     }
+}
+
+fn is_percentage(size: &Size) -> bool {
+    matches!(size, Size::Length(Length::Percent(_) | Length::Calc(_)))
 }

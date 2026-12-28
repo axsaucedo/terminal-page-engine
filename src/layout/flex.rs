@@ -224,7 +224,7 @@ impl Work<'_> {
             let align = c.edge(self.item_align(id, &c).word, own, false).unwrap_or_default();
             let edge = Axes::new(justify.flipped(c.flipped.inline), align.flipped(c.flipped.block));
             let at = Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)).turned(!c.is_row);
-            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row), area: None });
+            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row), area: None, is_in_column: !c.is_row });
         }
         out
     }
@@ -248,7 +248,8 @@ impl Work<'_> {
             }
             items.push(self.flex_item(id, c, inner));
         }
-        let room = c.room.inline.unwrap_or(c.limits.inline.1);
+        // A height that comes from a column around it is no end where the items wrap.
+        let room = c.room.inline.filter(|_| c.is_definite.inline || c.is_row).unwrap_or(c.limits.inline.1);
         let mut lines: Vec<Line> = Vec::new();
         let (mut first, mut length) = (0, 0.0);
         for (i, item) in items.iter().enumerate() {
@@ -509,7 +510,7 @@ impl Work<'_> {
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
                 let hangs = item.is_along
-                    && (item.layout.hangs || self.is_column(item.id))
+                    && (item.layout.hangs || item.layout.has_across || self.is_column(item.id))
                     && !self.has_ratio(item.id);
                 if size != item.size.block || hangs {
                     if size != item.size.block {

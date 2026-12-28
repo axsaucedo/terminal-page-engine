@@ -354,6 +354,7 @@ impl Work<'_> {
                         stretch: Axes::default(),
                         parent: flow.mode,
                         is_loose: false,
+                        is_by_ratio: false,
                         whole: None,
                         shift: 0.0,
                     };
@@ -846,7 +847,7 @@ impl Work<'_> {
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
-                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None });
+                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None, is_in_column: false });
                 }
                 Part::Float => {}
                 Part::Chance => is_there = true,
