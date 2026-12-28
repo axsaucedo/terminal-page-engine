@@ -66,6 +66,8 @@ pub struct Track {
     most: f32,
     percent: Option<f32>,
     is_fixed: bool,
+    /// Whether no cell has said anything about it yet.
+    is_bare: bool,
 }
 
 /// Columns or rows with their gaps, from the first gap on.
@@ -510,9 +512,10 @@ fn share(tracks: &[Track], width: f32, span: Option<bool>, is_least: bool) -> Ve
     let open = |at: usize| if tracks[at].percent.is_none() && !tracks[at].is_fixed { 1.0 } else { 0.0 };
     let part = |at: usize| percents[at].unwrap_or(0.0);
     let weights = match span {
-        None => pick(&of(false)).or_else(|| pick(&of(true))).or_else(|| pick(&part)).or_else(|| pick(&open)),
-        // The least of a cell makes given widths larger before it makes parts of the whole larger, which would make the whole wider still.
-        Some(_) if is_least && pick(&of(true)).is_some() => pick(&of(false)).or_else(|| pick(&open)).or_else(|| pick(&of(true))).or_else(|| pick(&part)),
+        None => pick(&of(false)).or_else(|| pick(&of(true))).or_else(|| pick(&open)).or_else(|| pick(&part)),
+        // The least of a cell makes given widths larger before it makes parts of the whole larger, which would make the whole wider still. Where a
+        // column is still empty, all of a cell goes there first.
+        Some(_) if is_least && pick(&of(true)).is_some() || tracks.iter().any(|track| track.is_bare) => pick(&of(false)).or_else(|| pick(&open)).or_else(|| pick(&of(true))).or_else(|| pick(&part)),
         Some(_) => pick(&of(false)).or_else(|| pick(&part)).or_else(|| pick(&open)).or_else(|| pick(&of(true))),
     };
     if span == Some(false) && tracks.iter().all(|track| track.percent.is_none() && track.is_fixed) {
@@ -665,9 +668,9 @@ impl Work<'_> {
         if is_fixed(self.style(table)) {
             // Only what is given counts, and a percentage is of the content.
             let edge = if percent.is_some() && !is_border { edge } else { 0.0 };
-            return Track { least: edge, most: fixed.unwrap_or(0.0), percent, is_fixed: fixed.is_some() };
+            return Track { least: edge, most: fixed.unwrap_or(0.0), percent, is_fixed: fixed.is_some(), is_bare: false };
         }
-        Track { least, most: fixed.map_or(most, |fixed| fixed.max(least)), percent, is_fixed: fixed.is_some() }
+        Track { least, most: fixed.map_or(most, |fixed| fixed.max(least)), percent, is_fixed: fixed.is_some(), is_bare: false }
     }
 
     /// The columns with what all cells ask of them. The same for every width of the table.
@@ -677,7 +680,7 @@ impl Work<'_> {
         }
         let gap = self.gaps(id).inline;
         let is_fixed = is_fixed(self.style(id));
-        let mut tracks = vec![Track::default(); grid.is_merged.len()];
+        let mut tracks = vec![Track { is_bare: true, ..Track::default() }; grid.is_merged.len()];
         for column in &grid.columns {
             let has_columns = grid.columns.iter().any(|other| other.group.is_some_and(|at| grid.columns[at].id == column.id));
             if has_columns {
@@ -699,6 +702,7 @@ impl Work<'_> {
                 for track in &mut tracks[cell.columns.clone()] {
                     if !track.is_fixed && track.percent.is_none() && (own.is_fixed || own.percent.is_some()) {
                         *track = Track {
+                            is_bare: false,
                             least: if count == 1.0 { own.least } else { 0.0 },
                             most: size,
                             percent: own.percent.map(|percent| percent / count),
@@ -729,6 +733,7 @@ impl Work<'_> {
                 continue;
             }
             let track = &mut tracks[cell.columns.start];
+            track.is_bare = false;
             track.least = track.least.max(own.least);
             track.percent = match (track.percent, own.percent) {
                 (Some(one), Some(other)) => Some(one.max(other)),
@@ -755,7 +760,8 @@ impl Work<'_> {
                 }
                 let sum: f32 = weights.iter().sum();
                 for (track, weight) in inside.iter_mut().zip(weights) {
-                    if left > 0.0 && weight > 0.0 {
+                    // One without any content has a part of 0 from then on, and does not grow with the table.
+                    if left > 0.0 && track.percent.is_none() {
                         track.percent = Some(left * weight / sum);
                     }
                 }
@@ -766,7 +772,7 @@ impl Work<'_> {
             inside.iter_mut().for_each(|track| track.most = track.most.max(track.least));
             let most = share(&inside, own.most - gaps, Some(own.is_fixed), false);
             inside.iter_mut().zip(most).for_each(|(track, most)| track.most = track.most.max(most));
-            columns.into_iter().zip(inside).for_each(|(at, track)| tracks[at] = track);
+            columns.into_iter().zip(inside).for_each(|(at, track)| tracks[at] = Track { is_bare: false, ..track });
         }
         let tracks = Rc::new(tracks);
         self.tracks.insert(id, tracks.clone());
@@ -1032,7 +1038,7 @@ impl Work<'_> {
         // Without a row a column is as high as the table if no column is wide, and without any height otherwise.
         let (has_width, has_rows) = (!is_merged(0..grid.is_merged.len()), !grid.rows.is_empty());
         let (rows_start, rows_height) = match down.whole() {
-            (start, height) if height > 0.0 => (origin.block + start, height),
+            (start, height) if height > 0.0 => (if row_width > 0.0 { origin.block + start } else { captions[0] }, height),
             _ => (captions[0], if has_width || has_rows { 0.0 } else { (block - edge.block()).max(0.0) }),
         };
         // Those at the end in which nothing starts have no height, and stand at the left of the table, or at the top if lines run down.
