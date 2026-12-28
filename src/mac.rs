@@ -421,7 +421,8 @@ impl Font {
         self.table(b"kern").is_some() && self.table(b"GPOS").is_none()
     }
 
-    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system.
+    /// How much wider the font wants every letter at a size, by its table trak, for which Core Text only looks in the fonts of the system. Chromium passes over
+    /// the table in a font with Apple's own rules for glyphs, morx, as measured in Apple Chancery, Hoefler Text and Skia.
     pub fn tracking(&self, size: f64) -> f64 {
         let read = || {
             let (table, head) = (self.table(b"trak")?, self.table(b"head")?);
@@ -440,7 +441,7 @@ impl Font {
             let share = if high > low { ((size - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
             Some((from + (to - from) * share) / em * size)
         };
-        if self.name().starts_with('.') { 0.0 } else { read().unwrap_or(0.0) }
+        if self.name().starts_with('.') || self.table(b"morx").is_some() { 0.0 } else { read().unwrap_or(0.0) }
     }
 
     /// The name that no other font has.
