@@ -245,7 +245,21 @@ impl Work<'_> {
                 let (left, right) = beside.ends;
                 let room = right - left;
                 // Where not even one word fits, the line goes down to where the floats leave more room.
-                if (line.width + indent > room + 1.0 / 64.0 && ends.0 < ends.1 || beside.floats.is_lost(beside.top, ends))
+                // Empty inline boxes at the end do not count, but the marker of an item beside the line makes it one that is not empty.
+                let counts = |piece: &Piece| {
+                    let item = &content.items[piece.item];
+                    match item.part {
+                        Part::Open | Part::Close => boxes.boxes[item.id].is_cut != [false; 2],
+                        Part::Float | Part::Away => false,
+                        Part::Text => piece.from < piece.to,
+                        _ => true,
+                    }
+                };
+                let has_marker = count == 0 && boxes.boxes[id].marker.is_some();
+                let last = if has_marker { line.pieces.len() } else { line.pieces.iter().rposition(counts).map_or(0, |last| last + 1) };
+                let is_opened = |piece: &&Piece| content.items[piece.item].part == Part::Open;
+                let empty: f32 = line.pieces[last..].iter().skip_while(|piece| last > 0 && !is_opened(piece)).map(|piece| piece.width).sum();
+                if (line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 || beside.floats.is_lost(beside.top, ends))
                     && beside.ends != ends
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -282,6 +296,10 @@ impl Work<'_> {
                 count += 1;
                 is_first = style.text.text_indent.is_each_line && line.is_ended;
             }
+            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
+            if inner.flow.is_rtl {
+                beside.pending.reverse();
+            }
             for item in std::mem::take(&mut beside.pending) {
                 beside.place(self, item, base + top);
             }
@@ -295,14 +313,6 @@ impl Work<'_> {
             }
             if is_last {
                 break;
-            }
-            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
-            if inner.flow.is_rtl {
-                beside.pending.reverse();
-            }
-            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
-            if inner.flow.is_rtl {
-                beside.pending.reverse();
             }
         }
         for (item, at, _) in std::mem::take(&mut beside.placed) {
@@ -447,6 +457,8 @@ impl Work<'_> {
         let mut last_wraps = false;
         // The last place in or right after a text that may be split anywhere, and how far the line went without the starts of boxes behind that.
         let (mut split, mut filled): (Option<Stop>, f32) = (None, 0.0);
+        // Behind closed boxes with nothing in them, before anything else on the line. Beside floats Chromium leaves those there though they do not fit.
+        let mut empty: Option<Stop> = None;
         let mut index = start.item;
         while let Some(item) = items.get(index) {
             let boxed = &self.boxes.boxes[item.id];
@@ -455,12 +467,27 @@ impl Work<'_> {
             let stop = |line: &Line, to: usize, next: Place| Stop { pieces: line.pieces.len(), to, next, is_hyphen: false };
             let whole = |line: &mut Line| line.pieces.iter_mut().last().into_iter().for_each(|piece| piece.to = item.to);
             let mut end = None;
+            let is_beside = beside.as_ref().is_some_and(|beside| beside.ends != beside.inner.ends());
+            if matches!(item.part, Part::Text | Part::Atomic | Part::Break) && from < item.to && width > room && is_beside && opened == 0 {
+                end = empty;
+            }
             match item.part {
+                _ if end.is_some() => {}
                 Part::Away => {}
                 // After a box that is too wide a float starts a new line, and nothing else that follows does.
                 Part::Float if is_boxed && width - tail > room && point.is_some() => end = point,
                 Part::Float => {
-                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + float <= room;
+                    // It leaves room for the ends of the boxes around it.
+                    let (mut depth, mut ends) = (0, 0.0);
+                    for (item, width) in items[index..].iter().zip(&widths[index..]) {
+                        match item.part {
+                            Part::Open => depth += 1,
+                            Part::Close if depth > 0 => depth -= 1,
+                            Part::Close => ends += width,
+                            _ => {}
+                        }
+                    }
+                    let fits = |float: f32| point.is_none() && width <= indent || width - tail + ends + float <= room;
                     if let Some(new) = beside.as_deref_mut().and_then(|beside| beside.meet(self, index, fits)) {
                         room = new + 1.0 / 64.0;
                     }
@@ -474,6 +501,9 @@ impl Work<'_> {
                 Part::Close => {
                     width += widths[index];
                     opened = opened.saturating_sub(1);
+                    if point.is_none() && opened == 0 {
+                        empty = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
+                    }
                     // An empty inline box stays on the line of what is before it.
                     if opened == 0 && point.is_some() {
                         let next = Place { item: index + 1, at: item.to };
