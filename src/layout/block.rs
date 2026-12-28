@@ -283,11 +283,12 @@ impl Work<'_> {
         };
         let top;
         if let Some(line) = line {
-            let line = line - inner.origin.block;
-            // What counts is how far down the line is in the child, wherever that stands.
-            let inside = first.and_then(|first| content.children[first].layout.baselines[0]).unwrap_or(line);
+            // What counts is how far down the line is in the child, wherever that stands. A child that scrolls has none further down than its own edge.
+            let child = first.map(|first| &content.children[first]);
+            let own_line = child.and_then(|child| child.layout.baselines[0]).unwrap_or(line - inner.origin.block);
+            let inside = child.filter(|child| scrolls(self.style(child.id))).map_or(own_line, |child| own_line.min(child.layout.size.turned(inner.flow.is_vertical()).block));
             let shift = (own - inside).max(0.0);
-            top = line + shift - own;
+            top = line - inner.origin.block - own_line + inside + shift - own;
             if shift > 0.0 {
                 content.children[first.unwrap_or(0)..].iter_mut().for_each(|child| child.offset.block += shift);
                 content.waiting.iter_mut().for_each(|waiting| waiting.offset.block += shift);
@@ -547,7 +548,8 @@ impl Work<'_> {
             }
             out.open = Margins { is_held: flowed.open.is_held || flowed.is_through && top.is_some(), ..flowed.open };
             if !is_across {
-                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line));
+                let lowest = if scrolls(self.style(id)) { size.block } else { f32::INFINITY };
+                let [first, last, mut of_block] = flowed.layout.baselines.map(|line| line.map(|line| place.block + line.min(lowest)));
                 if boxes.boxes[id].kind == Kind::Table {
                     // In a line the lines in a table are none of the box around.
                     of_block = None;
