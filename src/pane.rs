@@ -157,6 +157,25 @@ fn wide(c: char) -> usize {
     }
 }
 
+/// As much of a text as so many cells take. What a message names stands at its end, so there the middle goes.
+fn fitting(text: &str, room: usize, keeps_end: bool) -> String {
+    let count = |text: &str| text.chars().map(wide).sum::<usize>();
+    let start = |room: usize| {
+        let mut used = 0;
+        let fits = |c: &char| {
+            used += wide(*c);
+            used <= room
+        };
+        text.chars().take_while(fits).collect::<String>()
+    };
+    if count(text) <= room || !keeps_end || room < 3 {
+        return start(room);
+    }
+    let first = start(room / 3);
+    let rest = text.char_indices().map(|(at, _)| &text[at..]).find(|rest| count(rest) + count(&first) < room);
+    format!("{first}…{}", rest.unwrap_or(""))
+}
+
 /// One small letter for each, and one kind of space, so that places stay the same.
 fn folded(text: &[char]) -> Vec<char> {
     text.iter().map(|c| if c.is_whitespace() { ' ' } else { c.to_lowercase().next().unwrap_or(*c) }).collect()
@@ -769,11 +788,7 @@ impl<'a, S: Sheet> View<'a, S> {
         let count = |text: &str| text.chars().map(wide).sum::<usize>();
         let right = if is_said && count(&left) + count(&right) + 1 > cols || count(&right) + 10 > cols { String::new() } else { right };
         let room = cols.saturating_sub(count(&right) + 1);
-        let mut used = 0;
-        let mut shown: String = clean(&left).chars().take_while(|c| {
-            used += wide(*c);
-            used <= room
-        }).collect();
+        let mut shown = fitting(&clean(&left), room, is_said);
         shown.extend(std::iter::repeat_n(' ', room.saturating_sub(count(&shown))));
         let [red, green, blue] = DEEP;
         let mut out = format!("\x1b[{};1H\x1b[48;2;{red};{green};{blue}m", self.tty.size.rows);

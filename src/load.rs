@@ -190,7 +190,8 @@ fn web_address(text: &str) -> Option<String> {
 
 /// A password never goes to the screen.
 pub fn without_user(address: &str) -> String {
-    let start = address.find("//").map_or(0, |at| at + 2);
+    // Without slashes there is no user: the name in mailto belongs to the address.
+    let Some(start) = address.find("//").map(|at| at + 2) else { return address.to_string() };
     let end = address[start..].find(['/', '?', '#']).map_or(address.len(), |at| start + at);
     match address[start..end].rfind('@') {
         Some(at) => format!("{}{}", &address[..start], &address[start + at + 1..]),
