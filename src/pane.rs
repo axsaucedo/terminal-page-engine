@@ -90,7 +90,8 @@ fn show(tty: &mut Tty, page: &mut Page, at: Option<Anchor>, kept: &mut Kept) -> 
             Ok(plain) => plain,
             Err(why) => return Ok(Next::Broken(why)),
         };
-        let facts = Facts::new(page, &[]);
+        let mut facts = Facts::new(page, &[]);
+        facts.parts.insert(0, "words only".into());
         let text = Text::new(&page.tree, &text, places, size.cols);
         return View::new(tty, text, page, kept, facts).run(at);
     }
@@ -640,6 +641,8 @@ struct Follow {
     links: Vec<(NodeId, Label)>,
 }
 
+const KEYS: &str = "j k line, space b page, d u half, { } heading, g G ends, f links, H back, / n N search, q quit";
+
 struct View<'a, S: Sheet> {
     tty: &'a mut Tty,
     sheet: S,
@@ -652,15 +655,17 @@ struct View<'a, S: Sheet> {
     since: Instant,
     to: i64,
     follow: Option<Follow>,
-    /// A search that is being typed.
-    typed: Option<String>,
+    /// A search or a command that is being typed, with its `/` or `:`.
+    typed: Option<(char, String)>,
+    /// What was typed before a key and belongs to it: a number, or the first Z of ZZ.
+    before: String,
     found: Vec<Vec<Rect>>,
     current: Option<usize>,
 }
 
 impl<'a, S: Sheet> View<'a, S> {
     fn new(tty: &'a mut Tty, sheet: S, page: &'a Page, kept: &'a mut Kept, facts: Facts) -> View<'a, S> {
-        View { tty, sheet, page, kept, facts, at: 0, from: 0, since: Instant::now(), to: 0, follow: None, typed: None, found: Vec::new(), current: None }
+        View { tty, sheet, page, kept, facts, at: 0, from: 0, since: Instant::now(), to: 0, follow: None, typed: None, before: String::new(), found: Vec::new(), current: None }
     }
 
     fn high(&self) -> i64 {
@@ -778,7 +783,7 @@ impl<'a, S: Sheet> View<'a, S> {
         parts.push(format!("{share}%"));
         let right = format!(" {} ", parts.join(" · "));
         let (left, colour) = match (&self.typed, &self.follow, &self.kept.says) {
-            (Some(typed), ..) => (format!("/{typed}"), None),
+            (Some((mark, typed)), ..) => (format!("{mark}{typed}"), None),
             (_, Some(follow), _) => (format!("open {}", follow.typed), None),
             (.., Some((says, is_error))) => (says.clone(), is_error.then_some(ERROR)),
             _ => (self.facts.title.clone(), None),
@@ -811,15 +816,16 @@ impl<'a, S: Sheet> View<'a, S> {
     }
 
     fn key(&mut self, key: &str) -> Result<Option<Next>, String> {
-        if let Some(mut typed) = self.typed.take() {
+        if let Some((mark, mut typed)) = self.typed.take() {
             match key {
                 "\x1b" => {}
+                "\r" | "\n" if mark == ':' => return self.command(&typed),
                 "\r" | "\n" => return self.search(typed).map(|()| None),
                 "\x7f" | "\x08" if typed.pop().is_none() => {}
-                "\x7f" | "\x08" => self.typed = Some(typed),
+                "\x7f" | "\x08" => self.typed = Some((mark, typed)),
                 _ => {
                     typed.extend(key.chars().filter(|c| key.chars().count() == 1 && !is_unseen(*c)));
-                    self.typed = Some(typed);
+                    self.typed = Some((mark, typed));
                 }
             }
             return Ok(None);
@@ -836,24 +842,69 @@ impl<'a, S: Sheet> View<'a, S> {
             self.follow = is_start.then_some(follow);
             return Ok(None);
         }
-        let (high, to) = (self.high(), self.to);
+        let before = std::mem::take(&mut self.before);
+        let is_digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit() && (key != "0" || !before.is_empty());
+        if key == "Z" && before != "Z" || is_digit {
+            // A number longer than any page is as good as this one.
+            let is_more = is_digit && before != "Z" && before.len() < 6;
+            self.before = if is_more { before + key } else { key.into() };
+            return Ok(None);
+        }
+        let count: Option<i64> = before.parse().ok();
+        let (high, to, times) = (self.high(), self.to, count.unwrap_or(1));
+        let (page, half) = (times * (high - 1).max(1), times * (high / 2).max(1));
         match key {
-            "q" => return Ok(Some(Next::Quit)),
-            "j" | "\x1b[B" => self.go(to + 1)?,
-            "k" | "\x1b[A" => self.go(to - 1)?,
-            " " => self.go(to + (high - 1).max(1))?,
-            "b" => self.go(to - (high - 1).max(1))?,
-            "\x04" => self.go(to + (high / 2).max(1))?,
-            "\x15" => self.go(to - (high / 2).max(1))?,
-            "g" => self.go(0)?,
-            "G" => self.go(self.most())?,
-            "/" => self.typed = Some(String::new()),
+            "q" | "Z" => return Ok(Some(Next::Quit)),
+            "j" | "\x1b[B" | "\r" | "\x05" => self.scroll(to + times)?,
+            "k" | "\x1b[A" | "\x19" => self.scroll(to - times)?,
+            " " | "\x06" | "\x1b[6~" => self.scroll(to + page)?,
+            "b" | "\x02" | "\x1b[5~" => self.scroll(to - page)?,
+            "d" | "\x04" => self.scroll(to + half)?,
+            "u" | "\x15" => self.scroll(to - half)?,
+            "}" => self.heading(true)?,
+            "{" => self.heading(false)?,
+            "%" if count.is_some() => self.scroll(self.most() * times.min(100) / 100)?,
+            "g" | "G" if count.is_some() => self.scroll(times - 1)?,
+            "g" | "\x1b[H" | "\x1b[1~" => self.scroll(0)?,
+            "G" | "\x1b[F" | "\x1b[4~" => self.scroll(self.most())?,
+            "/" | ":" => self.typed = Some((if key == "/" { '/' } else { ':' }, String::new())),
+            "?" => self.kept.says = Some((KEYS.into(), false)),
             "n" => self.next_match(true)?,
             "N" => self.next_match(false)?,
             "f" => self.label_links(),
-            "H" | "\x7f" | "\x08" => return self.back(),
+            "H" | "\x7f" | "\x08" | "\x0f" => return self.back(),
             "\x1b" => self.current = None,
-            _ => {}
+            _ if key.chars().all(|c| !is_unseen(c)) => self.fail(format!("{key} does nothing here, ? names the keys")),
+            _ => self.fail("this key does nothing here, ? names the keys"),
+        }
+        Ok(None)
+    }
+
+    /// Goes there for a key, and says why if nothing can move.
+    fn scroll(&mut self, to: i64) -> Result<(), String> {
+        if self.most() == 0 {
+            self.kept.says = Some(("the whole page is on the screen".into(), false));
+        }
+        self.go(to)
+    }
+
+    fn heading(&mut self, is_down: bool) -> Result<(), String> {
+        let tree = &self.page.tree;
+        let is_heading = |node: &NodeId| tree.element(*node).is_some_and(|e| [n::H1, n::H2, n::H3, n::H4, n::H5, n::H6].contains(&e.name));
+        let rows = tree.descendants(DOCUMENT).filter(is_heading).filter_map(|node| Some(self.sheet.row_of(node)?.floor() as i64));
+        let next = if is_down { rows.filter(|row| *row > self.to).min() } else { rows.filter(|row| *row < self.to).max() };
+        match next {
+            Some(row) => self.scroll(row),
+            None => Ok(self.fail(if is_down { "no heading below" } else { "no heading above" })),
+        }
+    }
+
+    fn command(&mut self, typed: &str) -> Result<Option<Next>, String> {
+        match (typed.trim(), typed.trim().parse::<u32>()) {
+            ("", _) => {}
+            ("q" | "q!" | "qa" | "qa!" | "quit" | "x" | "wq", _) => return Ok(Some(Next::Quit)),
+            (_, Ok(row)) => self.scroll(row as i64 - 1)?,
+            (other, _) => self.fail(format!("no command :{other}, only :q and a number")),
         }
         Ok(None)
     }

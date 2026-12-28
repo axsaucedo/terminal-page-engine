@@ -24,15 +24,18 @@ The program is called `page-engine`. The build downloads nothing and takes a min
 | Key | What it does |
 |---|---|
 | `j` `k`, arrows, the wheel | a line down or up |
-| space, `b` | a page down or up |
-| `Ctrl-D` `Ctrl-U` | half a page |
+| space, `b` | a page down or up, as `Ctrl-F`, `Ctrl-B`, `PageDown` and `PageUp` |
+| `d` `u` | half a page, as `Ctrl-D` and `Ctrl-U` |
+| `{` `}` | to the heading before, or the next one |
+| `10j`, `50%` | ten lines down, to the middle |
 | `g` `G` | to the start or the end |
 | `f` | puts letters on the links: type them to open one. A click does the same |
 | `H`, Backspace | back to the page before, where you were |
 | `/` `n` `N` | search, the next match, the one before |
-| `q` | quit |
+| `?` | names the keys |
+| `q`, `:q`, `ZZ` | quit |
 
-A page that fits into the window does not move, and says 100% at the right of the last line. That line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there.
+A page that fits into the window does not move, and the last line says so. A key that does nothing says so too. In tmux `Ctrl-B` belongs to tmux, so take `b`. The last line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there.
 
 ## For scripts and agents
 
