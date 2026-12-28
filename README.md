@@ -17,7 +17,7 @@ cargo build --release
 ./target/release/page-engine suite/looks/article.html
 ```
 
-The build downloads nothing and takes a minute or two. Then try a page of your own.
+The build downloads nothing and takes a minute or two. Press `f` and then `a` to follow the first link, and `H` to come back. Then try a page of your own.
 
 ## Keys
 
@@ -32,6 +32,8 @@ The build downloads nothing and takes a minute or two. Then try a page of your o
 | `/` `n` `N` | search, the next match, the one before |
 | `q` | quit |
 
+A page that fits into the window does not move, and says 100% at the right of the last line. That line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there.
+
 ## For scripts and agents
 
 ```sh
@@ -39,7 +41,7 @@ The build downloads nothing and takes a minute or two. Then try a page of your o
 ./target/release/page-engine boxes suite/looks/article.html h1    # where each match stands, as JSON
 ```
 
-These two also take a web address.
+These two also take a web address, and `-` for a page from a pipe. `--help` lists all options.
 
 ## What it does not do
 
