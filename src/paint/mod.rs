@@ -476,8 +476,7 @@ impl<'a> Scene<'a> {
                     all = Some(all.map_or(self.bounds[i], |all| all.around_both(self.bounds[i])));
                 }
             }
-            // A filter can carry colour further out.
-            let more = p.filter.as_ref().map_or(0.0, |_| 200.0);
+            let more = p.filter.as_ref().map_or(0.0, |filters| carried(filters));
             self.bounds[start] = all.unwrap_or_default().grown([more; 4]);
         }
     }
@@ -541,16 +540,21 @@ impl<'a> Scene<'a> {
         let mut groups: Vec<(usize, usize)> = Vec::new();
         let mut at = 0;
         while at < self.ops.len() {
-            let near = Area::around(base.rect(self.bounds[at])).within(area);
+            // In a group only what reaches the group counts.
+            let around = canvases[canvases.len() - 1].area;
+            let near = Area::around(base.rect(self.bounds[at])).within(around);
             match self.ops[at] {
                 Op::Push { end, .. } if near.is_empty() => at = end,
                 Op::Push { piece, clip, .. } => {
                     let clip_area = self.seen(clip, base, area, &mut clips).area;
                     // What a filter needs may lie outside of what is seen.
-                    let more = if self.style(piece).paint.filter.is_some() { (100.0 * scale) as i32 } else { 0 };
-                    let outer = canvases[canvases.len() - 1].area;
-                    let own = near.within(if more > 0 { area } else { clip_area }).within(outer);
-                    let own = if more > 0 { own.grown(more) } else { own };
+                    let more = self.style(piece).paint.filter.as_ref().map_or(0.0, |filters| carried(filters));
+                    let own = if more > 0.0 {
+                        let more = (more * base.over(self.pieces[piece].matrix).size()).ceil() as i32;
+                        Area::around(base.rect(self.bounds[at])).within(around.grown(more))
+                    } else {
+                        near.within(clip_area)
+                    };
                     canvases.push(Canvas::new(if own.is_empty() { Area::default() } else { own }, [0; 4]));
                     groups.push((piece, clip));
                 }
@@ -561,10 +565,9 @@ impl<'a> Scene<'a> {
                         self.lay(top, piece, &clip, base, &mut canvases[below]);
                     }
                 }
-                Op::Draw { .. } if near.is_empty() && groups.is_empty() => {}
+                Op::Draw { .. } if near.is_empty() => {}
                 Op::Draw { piece, what, clip } => {
                     let last = canvases.len() - 1;
-                    let around = canvases[last].area;
                     let clip = if around == around.within(area) { self.seen(clip, base, area, &mut clips) } else { Rc::new(self.cut(clip, base, around, &mut HashMap::new())) };
                     if !clip.area.within(around).is_empty() {
                         let map = base.over(self.pieces[piece].matrix);
@@ -848,6 +851,19 @@ fn length(text: &str, basis: f64) -> Option<f64> {
         Some(percent) => percent.parse::<f64>().ok().map(|percent| percent * basis / 100.0),
         None => text.strip_suffix("px").unwrap_or(text).parse().ok(),
     }
+}
+
+/// How far filters carry colour out of a box. Those that only change colours carry none.
+fn carried(filters: &str) -> f64 {
+    let of = |(name, args): (String, String)| {
+        let lengths: Vec<f64> = split(&args, ' ').iter().filter_map(|word| length(word, 0.0)).map(f64::abs).collect();
+        match (name.as_str(), &lengths[..]) {
+            ("blur", [soft]) => soft * 3.0 + 1.0,
+            ("drop-shadow", [.., x, y, soft]) => x.max(*y) + soft * 3.0 + 1.0,
+            _ => 0.0,
+        }
+    };
+    functions(filters).into_iter().map(of).sum()
 }
 
 /// Changes all pixels of a group by one of the functions of filter.
