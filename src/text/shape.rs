@@ -4,7 +4,7 @@ use super::breaks::{class, is_joined};
 use crate::mac;
 use super::font::{Faces, Fonts, Metrics};
 use crate::style::values::Length;
-use crate::style::properties::{Computed, Font, FontCaps, FontKerning, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
+use crate::style::properties::{Computed, Font, FontCaps, FontKerning, FontStyle, LineBreak, OverflowWrap, TextOrientation, WordBreak, WritingMode};
 
 /// The widths of the characters, and the fonts that stand in for those that lack some.
 #[derive(Default)]
@@ -45,6 +45,15 @@ pub fn is_cut(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{FFFC}')
 }
 
+/// 1 for a letter, 2 for one of East Asia, and 0 for all that goes with the letters before it.
+pub fn script(c: char) -> u8 {
+    match class(c) {
+        b'i' | b'N' | b'J' | b'j' | b't' | b'v' if c.is_alphabetic() => 2,
+        _ if c.is_alphabetic() => 1,
+        _ => 0,
+    }
+}
+
 pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&str>) -> Shaped {
     let mut out = Shaped { widths: vec![0.0; text.len()], pairs: vec![[0.0; 2]; text.len()], ..Shaped::default() };
     let font = &*style.font;
@@ -60,11 +69,6 @@ pub fn shape(fonts: &Fonts, text: &[char], style: &Computed, language: Option<&s
         (is_small, faces.iter().position(|face| face.has(c)).unwrap_or(0))
     };
     // Letters of Latin and of East Asia are not kerned with each other, and the spaces and signs go with what is before them.
-    let script = |c: char| match class(c) {
-        b'i' | b'N' | b'J' | b'j' | b't' | b'v' if c.is_alphabetic() => 2,
-        _ if c.is_alphabetic() => 1,
-        _ => 0,
-    };
     let mut from = 0;
     while from < text.len() {
         if is_cut(text[from]) {
@@ -162,7 +166,14 @@ fn piece(
         let emoji = name.contains("AppleColorEmoji").then(|| fonts.emoji(used.size)).flatten();
         let metrics = emoji.unwrap_or(metrics);
         let emoji = emoji.map(|metrics| metrics.ascent);
-        let tracking = run.font.tracking(used.size);
+        // Below 20 pixels the system has a wider cut of its East Asian fonts. Chromium has it for kana too, and not for kanji where the text leans.
+        let is_small = used.size < 20.0;
+        let cut = match () {
+            _ if is_small && name.starts_with(".CJKSymbolsFallback") => 0.0337,
+            _ if is_small && style.font.font_style != FontStyle::Normal && name.starts_with(".PingFangUIText") => -0.0337,
+            _ => 0.0,
+        };
+        let tracking = run.font.tracking(used.size) + cut * used.size;
         let upright = is_upright(style).then_some(metrics.ascent + metrics.descent);
         // Several glyphs of one character stand side by side from its place on.
         let mut pen = (usize::MAX, 0.0);
