@@ -1,0 +1,11 @@
+# Learnings: layout, grids, flexboxes and tables
+
+- 2026-12-28. Random pages of the seeds that a builder looks at every day flatter. After the known seeds were down to 6 red of 300 in grids, 16 of 150 new ones were still red. New seeds found causes that matter more than the last old ones, such as a table four times too wide.
+- 2026-12-28. Chromium keeps the layout with which it measured an item if the size stays and no percentage in it hangs on the height. `stretch` does not count as such, so a child that fills the height stays at 0 where one with 100% fills it. Most of what is left in flexboxes and grids is this.
+- 2026-12-28. The collapsed borders of a table are one list of edges in Chromium. A row knows it only as far as its last cell or border goes, and short rows read the rest as nothing.
+- 2026-12-28. A wide cell gives what its columns lack to a column with a length before one with a percentage, but only for its least width. For its most width it is the other way round.
+- 2026-12-28. A shared baseline has to be compared with two items in the row. With one item a wrong margin in the measure and a wrong place of the item look the same.
+- 2026-12-28. A rule that mends one random page has to be tried on 5 to 10 small pages around it first. Four rules that came from one page alone broke others.
+- 2026-12-28. Left in grids: line numbers in the millions, where Chromium shares the room between millions of columns with its own rounding (large line numbers), `min-height: stretch` beside a gap in percent (random 5) and with repeated rows (170), the last baseline of a nested grid with a ratio (35), `fit-content` on the last baseline in a column before the first line (100), a ratio over rows in percent under a most height (101), and auto margins that Chromium reports from an earlier width (121).
+- 2026-12-28. Left in flexboxes: `stretch` in an item that Chromium measured before (random 67, 151), a baseline through a negative margin in vertical-rl (103), a flex basis in percent in a box held by its content (118), and a nested column with a ratio item that wraps (181).
+- 2026-12-28. Left in blocks: a most height in percent does not limit the lines that run across in it in Chromium, and does in ours (flexbox random 211). The place is `space_in` in block.rs, which takes the most height whatever it is made of.
