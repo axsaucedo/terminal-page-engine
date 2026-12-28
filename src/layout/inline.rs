@@ -10,7 +10,7 @@ use crate::style::values::Length;
 use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
 use crate::text::font::{Fonts, Metrics};
-use crate::text::shape::{is_cut, shape};
+use crate::text::shape::{is_cut, script, shape};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,7 +119,13 @@ impl Content {
                 }
                 match runs.last_mut() {
                     Some(run) if is_beside && run.3 == language.1 && is_alike(&boxes.boxes[run.0].style, &boxed.style) && joins(out.text[item.from - 1], out.text[item.from]) => run.2 = item.to,
-                    _ => runs.push((item.id, item.from, item.to, language.1)),
+                    _ => {
+                        // Spaces and signs behind East Asian letters stay with those, also in another element, and are not kerned with what follows.
+                        let last = out.text[..item.from].iter().rev().take(100).map(|c| script(*c)).find(|script| *script != 0);
+                        let is_mine = |c: &char| last != Some(2) || script(*c) != 0;
+                        let first = item.from + out.text[item.from..item.to].iter().position(is_mine).unwrap_or(item.to - item.from);
+                        runs.extend([(item.from, first), (first, item.to)].into_iter().filter(|(from, to)| from < to).map(|(from, to)| (item.id, from, to, language.1)));
+                    }
                 }
                 is_beside = true;
             } else if item.part != Part::Text {
