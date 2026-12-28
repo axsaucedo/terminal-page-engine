@@ -298,6 +298,7 @@ impl Work<'_> {
         } else {
             // Chromium lets no height go below that of the marker here, which stands at the very top.
             content.least = layout.size.block;
+            top = -inner.origin.block;
         }
         // It keeps away from the border of the item and not from its padding, and from floats before its line.
         // Floats from the other end that leave no room do not push it out.
@@ -605,14 +606,16 @@ impl Work<'_> {
         loop {
             let (left, right) = self.floats.sides(top, height, ends);
             let is_free = (left, right) == ends;
-            let first = if left > ends.0 { left.max(ends.0 + before) - before } else { left };
-            let last = if right < ends.1 { right.min(ends.1 - after) + after } else { right };
+            // Beside a float a negative margin makes nothing wider.
+            let first = if is_free { left } else { left.max(ends.0 + before.max(0.0)) - before };
+            let last = if is_free { right } else { right.min(ends.1 - after.max(0.0)) + after };
             let room = Inner { inline: last - first, at: At { left: first, ..inner.at }, ..*inner };
             let mut own = *space;
             *(if is_across { &mut own.available.block } else { &mut own.available.inline }) = Available::Length(room.inline);
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
-            let inside = last - first - before - after;
+            // The margin behind it may reach under a float.
+            let inside = if inner.flow.is_rtl { last - after - left } else { right - first - before };
             if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, 0.0, ends))
                 && let Some(below) = self.floats.below(top)
             {
