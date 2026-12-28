@@ -1,6 +1,6 @@
 # Walkthrough
 
-A tour of everything that works, in 20 steps, with pictures of the real program. To see a page drawn, go to [step 15](#15-see-a-page-in-the-terminal) first. The other steps show what stands behind it: the text, the boxes and the checks. The pictures of the steps were taken on 25 and 27 December 2026. What is known to be wrong is in [adrs/checks.md](adrs/checks.md#what-is-red).
+A tour of everything that works, in 20 steps, with pictures of the real program. To see a page drawn, go to [step 15](#15-see-a-page-in-the-terminal) first. The other steps show what stands behind it: the text, the boxes and the checks. What is known to be wrong is in [adrs/checks.md](adrs/checks.md#what-is-red).
 
 ## What it is
 
@@ -52,7 +52,7 @@ target/release/page-engine text https://sqlite.org/lang_select.html | head -n 8
 
 ![The first eight lines of the SQLite page about SELECT as plain text](docs/walkthrough/01-text.svg)
 
-*File: `docs/walkthrough/01-text.svg`. A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window.*
+*File: `docs/walkthrough/01-text.svg`. A terminal 100 columns wide. A rendering of the program's real output and not a photograph of a window. Taken on 27 December 2026, since it asks a page of the web.*
 
 - **Right:** the words of the page as it is today, in reading order, after about three seconds. Without `head` you get all of it, and `| less` works too.
 - **Broken:** tags, style rules or scripts between the words, or menus that a browser hides.
@@ -67,7 +67,7 @@ target/release/page-engine boxes https://sqlite.org/lang_select.html h1 | head -
 
 ![Three headings of the SQLite page as JSON, each with its box](docs/walkthrough/02-boxes.svg)
 
-*File: `docs/walkthrough/02-boxes.svg`. A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window.*
+*File: `docs/walkthrough/02-boxes.svg`. A terminal 120 columns wide. A rendering of the program's real output and not a photograph of a window. Taken on 27 December 2026, since it asks a page of the web.*
 
 - **Right:** one JSON object for each heading, on a line of its own. Each `y` is larger than the one before, and the widths are 984, which is 1000 less the margins.
 - **Broken:** boxes of width 0, or two headings at the same `y`. Step 17 judges the numbers.
@@ -250,7 +250,7 @@ target/release/page-engine text docs/walkthrough/pages/cards.html --width 0; ech
 
 ![Seven mistakes, each with one line of answer and its exit code](docs/walkthrough/14-errors.svg)
 
-*File: `docs/walkthrough/14-errors.svg`. A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window.*
+*File: `docs/walkthrough/14-errors.svg`. A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. Taken on 27 December 2026, since it asks a page of the web.*
 
 - **Right:** exit 2 for what cannot be done and exit 1 for a selector that finds nothing. A page with status 404 is shown, with a note.
 - **Broken:** an empty answer with exit 0, or several lines of internals.
@@ -337,13 +337,13 @@ make test SETS=tokens,tree
 
 ### 20. The score of the layout
 
-8,435 published layout checks. `make score` counts and does not fail. It keeps its last results and runs a set again only after the program or the suite changes. The first run takes some minutes.
+8,435 published layout checks. `make score` counts and does not fail. It keeps its last results and runs a set again only after the program or the suite changes. The first run takes about ten seconds.
 
 ```sh
 make score SETS=tokens,tree,url,layout
 ```
 
-![The counts of all sets, layout at 7,810 of 8,435, and 23 checks that are lost](docs/walkthrough/20-score.svg)
+![The counts of all sets, layout at 7,812 of 8,435, and 23 checks that are lost](docs/walkthrough/20-score.svg)
 
 *File: `docs/walkthrough/20-score.svg`. A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window.*
 
