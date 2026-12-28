@@ -475,8 +475,8 @@ impl Work<'_> {
             match item.part {
                 _ if end.is_some() => {}
                 Part::Away => {}
-                // After a box that is too wide a float starts a new line, and nothing else that follows does.
-                Part::Float if is_boxed && width - tail > room && point.is_some() => end = point,
+                // After a box that is too wide a float starts a new line, and nothing else that follows does. Not from inside an inline box.
+                Part::Float if is_boxed && opened == 0 && filled - tail > room && point.is_some() => end = point,
                 Part::Float => {
                     // It leaves room for the ends of the boxes around it.
                     let (mut depth, mut ends) = (0, 0.0);
