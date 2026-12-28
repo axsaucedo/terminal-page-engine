@@ -289,7 +289,8 @@ fn grid(tree: &Tree, boxes: &BoxTree, id: BoxId) -> Grid {
                     starts.resize(columns.end, false);
                 }
                 starts[column] = true;
-                covered[columns.clone()].fill(rows);
+                // A wide cell can lie over one from above that goes on further down.
+                covered[columns.clone()].iter_mut().for_each(|covered| *covered = rows.max(*covered));
                 column = columns.end;
                 grid.cells.push(Cell { id: cell, rows: row..row + rows, columns });
             }
@@ -379,18 +380,27 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     for cell in &grid.cells {
         put(cell.id, &cell.rows, &within(&cell.columns));
     }
-    // Chromium takes an end of a row that has no border for the start of the next row. That is a fault of it, but every page with borders only at
-    // the start of its cells is laid out by it.
-    let mut ends = along.clone();
-    for row in 1..rows {
-        let (end, start) = ((row - 1) * (columns + 1) + columns, row * (columns + 1));
-        let is_long = |cell: &Cell| {
-            cell.columns.end >= columns && cell.rows.contains(&(row - 1)) && cell.rows.len() + cell.columns.len() > 2
-        };
-        if along[end].width == 0.0 && !grid.cells.iter().any(is_long) {
-            ends[end] = along[start];
-        }
-    }
+    // Chromium keeps the edges of all rows in one list, and each row is only as long there as the last column of a cell that spans or of a part with a border says. The end
+    // of a longer row is read past that, so it is an edge of a later row. That is a fault of it, but every page with borders at only some of its
+    // cells is laid out by it.
+    let is_drawn = |id: BoxId| {
+        let sides = sides(id);
+        [sides.inline_start, sides.inline_end, sides.block_start, sides.block_end].map(|side| side.rank > 0 || !side.width.is_finite())
+    };
+    // The start of a row, a group or the table is known without how long they are.
+    let long = |id: BoxId| match is_drawn(id) {
+        [_, end, start, below] if end || start || below => columns,
+        [starts, ..] => starts as usize,
+    };
+    let wide = |id: BoxId, end: usize| if is_drawn(id).contains(&true) { end.min(columns) } else { 0 };
+    let parts = [id].into_iter().chain(grid.groups.iter().map(|group| group.id)).chain(grid.rows.iter().map(|row| row.id)).map(long);
+    let parts = parts.chain(grid.columns.iter().map(|column| wide(column.id, column.columns.end)));
+    let known = parts.chain(grid.cells.iter().map(|cell| if cell.rows.len() + cell.columns.len() > 2 { cell.columns.end.min(columns) } else { wide(cell.id, cell.columns.end) })).max().unwrap_or(0) + 1;
+    let end = |row: usize, column: usize| {
+        let at = row * known + column;
+        let (row, column) = (at / known, at % known);
+        if row < rows { along[row * (columns + 1) + column] } else { NONE }
+    };
     let half = |sides: &mut dyn Iterator<Item = Winner>| {
         sides.map(|side| if side.width.is_finite() { side.width / 2.0 } else { 0.0 }).fold(0.0, f32::max)
     };
@@ -400,7 +410,7 @@ fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f
     };
     let edges = |r: &Range<usize>, sides: &Range<usize>, c: &Range<usize>| super::geometry::Sides {
         inline_start: half(&mut sides.clone().map(|row| along[row * (columns + 1) + c.start])),
-        inline_end: half(&mut sides.clone().map(|row| ends[row * (columns + 1) + c.end])),
+        inline_end: half(&mut sides.clone().map(|row| if c.start < known { end(row, c.end) } else { NONE })),
         block_start: half(&mut c.clone().map(|column| across[r.start * columns + column])),
         block_end: half(&mut c.clone().map(|column| across[r.end * columns + column])),
     };
@@ -718,7 +728,7 @@ impl Work<'_> {
             }
             let own = self.track_of(cell.id, id);
             if cell.columns.len() > 1 {
-                spans.push((shown(cell), own));
+                spans.push((cell.columns.len(), shown(cell), own));
                 continue;
             }
             let track = &mut tracks[cell.columns.start];
@@ -735,8 +745,9 @@ impl Work<'_> {
             }
         }
         tracks.iter_mut().for_each(|track| track.most = track.most.max(track.least));
-        spans.sort_by_key(|(columns, _)| (columns.len(), columns.first().copied()));
-        for (columns, own) in spans {
+        // The order goes by the columns that a cell names, also those that nothing starts in.
+        spans.sort_by_key(|(count, columns, _)| (*count, columns.first().copied()));
+        for (_, columns, own) in spans {
             let mut inside: Vec<Track> = columns.iter().map(|at| tracks[*at]).collect();
             if let Some(percent) = own.percent {
                 let left = percent - inside.iter().filter_map(|track| track.percent).sum::<f32>();
