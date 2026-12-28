@@ -127,7 +127,10 @@ impl Work<'_> {
         let mut content = if self.is_over() {
             Content::default()
         } else {
+            let has_marker = self.floats.has_marker;
+            self.floats.has_marker |= self.boxes.boxes[id].marker.is_some();
             let content = self.content(id, &inner, if starts_open { open } else { None });
+            self.floats.has_marker &= has_marker;
             match self.boxes.boxes[id].marker {
                 Some(marker) => self.with_marker(id, marker, &inner, content),
                 None => content,
@@ -472,12 +475,19 @@ impl Work<'_> {
             let cleared = self.floats.cleared(clears);
             if cleared.is_finite() && !is_context && out.rise.is_some() {
                 // The margins of what is in it have a say in where it would stand, and only its layout tells.
-                let count = self.floats.count();
+                let (count, has_marker) = (self.floats.count(), self.floats.has_marker);
                 let width = self.inline_size(id, &space, &frame);
                 let at = At { left: inner.at.left, top: content_top(&out) + out.block, margins: None };
                 let rise = self.flowed(id, &space, &frame, width, open, at, true).rise;
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 top = (at.top + rise <= cleared).then_some(cleared);
+            }
+            if let Some(least) = self.floats.cleared.filter(|_| !is_context && top.is_none()) {
+                let above = if out.rise.is_none() { inner.at.top } else { content_top(&out) + out.block };
+                // What starts right at the edge stands where it does, whatever its margins.
+                let margins = inner.at.margins.filter(|_| out.rise.is_none() && above <= least);
+                top = (above + margins.unwrap_or(open.sum()) < least).then_some(least);
             }
             if top.is_some() {
                 // The margins above it end here.
@@ -505,7 +515,10 @@ impl Work<'_> {
                     (_, None) => (open, At { left, ..inner.at }),
                     _ => (open, At { left, top: content + out.block, margins: None }),
                 };
+                let before = self.floats.cleared;
+                self.floats.cleared = before.into_iter().chain(cleared.is_finite().then_some(cleared)).reduce(f32::max);
                 flowed = self.flowed(id, &space, &frame, width, open, at, out.rise.is_some());
+                self.floats.cleared = before;
                 (inline, margin)
             };
             let size = flowed.layout.size.turned(is_across);
@@ -565,11 +578,13 @@ impl Work<'_> {
         if is_first {
             (self.floats.guessed, self.floats.first) = (None, count);
         }
+        let has_marker = self.floats.has_marker;
         let mut flowed = self.boxed(id, space, frame, width, Some((open, at)));
         if is_first {
             let right = (flowed.rise, flowed.rise);
             if at.margins.is_none() && self.floats.guessed.is_some_and(|guessed| guessed != right) {
                 self.floats.truncate(count);
+                self.floats.has_marker = has_marker;
                 flowed = self.boxed(id, space, frame, width, Some((open, At { margins: Some(flowed.rise), ..at })));
             }
             (self.floats.guessed, self.floats.first) = (before, first);
@@ -596,7 +611,7 @@ impl Work<'_> {
             let layout = self.lay(id, &own);
             let size = layout.size.turned(is_across);
             let inside = last - first - before - after;
-            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, ends))
+            if !is_free && (size.inline > inside || inside < 0.0 || self.floats.is_lost(top, 0.0, ends))
                 && let Some(below) = self.floats.below(top)
             {
                 (top, height) = (below, 0.0);

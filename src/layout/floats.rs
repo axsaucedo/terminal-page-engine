@@ -30,6 +30,10 @@ pub struct Floats {
     pub guessed: Option<(f32, f32)>,
     /// How many floats there were before those margins.
     pub first: usize,
+    /// In a box that clears floats, the edge that it cleared. In Chromium no block in its flow starts above that.
+    pub cleared: Option<f32>,
+    /// Whether the marker of an item still waits for its first line.
+    pub has_marker: bool,
 }
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
@@ -87,14 +91,15 @@ impl Floats {
         (left, if right == ends.1 { right.max(left) } else { right })
     }
 
-    /// Whether Chromium passes over the room at this height, whatever is to stand there between these ends. It keeps the room between two floats
+    /// Whether Chromium passes over the room at this place, whatever is to stand there between these ends. Floats from both ends may meet there. It keeps the room between two floats
     /// as it was only if a float further down reaches into it, and else it takes the ends of that float for the room above it too.
-    pub fn is_lost(&self, top: f32, ends: (f32, f32)) -> bool {
+    pub fn is_lost(&self, top: f32, height: f32, ends: (f32, f32)) -> bool {
         let narrow = |(left, right): (f32, f32), area: &Area| if area.is_left { (left.max(area.edge), right) } else { (left, right.min(area.edge)) };
         let beside = self.all.iter().filter(|area| area.bottom > top && area.top <= top);
         let mut room = beside.fold((NOWHERE, f32::INFINITY), narrow);
         let first = room;
-        if room.0 > room.1 {
+        let over = self.all.iter().filter(|area| area.bottom > top && area.top < top + height).fold(room, narrow);
+        if room.0 > room.1 || over.0 > over.1 {
             return true;
         }
         let mut is_kept = false;

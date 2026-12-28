@@ -255,11 +255,11 @@ impl Work<'_> {
                         _ => true,
                     }
                 };
-                let has_marker = count == 0 && boxes.boxes[id].marker.is_some();
+                let has_marker = beside.floats.has_marker;
                 let last = if has_marker { line.pieces.len() } else { line.pieces.iter().rposition(counts).map_or(0, |last| last + 1) };
                 let is_opened = |piece: &&Piece| content.items[piece.item].part == Part::Open;
                 let empty: f32 = line.pieces[last..].iter().skip_while(|piece| last > 0 && !is_opened(piece)).map(|piece| piece.width).sum();
-                if (line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 || beside.floats.is_lost(beside.top, ends))
+                if (line.width - empty + indent > room + 1.0 / 64.0 && ends.0 < ends.1 && last > 0 || beside.floats.is_lost(beside.top, beside.height, ends))
                     && beside.ends != ends
                     && let Some(below) = beside.floats.below(beside.top)
                 {
@@ -295,6 +295,7 @@ impl Work<'_> {
             if let Some(height) = height {
                 top += height;
                 count += 1;
+                beside.floats.has_marker = false;
                 is_first = style.text.text_indent.is_each_line && line.is_ended;
             }
             // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
@@ -432,7 +433,6 @@ impl Work<'_> {
         Some(snap(high as f64))
     }
 
-    /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
     /// The items that end inline boxes right after a break still stand on its line, and so do spaces before them that fold.
     fn after_closes(&self, content: &Content, pieces: &mut Vec<Piece>, mut index: usize, widths: &[f32]) -> Place {
         let items = &content.items;
@@ -450,6 +450,7 @@ impl Work<'_> {
         }
     }
 
+    /// As much as fits into the room. If nothing fits, it is what comes before the first place where a line may end.
     #[allow(clippy::too_many_arguments)]
     fn next_line(&self, content: &Content, widths: &[f32], start: Place, indent: f32, room: f32, for_width: bool, mut beside: Option<&mut Beside>) -> Line {
         let Content { items, text, breaks, .. } = content;
