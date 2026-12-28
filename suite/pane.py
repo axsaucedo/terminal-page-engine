@@ -8,7 +8,7 @@ Every check names its source of truth. PAINTER is our own painter, asked for the
 one with Chromium. PROTOCOL is the kitty graphics protocol and the control sequences of xterm. PLAIN is "page-engine text", which opening.py compares
 with Chromium. RULE is only our own rule, ADR-002.
 """
-import argparse, base64, codecs, collections, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios
+import argparse, base64, codecs, collections, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios
 import threading, time, unicodedata
 
 import look
@@ -28,6 +28,16 @@ SEQUENCE = re.compile("\x1b_(?P<apc>[^\x1b]*)\x1b\\\\|\x1b\\](?P<osc>[^\x07\x1b]
 CELL, COLS, ROWS = (16, 33), 100, 37
 VIEW = ROWS - 1
 WAIT = 60
+# Stands for the shell. On a Mac the terminal is gone when the first program of its session ends, and then nobody could see how it was left.
+SHELL = """import os, signal, subprocess, sys
+for number in signal.SIGINT, signal.SIGHUP: signal.signal(number, signal.SIG_IGN)
+def usual():
+    for number in signal.SIGINT, signal.SIGHUP: signal.signal(number, signal.SIG_DFL)
+wire = int(sys.argv[1])
+program = subprocess.Popen(sys.argv[2:], preexec_fn=usual)
+os.write(wire, b"%d\\n" % program.pid)
+os.write(wire, b"%d\\n" % program.wait())
+os.read(wire, 1)"""
 
 
 def check(truth, name, is_right, seen=""):
@@ -52,14 +62,28 @@ class Terminal:
         self.usual = termios.tcgetattr(self.theirs)
         environment = {**os.environ, "PH_PANE": "check", "TMPDIR": str(self.folder), **(env or {})}
         # The program opens /dev/tty, so the pseudo-terminal has to be its controlling one.
-        self.process = subprocess.Popen(words, stdin=self.theirs if stdin is None else stdin, stdout=self.theirs, stderr=self.theirs, cwd=folder, env=environment,
-                                        start_new_session=True, preexec_fn=lambda: fcntl.ioctl(1, termios.TIOCSCTTY, 0))
+        self.wire, end = socket.socketpair()
+        self.shell = subprocess.Popen([sys.executable, "-c", SHELL, str(end.fileno()), *words], stdin=self.theirs if stdin is None else stdin, stdout=self.theirs,
+                                      stderr=self.theirs, cwd=folder, env=environment, pass_fds=[end.fileno()], start_new_session=True,
+                                      preexec_fn=lambda: fcntl.ioctl(1, termios.TIOCSCTTY, 0))
+        end.close()
+        self.wire.settimeout(WAIT)
+        self.told = self.wire.makefile("r")
+        self.program, self.code = int(self.told.readline()), None
 
     def resize(self, size, tells=True):
         self.size = size
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))  # ph gives no pixels here either
         if tells:
-            self.process.send_signal(signal.SIGWINCH)
+            self.signal(signal.SIGWINCH)
+
+    def signal(self, number):
+        os.kill(self.program, number)
+
+    def has_ended(self):
+        if self.code is None and select.select([self.wire], [], [], 0)[0]:
+            self.code = int(self.told.readline())
+        return self.code is not None
 
     def press(self, keys):
         os.write(self.fd, keys.encode())
@@ -238,16 +262,18 @@ class Terminal:
 
     def ended(self, seconds=WAIT):
         """Its exit code, once it has left and all that it wrote is read."""
-        if not self.until(lambda: self.process.poll() is not None, seconds):
-            self.process.kill()
+        if not self.until(self.has_ended, seconds):
+            self.signal(signal.SIGKILL)
             return "it did not end"
         self.pump(0.2)
-        return self.process.returncode
+        return self.code
 
     def close(self):
-        if self.process.poll() is None:
-            self.process.kill()
-        self.process.wait()
+        if not self.has_ended():
+            self.signal(signal.SIGKILL)
+        self.told.close()
+        self.wire.close()
+        self.shell.wait()
         os.close(self.fd)
         os.close(self.theirs)
 
@@ -347,6 +373,8 @@ class Checks:
         self.pages = Pages(engine, folder)
 
     def start(self, page="one.html", **more):
+        if (self.folder / page).is_file():
+            self.pages.tall(page)  # before the start, because it takes long, and meanwhile nobody would answer the questions of the program
         return Terminal(self.folder, [self.engine, page], **more)
 
     def at(self, name, t, page, top, more_or_less=0):
@@ -354,7 +382,7 @@ class Checks:
         there = lambda: any(abs(top - seen) <= more_or_less for seen in self.pages.tops(t, page))
         ok = t.until(there)
         t.pump(0.3)
-        return check(PAINTER, name, ok and there(), f"wanted row {top}, seen {self.pages.tops(t, page)}, status {t.status()!r}, unknown {t.unknown[:3]}, ended {t.process.poll()}")
+        return check(PAINTER, name, ok and there(), f"wanted row {top}, seen {self.pages.tops(t, page)}, status {t.status()!r}, unknown {t.unknown[:3]}, ended {t.has_ended()}")
 
     def says(self, name, t, *words):
         return check(RULE, name, t.until(lambda: all(w in t.status() for w in words), 20), f"wanted {words}, status {t.status()!r}")
@@ -364,7 +392,9 @@ class Checks:
         check(RULE, f"{name}: the exit code", ended == code, f"{ended}, not {code}: {t.line(2)}")
         left = {n for n, on in t.modes.items() if on} ^ {"25", "7"}
         check(PROTOCOL, f"{name}: the modes of the terminal are as before", not left, left)
-        check(PROTOCOL, f"{name}: the keys work as before", termios.tcgetattr(t.theirs) == t.usual)
+        keys = termios.tcgetattr(t.theirs)
+        keys[3] &= ~termios.PENDIN  # macOS sets it by itself when whole lines come again, and takes it away with the next read
+        check(PROTOCOL, f"{name}: the keys work as before", keys == t.usual, [(hex(a), hex(b)) for a, b in zip(keys[:4], t.usual[:4]) if a != b])
         check(PROTOCOL, f"{name}: the screen and the title are as before", t.line(1) == "what was here before" and t.title == "before" and not t.saved, (t.line(1), t.title))
         check(PROTOCOL, f"{name}: no picture and no file is left", not t.images and not any(t.folder.iterdir()), (len(t.images), list(t.folder.iterdir())))
         check(PROTOCOL, f"{name}: every sequence is known", not t.unknown and not t.over, (t.unknown[:5], t.over))
@@ -377,8 +407,8 @@ class Checks:
     # The steps, in the order in which they were built.
 
     def step_open_and_leave(self):
-        ways = [("q", lambda t: t.press("q"), 0), ("control-C", lambda t: t.press("\x03"), 130), ("SIGTERM", lambda t: t.process.terminate(), 143),
-                ("SIGHUP", lambda t: t.process.send_signal(signal.SIGHUP), 129)]
+        ways = [("q", lambda t: t.press("q"), 0), ("control-C", lambda t: t.press("\x03"), 130), ("SIGTERM", lambda t: t.signal(signal.SIGTERM), 143),
+                ("SIGHUP", lambda t: t.signal(signal.SIGHUP), 129)]
         for name, leave, code in ways:
             t = self.start()
             self.at(f"the first screen, then {name}", t, "one.html", 0)
@@ -458,6 +488,7 @@ class Checks:
         words = sum(self.pages.words("one.html"), [])
         first = min((i for i, w in enumerate(words) if w[2] >= old), key=lambda i: (words[i][2], words[i][1]))
         for size in (60, ROWS), (130, 25), (COLS, ROWS):
+            self.pages.tall("one.html", size)
             t.resize(size)
             top = sum(self.pages.words("one.html", size), [])[first][2]
             self.at(f"at {size[0]} by {size[1]} the first line stays where it is", t, "one.html", top - (words[first][2] - old), 1)
