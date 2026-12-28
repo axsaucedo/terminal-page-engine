@@ -502,7 +502,7 @@ impl Work<'_> {
                 Part::Close => {
                     width += widths[index];
                     opened = opened.saturating_sub(1);
-                    if point.is_none() && opened == 0 {
+                    if point.is_none() && opened == 0 && !boxed.is_cut[0] {
                         empty = Some(stop(&line, item.to, Place { item: index + 1, at: item.to }));
                     }
                     // An empty inline box stays on the line of what is before it.
@@ -530,7 +530,7 @@ impl Work<'_> {
                     }
                     width += widths[index];
                     if width > room {
-                        end = best;
+                        end = best.or(empty.filter(|_| is_beside));
                     }
                     whole(&mut line);
                     (opened, tail, is_boxed, last_wraps, filled) = (0, 0.0, true, true, width);
@@ -615,6 +615,9 @@ impl Work<'_> {
                             }
                             if end.is_none() && !is_split {
                                 end = split;
+                            }
+                            if end.is_none() && is_beside {
+                                end = empty;
                             }
                             if end.is_some() {
                                 break;
