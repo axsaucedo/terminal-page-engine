@@ -2,18 +2,16 @@
 
   opening.py [--pages DIR] [--engine PROGRAM]
 
-Every check names its source of truth. CHROMIUM is Chromium 159 run live on the same address with scripts off: the words of its tree, without
-white space, and the style sheets it asks for. CURL is /usr/bin/curl on the same address. RULE is only our own rule, ADR-001 or ADR-002.
+Every check names its source of truth. CHROMIUM is Chromium 159 run live on the same address with scripts off: the words of its innerText,
+without white space, and the style sheets it asks for. CURL is /usr/bin/curl on the same address. RULE is only our own rule, ADR-001 or ADR-002.
 """
 import argparse, collections, gzip, http.server, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse
 
 from engine import DATA, DEFAULT, HERE, Server
 
 CHROMIUM, CURL, RULE = "Chromium run live", "curl run live", "our own rule"
-LEFT_OUT = "script style title template datalist iframe noembed noframes".split()
-WORDS = """left => { const out = [], walk = n => { for (const c of n.childNodes) {
-  if (c.nodeType == 3) out.push(c.data); else if (c.nodeType == 1 && !left.includes(c.localName)) walk(c); } };
-  walk(document); return out.join(""); }"""
+# What a person sees, as ADR-003 defines the command text. text.py judges the spaces and the lines.
+WORDS = "() => { for (const e of document.querySelectorAll('svg, select')) e.replaceChildren(); return document.body.innerText; }"
 WRONG, COUNT = [], collections.Counter()
 
 
@@ -70,7 +68,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         import reference
         with reference.browser("chromium") as browser:
-            tab = browser.new_context(java_script_enabled=False).new_page()
+            # The size that our program takes when none is given: what a page shows depends on its width.
+            tab = browser.new_context(java_script_enabled=False, viewport={"width": 1000, "height": 800}).new_page()
             checks(o, folder, f"http://127.0.0.1:{server.server_address[1]}", tab)
     print("\n".join(f"{n} checks by {truth}" for truth, n in COUNT.items()) + f"\n{len(WRONG)} wrong")
     return bool(WRONG)
@@ -93,7 +92,7 @@ def checks(o, folder, site, tab):
     def like_chromium(name, address, *args):
         """The same words, and the same style sheets for the links of the page. One that is missing has no sheet in Chromium."""
         tab.goto(address)
-        theirs = tab.evaluate(WORDS, LEFT_OUT)
+        theirs = tab.evaluate(WORDS)
         # A sheet that another one imports is asked for too, unless it is for another medium.
         sheets = tab.evaluate("""() => {
           const imported = s => [...s.cssRules].filter(r => r.styleSheet && matchMedia(r.media.mediaText || 'all').matches).flatMap(r => [r.styleSheet, ...imported(r.styleSheet)]);
@@ -158,7 +157,7 @@ def checks(o, folder, site, tab):
     routes["/start"] = 302, {"Location": "/new/place/page.html?a=1"}, b"moved"
     put("new/place/page.html", "<link rel=stylesheet href=missing.css><link rel=stylesheet href=../there.css><p>foo<b>bar</b><p>two")
     put("new/there.css", "p{}")
-    shows("a redirect to another folder", ["text", site + "/start"], "foobar\ntwo\n", site + "/new/place/missing.css")
+    shows("a redirect to another folder", ["text", site + "/start"], "foobar\n\ntwo\n", site + "/new/place/missing.css")
     like_chromium("a redirect to another folder", site + "/start")
     fetched = subprocess.run(["/usr/bin/curl", "-q", "-sL", site + "/start"], capture_output=True).stdout
     check(CURL, "a page through standard input is the page from the server", run("text", "-", stdin=fetched)[1] == run("text", site + "/start")[1])
@@ -220,12 +219,12 @@ def checks(o, folder, site, tab):
     shows("a named pipe", ["text", "pipe"], "piped\n")
     shows("a local name is taken literally", ["text", "a b%20c?d.html"], "odd name\n")
     shows("a file address is not", ["text", (folder / "a b%20c?d.html").as_uri() + "?q#part"], "odd name\n")
-    shows("a part of a page", ["text", "new/place/../../e.html#part"], "one\ntwo\n")
+    shows("a part of a page", ["text", "new/place/../../e.html#part"], "one\n\ntwo\n")
     shows("a file with # in its name wins", ["text", "e.html#x"], "its own name\n")
     shows("standard input is HTML", ["text", "-"], "a b\n", stdin=b"a  <i>b")
     shows("an empty file", ["text", put("empty.html", "")], "")
-    shows("no terminal, so the text view", ["e.html"], "one\ntwo\n")
-    shows("options in any order", ["text", "--width=0500", "e.html", "--height", "300", "--width", "20"], "one\ntwo\n")
+    shows("no terminal, so the text view", ["e.html"], "one\n\ntwo\n")
+    shows("options in any order", ["text", "--width=0500", "e.html", "--height", "300", "--width", "20"], "one\n\ntwo\n")
     shows("-- ends the options", ["text", "--", put("--width", "<p>dashes")], "dashes\n")
     shows("what is left out", ["text", "-"], "a\tb[31m\nno script\n", stdin=b"<title>t</title><style>s</style><script>s</script><template>t</template><!--c--><pre>a\tb\x1b[31m\x07</pre><noscript>no script</noscript>")
     fails("a missing file", ["text", "gone.html"], "gone.html")
