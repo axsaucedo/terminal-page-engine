@@ -51,19 +51,13 @@ fn mark(mut n: usize) -> Option<char> {
     None
 }
 
-/// The characters for a part of one row of a picture. Those after the first go on from it, and are asked for as a repeat, which is short.
+/// The characters for a part of one row of a picture. Those after the first go on from it. They are written out, because not every terminal knows how to repeat one.
 pub fn place(id: u32, row: usize, from: usize, to: usize) -> String {
     let count = to.saturating_sub(from);
     // Behind column 297 there is no mark, and a part that starts there stays blank.
     let (Some(row), Some(column), 1..) = (mark(row), mark(from), count) else { return " ".repeat(count) };
-    let mut out = format!("\x1b[38;2;{};{};{}m{PLACE}{row}{column}", id >> 16 & 255, id >> 8 & 255, id & 255);
-    if count > 1 {
-        out.push(PLACE);
-    }
-    if count > 2 {
-        out += &format!("\x1b[{}b", count - 2);
-    }
-    out + "\x1b[0m"
+    let rest = PLACE.to_string().repeat(count - 1);
+    format!("\x1b[38;2;{};{};{}m{PLACE}{row}{column}{rest}\x1b[0m", id >> 16 & 255, id >> 8 & 255, id & 255)
 }
 
 fn base64(bytes: &[u8]) -> String {
