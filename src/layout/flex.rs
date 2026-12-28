@@ -361,7 +361,12 @@ impl Work<'_> {
             _ => self.natural_block(id, &along, &frame),
         }
         .max(edges.inline);
-        let most = self.resolved(id, &along, &frame, main_most, is_along);
+        // Lines that run across are asked with the height that the item has.
+        let most = if is_content(main_most) && !is_along && is_across && !has_ratio {
+            Some(self.least_content(id, &space, &frame, false))
+        } else {
+            self.resolved(id, &along, &frame, main_most, is_along)
+        };
         let most = most.map(|most| if is_content(main_most) { clamp(most, ratio_limits) } else { most }).unwrap_or(f32::INFINITY);
         let least = match main_least {
             // Only an axis that scrolls makes the least size nothing. One that is clipped beside it does not.
@@ -618,7 +623,10 @@ impl Work<'_> {
         let item = self.flex_item(id, c, inner);
         let mut own = if item.is_along {
             // A height that it takes from the container makes a width through a ratio.
-            let room = if is_widest { Available::Max } else { Available::Min };
+            // A least width of fit-content is min-content here, which only shows if the width is not that of the content.
+            let [size, least, _] = asked(self.style(id)).inline;
+            let is_least = *least == Size::FitContent && matches!(size, Size::Length(Length::Px(_)) | Size::MinContent);
+            let room = if is_widest && !is_least { Available::Max } else { Available::Min };
             let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
             self.inline_size(id, &space, &item.frame)
         } else if item.is_stretched && !c.is_multi {

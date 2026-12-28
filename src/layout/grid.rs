@@ -901,7 +901,8 @@ impl<'a> Work<'a> {
             if !is_own_inline && matches!(least, Size::MinContent | Size::MaxContent | Size::FitContent) {
                 return nothing;
             }
-            let least = least.clone();
+            // The room is not known yet, and then it is as narrow as it can be.
+            let least = if is_own_inline && *least == Size::FitContent { Size::MinContent } else { least.clone() };
             return self
                 .resolved(item.id, &space, &frame, &least, is_own_inline)
                 .map_or(nothing, |least| least.max(edge) + margin + if is_inline { 0.0 } else { shim });
