@@ -45,6 +45,8 @@ pub struct Waiting {
     pub edge: Axes<Edge>,
     /// Where the lines of a grid that holds it leave room for it, from the start of the box: the start and the end. None is the edge of the padding.
     pub area: Option<Axes<[Option<f32>; 2]>>,
+    /// Whether it is a child of a flexbox whose items stand in a column, so that align-self says how it stands along the lines.
+    pub is_in_column: bool,
 }
 
 impl Waiting {
@@ -54,7 +56,7 @@ impl Waiting {
         let inside = flow.unplace(own.place(self.offset, (0.0, 0.0), around), around);
         let against = own.against(flow);
         let edge = Axes::new(self.edge.inline.flipped(against.inline), self.edge.block.flipped(against.block));
-        Waiting { id: self.id, offset: offset.plus(inside), edge: edge.turned(own.is_across(flow)), area: None }
+        Waiting { id: self.id, offset: offset.plus(inside), edge: edge.turned(own.is_across(flow)), area: None, ..*self }
     }
 }
 
@@ -290,12 +292,16 @@ impl Work<'_> {
             ..Line::default()
         };
         let insets_of = |start, end, around| [inset(start, Some(around)), inset(end, Some(around))];
-        let inline = line(around.inline, against.inline, !is_across, style.flex.justify_self).cut(
+        let (mut along, mut across) = (style.flex.justify_self, style.flex.align_self);
+        if waiting.is_in_column {
+            std::mem::swap(&mut along, &mut across);
+        }
+        let inline = line(around.inline, against.inline, !is_across, along).cut(
             insets_of(insets.inline_start, insets.inline_end, around.inline),
             point.inline,
             edges.inline,
         );
-        let block = line(around.block, against.block, is_across, style.flex.align_self).cut(
+        let block = line(around.block, against.block, is_across, across).cut(
             insets_of(insets.block_start, insets.block_end, around.block),
             point.block,
             edges.block,
@@ -308,6 +314,7 @@ impl Work<'_> {
                     || !is_firm && matches!(align.word, AlignWord::Normal | AlignWord::Auto))
         };
         let mut stretch = Axes::new(stretches(&inline, words.inline), stretches(&block, words.block));
+        let is_by_ratio = self.has_ratio(id) && words.block.word != AlignWord::Stretch;
         // With a ratio one stretched side settles the other, unless that is told to stretch as well.
         if self.has_ratio(id) {
             let is_told = words.block.word == AlignWord::Stretch;
@@ -326,10 +333,11 @@ impl Work<'_> {
             available: Axes::new(Available::Length(inline.room()), Available::Length(block.room())),
             forced: Axes::default(),
             is_loose: false,
+            is_by_ratio,
             whole: None,
             shift: 0.0,
             basis: Axes::new(Some(around.inline), Some(around.block)),
-            stretch,
+            stretch: Axes::new(stretch.inline, stretch.block),
             parent: flow.mode,
         };
         let layout = self.lay(id, &space);

@@ -5,7 +5,7 @@ use super::transform::{self, Matrix, Rect};
 use super::tree::{BoxId, BoxTree, Kind, is_away};
 use super::{Layout, Placed, Text, scrolls};
 use crate::parse::tree::{NodeId, Tree};
-use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
+use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Display, Overflow, Position, TransformStyle, Visibility};
 use crate::style::values::Length;
 use std::collections::HashSet;
 
@@ -187,7 +187,9 @@ fn seen(spot: &Spot) -> Rect {
     let contain = &spot.style.paint.contain;
     // Layout containment makes ink of what sticks out: it is seen, and nobody can scroll to it.
     let is_kept = *contain.0 != *"none" && ["layout", "content", "strict"].into_iter().any(|word| contain.has(word));
-    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept {
+    // Nothing sticks out of a row that is gone.
+    let is_gone = spot.style.layout.display == Display::TableRow && spot.style.text.visibility == Visibility::Collapse;
+    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept || is_gone {
         return whole;
     }
     let l = &spot.style.layout;
@@ -303,11 +305,12 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             // An auto margin takes nothing away, and no margin more than the box itself. Those of a box without a height have collapsed.
             let is_vertical = spot.parent.map_or(flow, |parent| spots[parent].flow).is_vertical();
             let height = if is_vertical { whole.width() } else { whole.height() };
+            let is_whole = scrolls(spot.style);
             let is_auto = autos(spot.style);
             let least = [-whole.height(), -whole.width(), -whole.height(), -whole.width()];
             in_flow = Some(whole.grown(std::array::from_fn(|side| {
                 let is_across = (side % 2 == 0) != is_vertical;
-                let margin = if is_across && height == 0.0 { 0.0 } else { spot.placed.margin[side] as f64 };
+                let margin = if is_across && height == 0.0 && !is_whole { 0.0 } else { spot.placed.margin[side] as f64 };
                 margin.max(if is_auto[side] { 0.0 } else { least[side] })
             })));
         }
@@ -384,8 +387,10 @@ pub fn found(tree: &Tree, boxes: &BoxTree, flow: Flow, window: &Layout) -> Page 
             shown.push(Shown { node, text, flat });
         }
         let seen = |flat: Rect| place.all.map_or(flat, |all| all.rect(flat));
+        let is_thin = matches!(spot.style.layout.display, Display::TableColumn | Display::TableColumnGroup) && flat.width() == 0.0;
         let found = Found {
-            rect: seen(flat),
+            // A column without a width is as high as the table all the same, but Chromium says that its rectangle is empty.
+            rect: if is_thin { Rect::new(flat.left, flat.top, 0.0, 0.0) } else { seen(flat) },
             flat,
             start: (flat.left, flat.top),
             scroll: spot.extent.scroll(spot.flow, scrolls(spot.style)),

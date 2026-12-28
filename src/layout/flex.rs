@@ -224,7 +224,7 @@ impl Work<'_> {
             let align = c.edge(self.item_align(id, &c).word, own, false).unwrap_or_default();
             let edge = Axes::new(justify.flipped(c.flipped.inline), align.flipped(c.flipped.block));
             let at = Axes::new(edge.inline.along(size.inline), edge.block.along(size.block)).turned(!c.is_row);
-            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row), area: None });
+            out.waiting.push(Waiting { id, offset: at.plus(inner.origin), edge: edge.turned(!c.is_row), area: None, is_in_column: !c.is_row });
         }
         out
     }
@@ -248,7 +248,14 @@ impl Work<'_> {
             }
             items.push(self.flex_item(id, c, inner));
         }
-        let room = c.room.inline.unwrap_or(c.limits.inline.1);
+        // In a container whose size is known only a size that could have changed beside other items is still taken as it was asked.
+        if c.is_definite.inline {
+            let is_alone = items.len() == 1 && *asked(c.style).block[0] != Size::Auto;
+            items.iter_mut().filter(|item| is_alone || item.grow == 0.0 && item.shrink == 0.0).for_each(|item| item.asked = None);
+        }
+        // Columns break in the height that was given, also if the content then holds the box higher.
+        let given = inner.basis.filter(|_| !c.is_row).unwrap_or(f32::INFINITY);
+        let room = c.room.inline.map_or(c.limits.inline.1, |room| room.min(given));
         let mut lines: Vec<Line> = Vec::new();
         let (mut first, mut length) = (0, 0.0);
         for (i, item) in items.iter().enumerate() {
@@ -361,7 +368,12 @@ impl Work<'_> {
             _ => self.natural_block(id, &along, &frame),
         }
         .max(edges.inline);
-        let most = self.resolved(id, &along, &frame, main_most, is_along);
+        // Lines that run across are asked with the height that the item has.
+        let most = if is_content(main_most) && !is_along && is_across && !has_ratio {
+            Some(self.least_content(id, &space, &frame, false))
+        } else {
+            self.resolved(id, &along, &frame, main_most, is_along)
+        };
         let most = most.map(|most| if is_content(main_most) { clamp(most, ratio_limits) } else { most }).unwrap_or(f32::INFINITY);
         let least = match main_least {
             // Only an axis that scrolls makes the least size nothing. One that is clipped beside it does not.
@@ -379,7 +391,7 @@ impl Work<'_> {
                     None => clamp(content, ratio_limits),
                 };
                 let mut given = self.resolved(id, &along, &frame, main_size, is_along);
-                if given.is_none() && is_length(main_size) && !is_along && has_ratio {
+                if given.is_none() && (is_length(main_size) || *main_size == Size::Stretch) && !is_along && has_ratio {
                     given = Some(self.natural_block(id, &along, &frame));
                 }
                 let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
@@ -390,7 +402,7 @@ impl Work<'_> {
         .max(edges.inline);
         let limits = Axes::new((least, most), cross_limits);
         let hypothetical = clamp(base, limits.inline);
-        let is_asked = !c.is_definite.inline && !is_across && matches!(main_size, Size::Length(Length::Px(_)));
+        let is_asked = !is_across && matches!(main_size, Size::Length(Length::Px(_)));
         Item {
             id,
             own,
@@ -452,18 +464,38 @@ impl Work<'_> {
 
     /// Lays an item out with its main size, and with this size across if it is settled.
     fn lay_item(&mut self, item: &Item, cross: Option<f32>) -> Rc<Layout> {
-        let forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
+        let mut forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
+        let is_across = Flow::of(self.style(item.id)).is_vertical() != is_vertical(item.space.parent);
+        if is_across && !item.is_along && forced.inline.is_none() && *asked(self.style(item.id)).block[0] == Size::Auto && self.has_filled_rows(item.id) {
+            // Its lines are as long as they are with rows that nothing fills yet.
+            let space = Space { forced: Axes::default(), stretch: Axes::default(), ..item.space };
+            let frame = self.frame(item.id, &space);
+            forced.inline = Some(self.inline_size(item.id, &space, &frame));
+        }
         let mut is_loose = !item.is_definite.turned(!item.is_along).block && forced.block.is_some();
-        if !item.is_along && !is_loose {
+        if !item.is_along {
             // What was measured stays as it is, unless the size changes or something in the item hangs on it.
             let measured = Space { forced: Axes::new(forced.inline, None), is_loose: true, ..item.space };
             let measured = self.lay(item.id, &measured);
             let main = Some(item.size.inline);
             let has_part = || measured.children.iter().any(|child| self.is_part(item.id, child));
-            if !measured.hangs && main == Some(measured.size.block) && !self.has_ratio(item.id) {
+            // Of lines that run across those of a child count here, if they are no part of the height, and without a height of its own all.
+            let flow = Flow::of(self.style(item.id));
+            let goes_across = |child: &Placed| Flow::of(self.style(child.id)).is_across(flow) && !self.is_part(item.id, child);
+            let is_open = *asked(self.style(item.id)).block[0] == Size::Auto;
+            let has_deep = is_open && measured.children.iter().any(|child| child.layout.has_across);
+            let hangs = !is_loose && (measured.hangs || self.has_filled_rows(item.id)) || measured.children.iter().any(goes_across)
+                || has_deep;
+            let has_own = is_loose && !is_open;
+            if !hangs && !has_own && main == Some(measured.size.block) && !self.has_ratio(item.id) {
                 return measured;
             }
-            is_loose = !measured.hangs && (main == Some(measured.size.block) || main == item.asked && !has_part());
+            if main == Some(measured.size.block) && (!measured.hangs || is_loose) && self.is_column(item.id) && !self.has_ratio(item.id) {
+                // Its columns were measured before anything was known of its height.
+                forced.inline = Some(measured.size.inline);
+            }
+            let has_least = self.has_ratio(item.id) && *asked(self.style(item.id)).block[1] != Size::Auto;
+            is_loose |= !hangs && !has_least && (main == Some(measured.size.block) || main == item.asked && !has_part());
         }
         self.lay(item.id, &Space { forced, is_loose, ..item.space })
     }
@@ -509,7 +541,7 @@ impl Work<'_> {
                 let size = clamp(if item.is_stretched { room } else { item.size.block }, limits);
                 // Chromium lays an item out again only if its size changes, or if something in it is a part of its height.
                 let hangs = item.is_along
-                    && (item.layout.hangs || self.is_column(item.id))
+                    && (item.layout.hangs || item.layout.has_across || self.is_column(item.id) || self.has_filled_rows(item.id))
                     && !self.has_ratio(item.id);
                 if size != item.size.block || hangs {
                     if size != item.size.block {
@@ -603,7 +635,10 @@ impl Work<'_> {
         let item = self.flex_item(id, c, inner);
         let mut own = if item.is_along {
             // A height that it takes from the container makes a width through a ratio.
-            let room = if is_widest { Available::Max } else { Available::Min };
+            // A least width of fit-content is min-content here, which only shows if the width is not that of the content.
+            let [size, least, _] = asked(self.style(id)).inline;
+            let is_least = *least == Size::FitContent && matches!(size, Size::Length(Length::Px(_)) | Size::MinContent);
+            let room = if is_widest && !is_least { Available::Max } else { Available::Min };
             let space = Space { available: Axes::new(room, item.space.available.block), ..item.space };
             self.inline_size(id, &space, &item.frame)
         } else if item.is_stretched && !c.is_multi {

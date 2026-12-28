@@ -179,6 +179,8 @@ struct Node {
 
 /// Something without boxes of its own on the line: text, or a box from Measured.
 struct Leaf {
+    /// The end of a line that has no height, on an old page.
+    is_bare: bool,
     node: usize,
     laid: Laid,
     from: f32,
@@ -396,6 +398,7 @@ impl Work<'_> {
                         stretch: Axes::default(),
                         parent: flow.mode,
                         is_loose: false,
+                        is_by_ratio: false,
                         whole: None,
                         shift: 0.0,
                     };
@@ -955,13 +958,13 @@ impl Work<'_> {
                     }
                     let inline = start.inline + if is_block { 0.0 } else { at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
-                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None });
+                    out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None, is_in_column: false });
                 }
                 Part::Float => {}
                 Part::Chance => (is_there, chance) = (true, current),
                 Part::Text | Part::Break | Part::Atomic => {
                     let mut width = piece.width;
-                    let (mut height, mut drop) = (Height::NONE, 0.0);
+                    let (mut height, mut drop, mut is_bare) = (Height::NONE, 0.0, false);
                     if let Some((layout, frame)) = &measured.boxes[piece.item] {
                         let own = Flow::of(&boxed.style);
                         let margin = inner.flow.sides(own.edges(frame.margin));
@@ -974,7 +977,13 @@ impl Work<'_> {
                             continue;
                         }
                         is_there = true;
-                        nodes[current].has_text = true;
+                        // Without a doctype the end of a line is no text, if something else stands before it. A list item has a line in any case.
+                        is_bare = is_break
+                            && self.tree.quirks != Quirks::No
+                            && !nodes[current].has_text
+                            && !leaves.is_empty()
+                            && !super::counters::is_list_item(self.style(nodes[current].id).layout.display);
+                        nodes[current].has_text |= !is_bare;
                         if !is_break && gap > 0.0 {
                             let is_last = line.pieces.iter().rev().find(|piece| piece.from < piece.to).map(|last| last.to);
                             let end = if is_last == Some(piece.to) { gap_at_end(content, line) } else { 0 };
@@ -990,7 +999,7 @@ impl Work<'_> {
                             }
                         }
                     }
-                    leaves.push(Leaf { node: current, laid: *laid, from: at, width, gap, height, shift: drop, edge: edge_of(&boxed.style) });
+                    leaves.push(Leaf { is_bare, node: current, laid: *laid, from: at, width, gap, height, shift: drop, edge: edge_of(&boxed.style) });
                     at += width;
                     if measured.boxes[piece.item].is_some() {
                         // With its margin, which can be scrolled to.
@@ -1041,7 +1050,7 @@ impl Work<'_> {
                 out.waiting.extend(layout.waiting.iter().map(|w| w.lifted(own, layout.size, offset, inner.flow)));
                 out.children.push(Placed { id: own_id, offset, moved, margin: own.edges(frame.margin), layout: layout.clone() });
             } else {
-                let (above, below) = (node.metrics.ascent as f32, node.metrics.descent as f32);
+                let (above, below) = if leaf.is_bare { (0.0, 0.0) } else { (node.metrics.ascent as f32, node.metrics.descent as f32) };
                 let offset = Axes::new(start.inline + leaf.from, place(node.base - above, above + below));
                 let style = self.style(own_id);
                 let is_hanging = Some(piece.to) == line.pieces.iter().map(|piece| piece.to).max() && style.text.text_wrap_mode == TextWrapMode::Wrap;

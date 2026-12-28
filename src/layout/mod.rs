@@ -46,6 +46,8 @@ pub struct Space {
     pub forced: Axes<Option<f32>>,
     /// Whether a size of auto fills the room, as far as the least and the most size let it. Else it is as large as the content.
     pub stretch: Axes<bool>,
+    /// The height that it fills only makes the width through the ratio, and then the ratio makes the height from that.
+    pub is_by_ratio: bool,
     /// What percentages are of. None if that is not known, or hangs on the box itself.
     pub basis: Axes<Option<f32>>,
     /// The settled height came from the content after all, so percentages in the box are of nothing known. Without a settled height it is asked what
@@ -72,6 +74,8 @@ pub struct Layout {
     pub lines: Option<Axes<f32>>,
     /// Whether something in it is a part of its height, so that it is not the same once that height is settled.
     pub hangs: bool,
+    /// Whether lines in it run across its own, however deep. They go by the height around them.
+    pub has_across: bool,
     /// The height that the content asks for, with border and padding, whatever the style and the parent say.
     pub natural: f32,
     pub children: Vec<Placed>,
@@ -174,8 +178,9 @@ pub struct Work<'a> {
     floats: floats::Floats,
     most_calls: usize,
     kept: HashMap<(BoxId, [u32; 10]), Rc<Layout>>,
-    /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, and the most height.
-    widths: HashMap<(BoxId, bool, u32, u32, u32), f32>,
+    /// The widths of contents, by box, min or max, the height that is known, what percentages of heights are of, the most height, and for a grid the
+    /// most and the least width.
+    widths: HashMap<(BoxId, bool, [u32; 5]), f32>,
     grids: HashMap<BoxId, Rc<table::Grid>>,
     tracks: HashMap<BoxId, Rc<Vec<table::Track>>>,
     /// Of table::standing.
@@ -324,6 +329,7 @@ impl Space {
             stretch: Axes::default(),
             basis: Axes::default(),
             is_loose: false,
+            is_by_ratio: false,
             whole: None,
             shift: 0.0,
             parent,
@@ -358,7 +364,7 @@ impl Space {
             bits(self.whole),
             self.shift.to_bits(),
             self.parent as u32,
-            self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
+            self.is_by_ratio as u32 * 8 + self.is_loose as u32 * 4 + self.stretch.inline as u32 * 2 + self.stretch.block as u32,
         ]
     }
 }
