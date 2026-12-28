@@ -14,3 +14,5 @@ What comes from others:
 - src/style/default.css follows section 15 of the HTML standard. Where Chromium differs from it, the values were measured from a running Chromium 159. No style sheet of a browser was read or copied.
 - suite/pages.txt and holdout/pages.txt name 24 pages of public documentation that the checks use. Their content is not in this repository.
 - Two pictures of the walkthrough, docs/walkthrough/01-text.svg and 02-boxes.svg, show a few lines of https://sqlite.org/lang_select.html, which is in the public domain. The pictures 04 to 11 hold screenshots that Chromium made of pages of this repository.
+- suite/looks/*.chromium.png are screenshots that Chromium made of the pages beside them. These pages and their pictures are our own.
+- The table of marks in src/term.rs and suite/pane.py follows the list of row and column marks of the kitty graphics protocol (https://sw.kovidgoyal.net/kitty/graphics-protocol/).
