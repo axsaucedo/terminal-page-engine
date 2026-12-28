@@ -692,7 +692,7 @@ impl Work<'_> {
                 own = self.track_of(grid.columns[group].id, id);
                 own.least = own.least.max(least);
             }
-            tracks[column.columns.clone()].fill(own);
+            tracks[column.columns.clone()].fill(Track { is_bare: true, ..own });
         }
         if is_fixed {
             for cell in &grid.cells[grid.rows.first().map_or(0..0, |row| row.cells.clone())] {
