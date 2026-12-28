@@ -296,6 +296,14 @@ impl Work<'_> {
             if is_last {
                 break;
             }
+            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
+            if inner.flow.is_rtl {
+                beside.pending.reverse();
+            }
+            // Chromium takes these floats as they stand on the line, which is from its end in a line from the right.
+            if inner.flow.is_rtl {
+                beside.pending.reverse();
+            }
         }
         for (item, at, _) in std::mem::take(&mut beside.placed) {
             if let Some(loose) = measured.loose[item].clone() {
