@@ -2,7 +2,7 @@
 name = "page-engine"
 version = "0.1.0"
 edition = "2024"
-description = "A small browser engine for static pages: lays out HTML and CSS and prints text or boxes"
+description = "A small browser engine for the terminal: shows HTML pages with Vim's keys, and prints their text or boxes"
 license = "Apache-2.0"
 repository = "https://github.com/axsaucedo/terminal-page-engine"
 
