@@ -1,14 +1,17 @@
 //! What stands in the lines of a box as one row of characters: white space folded, letters transformed, each with its width and with the
 //! places where a line may end.
 
+use super::geometry::Flow;
 use super::tree::{BoxId, BoxTree, Kind, is_away, is_out_of_flow};
 use crate::parse::names as n;
 use crate::parse::tree::{Data, NodeId, Tree};
-use crate::style::properties::{Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, WhiteSpaceCollapse, WordBreak};
+use crate::style::properties::{Auto, Computed, DecorationBreak, Direction, Hyphens, LineBreak, TextTransform, TextWrapMode, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse, WordBreak};
+use crate::style::values::Length;
 use crate::text::bidi::{Span, levels};
 use crate::text::breaks::{class, opportunities};
 use crate::text::font::{Fonts, Metrics};
 use crate::text::shape::{is_cut, shape};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
@@ -82,9 +85,11 @@ impl Content {
     pub fn measured(tree: &Tree, boxes: &BoxTree, id: BoxId, fonts: &Fonts) -> Content {
         let mut out = Content::of(tree, boxes, id);
         let mut owners = vec![id; out.text.len()];
-        let mut widths = Vec::with_capacity(out.text.len());
         let mut language = (None, None);
         let mut around = vec![id];
+        // Texts that are shaped as one: the first box of them, from where to where, and the language.
+        let mut runs: Vec<(BoxId, usize, usize, Option<&str>)> = Vec::new();
+        let mut is_beside = false;
         for item in &out.items {
             match item.part {
                 Part::Open => around.push(item.id),
@@ -95,19 +100,19 @@ impl Content {
             let owner = if item.part == Part::Text { item.id } else { around.last().copied().unwrap_or(id) };
             owners[item.from..item.to].fill(owner);
             let boxed = &boxes.boxes[item.id];
-            if item.part == Part::Text {
+            if item.part == Part::Text && item.from < item.to {
                 if let Kind::Text(node) = boxed.kind
                     && language.0 != tree[node].parent
                 {
                     language = (tree[node].parent, language_of(tree, tree[node].parent));
                 }
-                let shaped = shape(fonts, &out.text[item.from..item.to], &boxed.style, language.1);
-                widths.extend(shaped.widths);
-                out.pairs.resize(item.from, [0.0; 2]);
-                out.pairs.extend(shaped.pairs);
-                out.others.extend(shaped.others.iter().map(|(from, to, other)| (from + item.from, to + item.from, *other)));
-            } else {
-                widths.resize(item.to, 0.0);
+                match runs.last_mut() {
+                    Some(run) if is_beside && run.3 == language.1 && is_alike(&boxes.boxes[run.0].style, &boxed.style) && joins(out.text[item.from - 1], out.text[item.from]) => run.2 = item.to,
+                    _ => runs.push((item.id, item.from, item.to, language.1)),
+                }
+                is_beside = true;
+            } else if item.part != Part::Text {
+                is_beside &= matches!(item.part, Part::Open | Part::Close) && !parts(&boxed.style, item.part);
             }
         }
         let style = |i: usize| &boxes.boxes[owners[i]].style.text;
@@ -127,10 +132,25 @@ impl Content {
                 out.breaks[i] = true;
             }
         }
+        let mut widths = vec![0.0; out.text.len()];
+        out.pairs = vec![[0.0; 2]; out.text.len()];
+        for (id, from, to, language) in runs {
+            let shaped = shape(fonts, &out.text[from..to], &boxes.boxes[id].style, language);
+            widths[from..to].copy_from_slice(&shaped.widths);
+            out.pairs[from..to].copy_from_slice(&shaped.pairs);
+            out.others.extend(shaped.others.iter().map(|(low, high, other)| (low + from, high + from, *other)));
+            // A pair in two elements stays as it is on the line. Where the line may end between them, all of it goes to the space.
+            for i in out.items.iter().filter(|item| item.part == Part::Text && item.from > from && item.from < to).map(|item| item.from) {
+                if out.breaks[i] {
+                    let half = out.pairs[i][0] as f64;
+                    (widths[i - 1], widths[i]) = (widths[i - 1] + half, widths[i] - half);
+                }
+                (out.pairs[i - 1][1], out.pairs[i][0]) = (0.0, 0.0);
+            }
+        }
         (out.levels, out.isolated) = out.levels(boxes, id);
         out.has_clone = out.items.iter().any(|item| boxes.boxes[item.id].style.extra.box_decoration_break == DecorationBreak::Clone);
         let mut sum = 0.0;
-        out.pairs.resize(out.text.len(), [0.0; 2]);
         out.ends = widths.into_iter().map(|width| {
             sum += width;
             sum
@@ -298,6 +318,42 @@ impl Content {
             _ => self.text.push(c),
         }
     }
+}
+
+/// Whether the start or the end of an inline box keeps the letters on both sides apart.
+fn parts(style: &Computed, part: Part) -> bool {
+    let (l, b) = (&style.layout, &style.border);
+    let flow = Flow::of(style);
+    let margins = flow.sides([&l.margin_top, &l.margin_right, &l.margin_bottom, &l.margin_left]);
+    let paddings = flow.sides([&l.padding_top, &l.padding_right, &l.padding_bottom, &l.padding_left]);
+    let borders = flow.sides([b.border_top_width, b.border_right_width, b.border_bottom_width, b.border_left_width]);
+    let (margin, padding, border) = if part == Part::Open {
+        (margins.inline_start, paddings.inline_start, borders.inline_start)
+    } else {
+        (margins.inline_end, paddings.inline_end, borders.inline_end)
+    };
+    l.vertical_align != VerticalAlign::Baseline
+        || !matches!(l.unicode_bidi, UnicodeBidi::Normal)
+        || !matches!(margin, Auto::Auto | Auto::Is(Length::ZERO))
+        || *padding != Length::ZERO
+        || border.0 != 0.0
+}
+
+/// Whether two texts are set in the same way, as far as the width of their letters goes.
+fn is_alike(a: &Computed, b: &Computed) -> bool {
+    let (x, y) = (&a.text, &b.text);
+    let (f, g) = (&a.font, &b.font);
+    let is_same_font = Rc::ptr_eq(f, g)
+        || (&f.font_family, f.font_size, f.font_weight, f.font_style, f.font_stretch, f.font_variant_caps, f.font_kerning) == (&g.font_family, g.font_size, g.font_weight, g.font_style, g.font_stretch, g.font_variant_caps, g.font_kerning)
+            && (&f.font_variant_ligatures, &f.font_feature_settings, &f.font_variant_numeric) == (&g.font_variant_ligatures, &g.font_feature_settings, &g.font_variant_numeric);
+    is_same_font
+        && (&x.letter_spacing, &x.word_spacing, x.word_break, x.overflow_wrap, x.line_break, x.text_orientation) == (&y.letter_spacing, &y.word_spacing, y.word_break, y.overflow_wrap, y.line_break, y.text_orientation)
+}
+
+/// Whether letters of two elements can move towards each other. The painter shapes each element alone, so letters that would be drawn as one do not.
+fn joins(before: char, c: char) -> bool {
+    let is_plain = |c: char| c < '\u{590}' || matches!(c, '\u{2010}'..='\u{2027}');
+    before != 'f' && is_plain(before) && is_plain(c) && (before == ' ' || opportunities(&[before, c], |_| (WordBreak::Normal, LineBreak::Auto))[1..] == [false])
 }
 
 struct State {
