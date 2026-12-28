@@ -5,7 +5,7 @@ use super::transform::{self, Matrix, Rect};
 use super::tree::{BoxId, BoxTree, Kind, is_away};
 use super::{Layout, Placed, Text, scrolls};
 use crate::parse::tree::{NodeId, Tree};
-use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Overflow, Position, TransformStyle};
+use crate::style::properties::{Auto, BackgroundBox, ClipMargin, Computed, Display, Overflow, Position, TransformStyle, Visibility};
 use crate::style::values::Length;
 use std::collections::HashSet;
 
@@ -182,7 +182,9 @@ fn seen(spot: &Spot) -> Rect {
     let contain = &spot.style.paint.contain;
     // Layout containment makes ink of what sticks out: it is seen, and nobody can scroll to it.
     let is_kept = *contain.0 != *"none" && ["layout", "content", "strict"].into_iter().any(|word| contain.has(word));
-    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept {
+    // Nothing sticks out of a row that is gone.
+    let is_gone = spot.style.layout.display == Display::TableRow && spot.style.text.visibility == Visibility::Collapse;
+    if spot.kind == Kind::Inline || spot.placed.layout.text.is_some() || is_kept || is_gone {
         return whole;
     }
     let l = &spot.style.layout;

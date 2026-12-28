@@ -375,7 +375,7 @@ impl Builder<'_> {
             if self.boxes.len() > MOST_BOXES {
                 return;
             }
-            let Some(style) = self.styles.get(node).cloned() else {
+            let Some(mut style) = self.styles.get(node).cloned() else {
                 if let (Data::Text(_), Some(style)) = (&self.tree[node].data, self.styles.get(parent)) {
                     let id = self.add(style.clone(), None, Kind::Text(node));
                     self.text(id, content);
@@ -384,6 +384,10 @@ impl Builder<'_> {
             };
             if style.layout.display == Display::None || self.is_nothing(node) {
                 continue;
+            }
+            // The words for a missing picture are no part of a table, whatever it says, and stand in a line.
+            if is_table_part(style.layout.display) && !is_away(&style) && self.is_missing(node) {
+                Rc::make_mut(&mut Rc::make_mut(&mut style).layout).display = Display::Inline;
             }
             let style = if self.is_missing(node) { self.without_picture(node, style) } else { self.control_style(node, style) };
             let mut style = style;
