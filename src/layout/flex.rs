@@ -452,7 +452,14 @@ impl Work<'_> {
 
     /// Lays an item out with its main size, and with this size across if it is settled.
     fn lay_item(&mut self, item: &Item, cross: Option<f32>) -> Rc<Layout> {
-        let forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
+        let mut forced = Axes::new(Some(item.size.inline), cross).turned(!item.is_along);
+        let is_across = Flow::of(self.style(item.id)).is_vertical() != is_vertical(item.space.parent);
+        if is_across && !item.is_along && forced.inline.is_none() && *asked(self.style(item.id)).block[0] == Size::Auto && self.has_filled_rows(item.id) {
+            // Its lines are as long as they are with rows that nothing fills yet.
+            let space = Space { forced: Axes::default(), stretch: Axes::default(), ..item.space };
+            let frame = self.frame(item.id, &space);
+            forced.inline = Some(self.inline_size(item.id, &space, &frame));
+        }
         let mut is_loose = !item.is_definite.turned(!item.is_along).block && forced.block.is_some();
         if !item.is_along {
             // What was measured stays as it is, unless the size changes or something in the item hangs on it.

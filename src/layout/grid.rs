@@ -758,7 +758,7 @@ impl<'a> Work<'a> {
             let is_open = *sizes.block[0] == Size::Auto;
             if (is_told(align.block) || *sizes.inline[0] != Size::Auto) && is_open {
                 stretch.inline = false
-            } else if !(has_word && is_open) {
+            } else if !(has_word && is_open && *sizes.block[2] == Size::None) {
                 stretch.block = false
             }
         }
@@ -828,6 +828,9 @@ impl<'a> Work<'a> {
     fn asked_in(&mut self, grid: &Grid, item: &Item, is_inline: bool, other: Option<f32>, is_widest: bool) -> f32 {
         // Lines that run across have the most height there can be.
         let has_view = item.is_across && is_inline && !self.has_ratio(item.id);
+        // How often rows repeat hangs on the columns only if those have a length, and not if they go by their content.
+        let is_filled = item.is_across && !is_inline && *asked(self.style(item.id)).block[0] == Size::Auto && self.has_filled_rows(item.id);
+        let other = if is_filled { firm_length(&grid.tracks.inline[item.area.inline.clone()], 0.0) } else { other };
         let other = other.or_else(|| has_view.then(|| self.view_across(grid.flow)));
         // Lines that run across and share a baseline with the row take no more height than they must.
         let is_least = !is_inline && matches!(item.align.block.word, AlignWord::Baseline | AlignWord::LastBaseline);
@@ -1336,7 +1339,8 @@ impl<'a> Work<'a> {
             _ => {}
         }
         match (align.word, shim) {
-            (AlignWord::LastBaseline, None) if !item.is_across => free.max(0.0),
+            // Lines that run across have their last one at the end of their own way down.
+            (AlignWord::LastBaseline, None) if !item.is_across || is_inline && item.own.far().block == grid.flow.far().inline => free.max(0.0),
             (AlignWord::LastBaseline, None) => 0.0,
             (AlignWord::Baseline | AlignWord::LastBaseline, Some(shim)) => {
                 if is_at_end {
