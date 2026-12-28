@@ -40,4 +40,5 @@ rustdoc-vec boxes
 rustdoc-vec lines
 sqlite-select boxes
 sqlite-select lines
+wikipedia-box boxes
 wikipedia-box lines

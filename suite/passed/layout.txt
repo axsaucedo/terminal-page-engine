@@ -4606,6 +4606,8 @@ css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependenc
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002.html#8
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002.html#9
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#1
+css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#2
+css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#3
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#4
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#5
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html#6

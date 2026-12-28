@@ -63,3 +63,4 @@ sqlite-select order
 sqlite-select place
 wikipedia-box null
 wikipedia-box order
+wikipedia-box place
