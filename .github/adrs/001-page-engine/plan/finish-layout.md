@@ -26,4 +26,4 @@ Do not change a check to make it pass. If one is wrong, say so with the proof. K
 
 ## How you end
 
-Stop at 04:15 UTC at the latest. Your last message begins with Done, Stuck or Question. It holds, for each script, how many are red before and after, from one last full run of each, and for the red ones that stay the causes in plain words. Your last command is `ph done "COMMIT and the counts"`.
+Stop when your time is up. Your last message begins with Done, Stuck or Question. It holds, for each script, how many are red before and after, from one last full run of each, and for the red ones that stay the causes in plain words. Your last command is `ph done "COMMIT and the counts"`.

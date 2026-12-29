@@ -26,7 +26,7 @@
 | A select box draws all its options over each other, on `openbsd-ls` and our form page | Not looked for. The options have boxes, and all are painted | Seen, cause open |
 | "Collapse" runs down the page as single letters on `rustdoc-vec` | Not looked for. It may be right without scripts: compare with Chromium first | Open |
 | Empty places for icons and diagrams | SVG | Certain |
-| Painting one view of `rustdoc-vec`, 159,000 pixels high, takes 1.2 s, and again 1.2 s the second time. Most pages take 10 to 50 ms, `docker-file` 170 | Not looked for. It grows with the page and not with the view | Measured on a Mac with a load of 82, so the numbers are too high |
+| Painting one view of `rustdoc-vec`, 159,000 pixels high, takes 1.2 s, and again 1.2 s the second time. Most pages take 10 to 50 ms, `docker-file` 170 | Not looked for. It grows with the page and not with the view | Measured on a busy Mac, so the numbers are too high |
 
 Found by reading, not tried: a huge `text-shadow` or `box-shadow` blur asks for memory without a limit (`words.rs:109`, `decor.rs:204`), and a text shadow in a turned box is turned twice (`words.rs:107`).
 
