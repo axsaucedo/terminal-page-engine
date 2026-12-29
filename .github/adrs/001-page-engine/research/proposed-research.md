@@ -4,7 +4,7 @@ Status: approved on 2026-12-24 by the orchestrator, after a separate worker revi
 
 ## The question
 
-Can we build, from nothing, an engine that lays out static HTML and CSS closely enough to real browsers to be useful in a pane, and can a machine judge it without trusting us? The portfolio page says yes on both counts. This round checks the claims the build would rest on and finds the simplest design that works.
+Can we build, from nothing, an engine that lays out static HTML and CSS closely enough to real browsers to be useful in a pane, and can a machine judge it without trusting us? This round checks the claims the build would rest on and finds the simplest design that works.
 
 ## What exists already
 

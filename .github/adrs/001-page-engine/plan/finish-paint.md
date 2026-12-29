@@ -4,7 +4,7 @@ You mend what page-engine paints, until our eight pages look right.
 
 - Worktree: .github/worktrees/paint, branch `paint`. Work only there. Another worker builds the viewer in src/pane.rs, src/main.rs and src/mac.rs, so keep changes there small.
 
-Read tmp/briefs/common.md first, then .github/copilot-instructions.md in your worktree. Both bind you. Two things are newer than common.md: put `ph heavy` before every build and every check that takes more than some seconds, because the Mac is overloaded (load above 100), and you may use `ph` for a pane of your own as `ph skill` says. No download, no install, no push, no merge. Do not start other agents. Never open anything under a folder named holdout, here or in the main checkout.
+Read tmp/briefs/common.md first, then .github/copilot-instructions.md in your worktree. Both bind you. Two things are newer than common.md: put `ph heavy` before every build and every check that takes more than some seconds, because the Mac is busy, and you may use `ph` for a pane of your own as `ph skill` says. No download, no install, no push, no merge. Do not start other agents. Never open anything under a folder named holdout, here or in the main checkout.
 
 **What the owner wants, in their list:** it opens an HTML file from this Mac and shows it in the terminal; headings, text, lists, tables, links and pictures look right compared with stored pictures; one scrolls with Vim's keys and a link opens the next page; no JavaScript, no forms, nothing from the web; somebody new gets it running from the front page alone.
 
