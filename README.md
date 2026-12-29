@@ -35,7 +35,7 @@ The program is called `page-engine`. The build downloads nothing and takes a min
 | `?` | names the keys |
 | `q`, `:q`, `ZZ` | quit |
 
-A page that fits into the window does not move, and the last line says so. A key that does nothing says so too. In tmux `Ctrl-B` belongs to tmux, so take `b`. The last line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there.
+A page that fits into the window does not move, and the last line says so. A key that does nothing says so too. In tmux `Ctrl-B` belongs to tmux, so take `b`. The last line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there. In a terminal without pictures neither a picture nor a font is loaded, so none counts as missing.
 
 ## For scripts and agents
 
@@ -65,7 +65,7 @@ These two also take a web address, and `-` for a page from a pipe. `--help` list
 | Real pages and reports | 44 of 44 checks | Chromium |
 | Keys, links and search | 341 of 341 | a script that plays the terminal |
 
-**`make test` ends with an error.** 34 other cases differ from Chromium, and 23 layout tests that passed once fail now. [The list](adrs/checks.md#what-is-red) says which and why. None of the checks uses a real window on a real screen.
+**`make test` ends with an error.** 34 other cases differ from Chromium, and 23 layout tests that passed once fail now. [The list](adrs/checks.md#what-is-red) says how many in each set, and why. None of the checks uses a real window on a real screen.
 
 ## Working on it
 
