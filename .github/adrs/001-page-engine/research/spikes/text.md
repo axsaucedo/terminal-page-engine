@@ -55,7 +55,7 @@ A character from another font makes the line higher when `line-height` is normal
 | `cursive`, `fantasy` | Apple Chancery, Papyrus | the same |
 | `math` | Times in the headless shell, STIX Two Math in the full Chromium | STIX Two Math |
 
-`font-family: monospace` alone gives 13 pixels where the size is not set, and `monospace, monospace` gives 16. Both browsers do it. SF Mono is not installed here, so `SFMono-Regular` falls through. DejaVu Sans Mono is installed on this Mac and is not part of macOS, so pages that name it look different here than on a clean Mac.
+`font-family: monospace` alone gives 13 pixels where the size is not set, and `monospace, monospace` gives 16. Both browsers do it. `SFMono-Regular` falls through where SF Mono is not installed. DejaVu Sans Mono is not part of macOS, so pages that name it look different where it is installed.
 
 ## Missing glyphs
 
