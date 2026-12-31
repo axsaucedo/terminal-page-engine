@@ -414,8 +414,9 @@ impl<'a> Scene<'a> {
             self.bounds.push(Rect::default());
         }
         let is_flat = |scene: &Self, piece: usize| matches!(scene.boxes.boxes[scene.pieces[piece].id].kind, Kind::Inline | Kind::Text(_) | Kind::Generated(_) | Kind::Break | Kind::Chance);
-        let mut edges = Vec::new();
-        let decor = |scene: &mut Self, piece: usize, edges: &mut Vec<usize>| {
+        // The tables that are still being drawn, each with its cells whose borders are shared.
+        let mut edges: Vec<(usize, Vec<usize>)> = Vec::new();
+        let decor = |scene: &mut Self, piece: usize, edges: &mut Vec<(usize, Vec<usize>)>| {
             let id = scene.pieces[piece].id;
             let kind = scene.boxes.boxes[id].kind;
             let style = scene.style(piece);
@@ -425,7 +426,11 @@ impl<'a> Scene<'a> {
             if style.layout.display == Display::TableCell {
                 scene.behind(piece, cuts);
                 if scene.boxes.edges.contains_key(&id) {
-                    edges.push(piece);
+                    let table = scene.table_of(piece);
+                    match edges.last_mut() {
+                        Some((last, cells)) if *last == table => cells.push(piece),
+                        _ => edges.push((table, vec![piece])),
+                    }
                 }
             }
             if is_seen(style) && decor::has_any(style) {
@@ -443,12 +448,11 @@ impl<'a> Scene<'a> {
         }
         for piece in own.pieces.iter().copied() {
             if !is_own(self, piece) && of[self.pieces[piece].id] == layer && !is_flat(self, piece) {
+                self.end_tables(&mut edges, Some(piece), cuts);
                 decor(self, piece, &mut edges);
             }
         }
-        for piece in edges {
-            self.draw_op(piece, What::Edges, cuts[piece].0);
-        }
+        self.end_tables(&mut edges, None, cuts);
         for float in &own.floats {
             self.emit(*float, layers, of, cuts);
         }
@@ -501,6 +505,25 @@ impl<'a> Scene<'a> {
             }
             let more = p.filter.as_ref().map_or(0.0, |filters| carried(filters));
             self.bounds[start] = all.unwrap_or_default().grown([more; 4]);
+        }
+    }
+
+    fn table_of(&self, cell: usize) -> usize {
+        let mut at = cell;
+        while let Some(parent) = self.pieces[at].parent.filter(|_| self.boxes.boxes[self.pieces[at].id].kind != Kind::Table) {
+            at = parent;
+        }
+        at
+    }
+
+    /// Draws the shared borders of the tables that this piece is not in: above all blocks in the table and below those after it.
+    fn end_tables(&mut self, edges: &mut Vec<(usize, Vec<usize>)>, next: Option<usize>, cuts: &[(usize, usize)]) {
+        let is_in = |scene: &Self, table: usize| std::iter::successors(next, |at| scene.pieces[*at].parent).any(|at| at == table);
+        while let Some((table, cells)) = edges.pop_if(|(table, _)| !is_in(self, *table)) {
+            // They belong to the table, whatever its cells say.
+            if is_seen(self.style(table)) {
+                cells.into_iter().for_each(|cell| self.draw_op(cell, What::Edges, cuts[cell].0));
+            }
         }
     }
 
