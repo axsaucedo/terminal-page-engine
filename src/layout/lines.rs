@@ -956,12 +956,12 @@ impl Work<'_> {
                     current = nodes[current].parent;
                 }
                 Part::Away => {
-                    // A box that was a block stands below what is on the line.
+                    // A box that was a block stands below what is on the line, and floats do not move it.
                     let is_block = !is_inline_level(boxed.style.layout.own_display);
                     if is_block && is_there {
                         below.push(out.waiting.len());
                     }
-                    let inline = start.inline + if is_block { 0.0 } else { at };
+                    let inline = if is_block { inner.origin.inline } else { start.inline + at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
                     out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None, is_in_column: false });
                 }

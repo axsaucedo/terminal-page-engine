@@ -366,8 +366,9 @@ impl Work<'_> {
         if align.word == AlignWord::LastBaseline { Align { word: AlignWord::Baseline, ..align } } else { align }
     }
 
-    /// Where an absolute box would stand among the blocks, from the start of the lines.
-    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
+    /// Where an absolute box would stand among the blocks, from the start of the lines. The room is what floats leave of a line there: its start and
+    /// its length.
+    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner, room: (f32, f32)) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
         if !is_inline_level(style.layout.own_display) {
@@ -383,7 +384,7 @@ impl Work<'_> {
             TextAlign::Right | TextAlign::WebkitRight => Edge::End.flipped(inner.flow.is_rtl),
             _ => Edge::Start,
         };
-        (edge.along(inner.inline), Axes::default())
+        (room.0 + edge.along(room.1), Axes::default())
     }
 
     /// Blocks one below the other. The box around them is None for the window.
@@ -427,7 +428,14 @@ impl Work<'_> {
             }
             if is_away(self.style(id)) {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
-                let (at, edge) = self.static_place(id, around_style, inner);
+                let mut room = (0.0, inner.inline);
+                if self.floats.count() > 0 && is_inline_level(self.style(id).layout.own_display) {
+                    let content = content_top(&out) + if out.rise.is_none() { self.guess(out.open, inner.at.margins) } else { 0.0 };
+                    let (first, last) = inner.ends();
+                    let (left, right) = self.floats.sides(content + out.block + gap, 0.0, (first, last));
+                    room = (if inner.flow.is_rtl { last - right } else { left - first }, right - left);
+                }
+                let (at, edge) = self.static_place(id, around_style, inner, room);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
                 out.waiting.push(Waiting { id, offset, edge, area: None, is_in_column: false });
                 continue;
