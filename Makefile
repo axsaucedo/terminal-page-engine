@@ -38,7 +38,7 @@ test: built ## run every check, or only SETS=tokens,tree,url,layout,pages,style,
 
 # Everything the project has, one piece after the other: there is one browser for all, and nothing may run beside the checks that measure time.
 # Not in it, since they check nothing: compare, count and look, the tools entities.py, fetch.py, setup.py and reference.py in suite/, engine.py, which the
-# checks share, docs/walkthrough/render.py, which makes pictures, and the scripts of the research in .github/adrs, which were tried once. The check
+# checks share, docs/walkthrough/render.py and docs/film.py, which make pictures, and the scripts of the research in .github/adrs, which were tried once. The check
 # of the look and that of the compare command are in make test. holdout/viewer.py and holdout/standin.py are helpers of the held checks.
 # Not in it, since it needs a person: the viewer in a real terminal window. There are no tests inside src/.
 test-all: build ## run every check, the held ones too, and count them (TURN='command' is put before each piece, to share the browser)

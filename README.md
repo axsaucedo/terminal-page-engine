@@ -53,7 +53,7 @@ These two also take a web address, and `-` for a page from a pipe. `--help` list
 - **No scripts and no forms.** `noscript` is shown, fields show what stands in them, and nothing can be typed. A page that is almost blank without its scripts shows its hidden parts.
 - **No drawings (SVG), no canvas, no video.** Their words or their name stand in their place, if the page gives any.
 - **Nothing moves.** What an animation fades in is there from the start.
-- **Masks:** one gradient is cut. Any other leaves its frame out, so that it covers nothing.
+- **Masks:** gradients and pictures are cut. One that we can't cut is left out, and an empty frame goes with it, so that it covers nothing.
 - **Not there:** masonry, subgrid, container rules, several columns of text, old encodings other than Windows-1252, and web addresses in other letters. A page that asks with `@supports` gets an honest answer.
 - **Nothing from the web in the viewer.** A page on your Mac loads no file from the web, and a link to the web only shows its address.
 - **Only on a Mac.** Letters and picture files come from macOS.

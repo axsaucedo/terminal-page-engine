@@ -6,7 +6,7 @@ The engine turns the bytes of a page into a tree, the tree into styles, the styl
 
 ## Own code, no crates
 
-Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for rare encodings, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
+Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for the strings that these take and give, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
 
 Why: building the hard part is the point of the project, and with no crates nothing can come in unseen.
 
