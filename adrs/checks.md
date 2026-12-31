@@ -2,7 +2,7 @@
 
 Scope: `suite/`, `holdout/`, `Makefile`
 
-How we know that the engine is right. Every check drives the real program from outside, and every check names where its expected answer comes from: a published specification or its tests, a real program run live, or only our own rule. `make test` prints the count of each.
+How we know that the engine is right. Every check drives the real program from outside, and every check names where its expected answer comes from: a published specification or its tests, a real program run live, or only our own rule. `make test` prints the count of each, and `make test-all` runs the checks in `holdout/` too, one piece after the other, since there is one browser for all.
 
 ## The score is a count of published subtests
 

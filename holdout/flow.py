@@ -228,7 +228,7 @@ TEXTS = {
     "newlines between words": "one\ntwo\n\nthree<b>\nfour</b>\n<p>\nfive\n</p>\n", "a line of its own": "<span style='display:block'>a</span>b<b style='display:block'>c</b><p style='display:inline'>d</p><p style='display:inline'>e</p>", "hidden and white space": "a <span hidden>x</span> b<span style='visibility:hidden'> x </span>c", "body with a class": "<body style='text-transform:uppercase;white-space:pre'>a  b\nc",
 }
 OPEN = [
-    ("automatic hyphens", f"<div lang=$1>[width:$2;hyphens:auto|extraordinary internationalisation of Donaudampfschifffahrt responsibilities]</div>", "en~90px", "de~90px", "xx~90px", "en~min-content"),
+    ("automatic hyphens", "<div lang=$1>[width:$2;hyphens:auto|extraordinary internationalisation of Donaudampfschifffahrt responsibilities]</div>", "en~90px", "de~90px", "xx~90px", "en~min-content"),
     ("Thai", "[width:$|&#3626;&#3623;&#3633;&#3626;&#3604;&#3637;&#3594;&#3634;&#3623;&#3650;&#3621;&#3585;&#3623;&#3633;&#3609;&#3609;&#3637;&#3657;&#3629;&#3634;&#3585;&#3634;&#3624;&#3604;&#3637;&#3617;&#3634;&#3585;]", "60px", "100px", "min-content"),
     ("first letter and first line", "<style>p::$1{$2}</style>[width:200px|<p>Once upon a time there was a small engine.</p>]", "first-letter~font-size:40px;float:left", "first-letter~font-size:30px", "first-letter~margin-right:9px;padding:3px", "first-line~font-size:24px", "first-line~text-transform:uppercase", "first-line~letter-spacing:3px"),
     ("right to left", "[width:$1;direction:$2|&#1513;&#1500;&#1493;&#1501; <b>&#1506;&#1493;&#1500;&#1501;</b>, abc <i>def</i> 123. &#1605;&#1585;&#1581;&#1576;&#1575; <u>&#1576;&#1575;&#1604;&#1593;&#1575;&#1604;&#1605;</u>!]", "300px~rtl", "300px~ltr", "90px~rtl", "max-content~rtl"),

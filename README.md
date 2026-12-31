@@ -80,9 +80,10 @@ One sentence for agents and people: **put all text into the page so that it can 
 
 ```sh
 make            # lists what there is
-make lint       # no forbidden dependency
+make lint       # faults in the source and forbidden dependencies: needs clippy, ruff and shellcheck
 make setup      # once: Python packages, two browsers and the published tests, about 1 GB
 make test       # everything, or SETS=tokens,tree for a part
+make test-all   # that and the checks in holdout/, all counted
 ```
 
 The real pages are other people's content and are not in this repository, so their checks are left out in a new clone. [WALKTHROUGH.md](WALKTHROUGH.md) goes through everything in 20 steps, [adrs/](adrs/README.md) says how the engine is built, and [FORBIDDEN.md](FORBIDDEN.md) what it may not borrow.

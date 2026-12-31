@@ -10,7 +10,7 @@ The last pages of "nested" are 40 flexboxes deep. An engine that does not keep r
 they show what is caught. "blocks" is given the right "display", or that word alone would fail every page.
 Source of truth: live Chromium, scripts off, on every check.
 """
-import argparse, collections, os, random, re, sys
+import argparse, collections, random, re, sys
 
 import blocks, flow
 from blocks import BROWSERS, CASES, DEFAULT, DONE, ERROR, FITS, LENGTHS, PADS, ROOT, SPACES, add, changed, file_of, ink, table

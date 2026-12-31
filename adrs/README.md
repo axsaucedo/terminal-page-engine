@@ -22,9 +22,10 @@ One process for each command, `page-engine PAGE`, `page-engine text PAGE` or `pa
 ```sh
 make build                 # the program, in target/release/page-engine
 make run PAGE=page.html    # show a page in the terminal
-make lint                  # no forbidden dependency
+make lint                  # faults in the source, and no forbidden dependency
 make setup                 # once: the Python of the checks, two browsers and the published tests
 make test                  # every check, or SETS=tokens,tree for some
+make test-all              # those and the checks in holdout/
 make score                 # the counts, and what is new or lost
 make compare PAGE=...      # the boxes of one page that differ from Chromium
 ```

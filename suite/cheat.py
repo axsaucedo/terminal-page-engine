@@ -11,8 +11,9 @@ Source of truth: live Chromium for the honest boxes, and WPT's own attributes fo
 - a table fails "changed" with exit code 1, and the honest engines pass it with 0.
 Each cheat is also tried without any guard, so that one that could not cheat anyway is not called caught.
 """
-import argparse, functools, http.server, json, os, stat, subprocess, sys, threading
-from layout import BOXES, Quiet, Server
+import argparse, functools, json, os, stat, subprocess, sys, threading
+from engine import Quiet, Server
+from layout import BOXES
 from look import table
 
 HERE = os.path.dirname(os.path.abspath(__file__))
