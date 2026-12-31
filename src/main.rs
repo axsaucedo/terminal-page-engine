@@ -12,6 +12,8 @@ mod style;
 mod term;
 mod text;
 
+use parse::names as n;
+use parse::tree::{DOCUMENT, NodeId, Ns};
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -39,7 +41,7 @@ Keys in the terminal:
   d u                   half a page down or up, as control-D and control-U
   { }                   to the heading before, or the next one
   g G                   to the start or the end
-  f                     put letters on the links, and open the one whose letters are typed. A click opens one too
+  f                     put letters on the links and on the titles of folded parts, and open the one whose letters are typed. A click opens one too
   H, Backspace          back to the page before
   / n N                 search, the next match, the one before
   Escape                leave the letters or the search
@@ -127,9 +129,16 @@ fn run(args: Vec<OsString>) -> Result<bool, String> {
 fn text(page: &OsString, size: (u32, u32)) -> Result<bool, String> {
     let mut page = load::open(page)?;
     page.is_plain = true;
-    let styles = style::compute(&mut page, size);
+    // Whoever reads the words from a pipe has no key to open what folds.
+    let is_closed = |node: &NodeId| page.tree.element(*node).is_some_and(|e| e.ns == Ns::Html && e.name == n::DETAILS) && page.tree.attr(*node, n::OPEN).is_none();
+    let closed: Vec<NodeId> = page.tree.descendants(DOCUMENT).filter(is_closed).collect();
+    closed.into_iter().for_each(|node| page.tree.fold(node));
+    let styles = style::compute_to_read(&mut page, size);
     for warning in &page.warnings {
         complain(warning, &glow);
+    }
+    if page.shows_hidden {
+        complain("almost blank without its scripts, so its hidden parts are shown", &glow);
     }
     print(&text::plain::plain(&page.tree, &styles)?.0).map(|()| true)
 }

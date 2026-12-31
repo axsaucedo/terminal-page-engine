@@ -10,7 +10,7 @@ pub mod syntax;
 pub mod values;
 
 pub use crate::text::font;
-pub use cascade::{Styles, compute};
+pub use cascade::{Styles, compute, compute_to_read};
 pub use conditions::Screen;
 pub use selectors::Pseudo;
 

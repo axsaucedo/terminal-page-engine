@@ -194,10 +194,10 @@ const ALIASES: &[(&str, &str)] = &[
     ("-webkit-max-logical-height", "max-block-size"),
 ];
 
-const WITH_WEBKIT: &str = "align-content align-items align-self appearance background-clip background-origin background-size
+const WITH_WEBKIT: &str = "animation animation-name align-content align-items align-self appearance background-clip background-origin background-size
     border-bottom-left-radius border-bottom-right-radius border-top-left-radius border-top-right-radius border-radius box-decoration-break box-shadow box-sizing
     clip-path column-count column-gap column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap
-    font-feature-settings justify-content mask-image opacity order perspective perspective-origin text-orientation transform
+    font-feature-settings justify-content mask mask-composite mask-image opacity order perspective perspective-origin text-orientation transform
     transform-origin transform-style writing-mode";
 
 const SHORTHANDS: &[&str] = &[
@@ -245,6 +245,8 @@ const SHORTHANDS: &[&str] = &[
     "container",
     "background",
     "background-position",
+    "mask",
+    "animation",
     "white-space",
     "text-wrap",
     "font",
@@ -526,6 +528,8 @@ pub fn parts(names: &Names, short: &str) -> Vec<Target> {
         "container" => list(&["container-type"]),
         "background-position" => list(&["background-position-x", "background-position-y"]),
         "background" => list(&BACKGROUND),
+        "mask" => list(&["mask-image", "mask-composite"]),
+        "animation" => list(&["animation-name"]),
         "white-space" => list(&["white-space-collapse", "text-wrap-mode"]),
         "text-wrap" => list(&["text-wrap-mode", "text-wrap-style"]),
         "font-variant" => list(&[
@@ -753,6 +757,20 @@ pub fn expand(names: &Names, short: &str, tokens: &[Token], x: &Context) -> Opti
                 .then(|| targets.into_iter().zip([Some(with_commas(across)), Some(with_commas(down))]).collect())
         }
         "background" => background(targets, tokens, x),
+        // Its size and its place are not known here, so only the pictures count, and how they are put together.
+        "mask" => {
+            let (mut images, mut ways) = (Vec::new(), Vec::new());
+            let mut c = Cursor::new(tokens);
+            while let Some(part) = c.part() {
+                let words = components(part.tokens);
+                let pick = |target: &Target, usual| words.iter().find(|word| is_valid(target, word, x)).map_or(ident(usual), |word| word.to_vec());
+                images.push(pick(&targets[0], "none"));
+                ways.push(pick(&targets[1], "add"));
+            }
+            (!images.is_empty()).then(|| targets.into_iter().zip([Some(with_commas(images)), Some(with_commas(ways))]).collect())
+        }
+        // Nothing moves here, so only the names count, and whether it goes on for ever.
+        "animation" => Some(vec![(targets.into_iter().next()?, Some(tokens.to_vec()))]),
         "white-space" => {
             let whole = [
                 ("normal", "collapse", "wrap"),

@@ -1,5 +1,6 @@
 //! The words of a page as innerText gives them: what is shown, in the order of the source.
 
+use super::instead;
 use crate::layout::inline::Content;
 use crate::layout::tree::{self, Kind, is_inline_level, summary_of_closed};
 use crate::parse::names as n;
@@ -25,7 +26,7 @@ pub fn plain(tree: &Tree, styles: &Styles) -> Result<(String, Vec<(NodeId, usize
             }
         }
     }
-    let mut plain = Plain { tree, styles, texts, out: String::new(), breaks: 0, places: Vec::new() };
+    let mut plain = Plain { tree, styles, texts, out: String::new(), breaks: 0, has_gap: false, places: Vec::new() };
     plain.children(DOCUMENT);
     if !plain.out.is_empty() && !plain.out.ends_with('\n') {
         plain.out.push('\n');
@@ -41,6 +42,8 @@ struct Plain<'a> {
     out: String,
     /// So many line breaks come before the next word. At the start and at the end there are none.
     breaks: usize,
+    /// The last words stood in for something, and a space comes before the next ones in their line.
+    has_gap: bool,
     places: Vec<(NodeId, usize, usize)>,
 }
 
@@ -53,12 +56,31 @@ impl Plain<'_> {
         if !self.out.is_empty() {
             self.out.extend(std::iter::repeat_n('\n', breaks));
         }
+        if std::mem::take(&mut self.has_gap) && breaks == 0 && !text.starts_with(char::is_whitespace) {
+            self.out.push(' ');
+        }
         self.out.push_str(text);
+    }
+
+    /// Words that no text of the page is, apart from those beside them.
+    fn apart(&mut self, words: &str) {
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words: String = words.chars().filter(|c| !c.is_control()).collect();
+        if words.is_empty() {
+            return;
+        }
+        self.has_gap |= self.breaks == 0 && !self.out.is_empty() && !self.out.ends_with(char::is_whitespace);
+        self.push(&words);
+        self.has_gap = true;
     }
 
     fn children(&mut self, parent: NodeId) {
         let is_seen = self.styles.get(parent).is_some_and(|style| style.text.visibility == Visibility::Visible);
         let closed = summary_of_closed(self.tree, parent);
+        if closed == Some(None) && is_seen {
+            // As in the picture, one without a title has one that says so.
+            self.push("Details");
+        }
         for node in self.tree.children(parent) {
             if closed.is_some_and(|summary| summary != Some(node)) {
                 continue;
@@ -71,7 +93,21 @@ impl Plain<'_> {
             };
             let Some(style) = self.styles.get(node) else { continue };
             let is_hidden = style.layout.display == Display::None || style.extra.content_visibility.has("hidden");
-            if is_hidden || element.ns == Ns::Svg || element.name == n::SELECT {
+            if is_hidden {
+                continue;
+            }
+            // Nothing is drawn here, so a picture gives its words too.
+            let alt = (element.ns == Ns::Html && element.name == n::IMG).then(|| self.tree.attr(node, n::ALT).unwrap_or("").to_string());
+            let words = alt.or_else(|| instead::field(self.tree, node).map(|(words, _)| words)).or_else(|| instead::choice(self.tree, node)).or_else(|| {
+                let is_box = matches!(element.name, n::CANVAS | n::OBJECT) && instead::holds_words(self.tree, node);
+                instead::words(self.tree, node).filter(|_| !is_box)
+            });
+            if let Some(words) = words.filter(|_| style.text.visibility == Visibility::Visible) {
+                let start = self.out.len();
+                self.apart(&words);
+                self.places.push((node, start, self.out.len()));
+            }
+            if element.ns == Ns::Svg || matches!(element.name, n::SELECT | n::TEXTAREA | n::VIDEO | n::AUDIO | n::IFRAME) {
                 continue;
             }
             if element.name == n::BR {

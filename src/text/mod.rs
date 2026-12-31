@@ -4,5 +4,6 @@ pub mod bidi;
 mod break_table;
 pub mod breaks;
 pub mod font;
+pub mod instead;
 pub mod plain;
 pub mod shape;

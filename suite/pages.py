@@ -5,7 +5,7 @@
 pages   "NAME boxes": 95% of the boxes outside text are within 2 pixels, each against its neighbours. "NAME lines": 98% of the text blocks have
         the same number of lines. Our reports need 100% of both. These are the numbers of ADR-003.
 style   "NAME PROPERTY": every computed value is right that differs from Chromium's with the page's own styles removed.
-text    "NAME": the command "text" prints Chromium's innerText without select and svg, line by line, with runs of spaces made one.
+text    "NAME": the command "text" prints Chromium's innerText with the words that text adds by our rule (opening.py), line by line, with runs of spaces made one.
 boxes   "NAME order", "NAME null", "NAME place": the command "boxes PAGE '*'" lists the same elements, the same of them without a box, and
         the boxes as "pages" wants them.
 
@@ -20,6 +20,7 @@ ENGINE is chromium, firefox or our program. It is asked:
 import argparse, asyncio, collections, difflib, json, os, re
 
 from engine import BROWSERS, DATA, DEFAULT, Program, in_browser, serve
+from opening import WORDS
 
 SIZE = 1000, 800
 TIMEOUT = 60
@@ -43,13 +44,10 @@ READ = """([props, old]) => {
       lines: tops.size, words: words.length > 0};
   });
   const style = styles();
-  // An emptied svg or select keeps its place in the lines around it.
-  for (const e of document.querySelectorAll('svg, select')) e.replaceChildren();
-  const text = document.body ? document.body.innerText : '';
   for (const s of document.styleSheets) s.disabled = true;
   // A changed attribute on a link or a style element would load its sheet again.
   for (const e of all) if (!/^(link|style|input|button)$/.test(e.localName)) for (const a of ['style', ...old]) e.removeAttribute(a);
-  return {boxes, style, text, bare: styles()};
+  return {boxes, style, bare: styles()};
 }"""
 
 
@@ -69,7 +67,10 @@ async def look(browser, folder, pages, styles=("",)):
             await tab.wait_for_timeout(300)
             if await tab.evaluate("document.fonts.status") == "loaded":
                 break
-        return await tab.evaluate(READ, [STYLE, OLD])
+        seen = await tab.evaluate(READ, [STYLE, OLD])
+        # The words that text adds are put into the page, so that happens to a fresh one.
+        await tab.reload()
+        return {**seen, "text": await tab.evaluate(f"() => document.body ? ({WORDS})() : ''")}
     return (await in_browser(browser, [(p, c) for p in pages for c in styles], visit, size=SIZE, scripts=False))[0]
 
 

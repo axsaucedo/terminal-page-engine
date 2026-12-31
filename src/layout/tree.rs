@@ -4,6 +4,7 @@ use super::controls;
 use super::geometry::{Axes, Flow, Sides};
 use super::counters::{Counters, is_list_item, written};
 use super::inline::{Content, language_of};
+use crate::text::instead;
 use crate::parse::names as n;
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns, Tree};
 use crate::pictures::{Natural, natural_of_svg};
@@ -856,6 +857,7 @@ fn natural_size(styles: &Styles, tree: &Tree, node: NodeId) -> Option<Natural> {
     let picture = named.flatten();
     let is_page = |name| tree.attr(node, name).is_some_and(|address| !address.trim().is_empty()) && named.is_none();
     match element.name {
+        n::CANVAS | n::OBJECT if picture.is_none() && instead::holds_words(tree, node) => None,
         n::CANVAS => Some(Natural::new(number(n::WIDTH).unwrap_or(300) as f32, number(n::HEIGHT).unwrap_or(150) as f32)),
         n::VIDEO => Some(picture.unwrap_or(flat(300.0, 150.0))),
         n::AUDIO => Some(flat(300.0, 54.0)),

@@ -332,6 +332,9 @@ body { font: 16px/1.5 Helvetica, sans-serif; margin: 24px } .far { font-family: 
 <script>document.body.textContent = "scripts ran"</script>""" + FILLER + """<h2 id=part>The part</h2><p>Here is the second waterfall.</p>
 <form><input value=x></form>""" + FILLER.replace("Paragraph", "Section") + "<footer>The end</footer>"
 TWO = "<!doctype html><title>Page two</title><body style='font: 18px/1.4 Georgia, serif'><h1>Second page</h1><p><a href='one.html'>Back by a link</a></p>" + FILLER + "<h2 id=deep>Deep</h2>" + FILLER
+FOLDED = "<!doctype html><title>Folded</title><h1>Folded</h1><details><summary>The title</summary><p>secret words<details><summary>Inner</summary>deeper words</details></details><p><a href=two.html>A link</a></p>"
+UNTITLED = "<!doctype html><title>Untitled</title><h1>Untitled</h1><details><p>secret words</details><p>after</p>"
+FRAMED = "<!doctype html><title>Framed</title><p>A page</p><iframe src=gone.html></iframe>"
 MANY = "<!doctype html><title>Many</title>" + " ".join(f"<a href='two.html#{n}'>link{n}</a> and" for n in range(60))
 HOSTILE = "<!doctype html><meta charset=utf-8><title>bad \x1b]2;owned\x07 \x1b[2J\x1b[31m &#x202e;title&#10;two " + "wide 字 " * 60 + "</title><p>Text \x1b[2J\x1b]2;owned\x07 here</p><a href='gone\x1b[2J.html'>gone</a><p>" + FILLER
 
@@ -685,7 +688,7 @@ class Checks:
         t.press("w")
         self.says("a key that does nothing says so", t, "w", "?")
         t.press("?")
-        self.says("? names the keys", t, "j k", "q")
+        self.says("? names the keys", t, "j k", "links and folds", "q")
         t.press(":nothing\r")
         self.says("so does a command that is not there", t, "nothing")
         for name, key in (":q", ":q\r"), ("ZZ", "ZZ"):
@@ -705,6 +708,49 @@ class Checks:
         t.press("{")
         check(PLAIN, "{ goes to the one before", t.until(lambda: heading() == "First page"), heading())
         self.quit("headings", t)
+
+    def step_folded(self):
+        for pictures in True, False:
+            how = "in the picture" if pictures else "in words"
+            t = self.start("folded.html", pictures=pictures)
+            told = lambda: [t.said.get(c[1], [""] * 8)[c[2]] for y in range(1, ROWS) if (c := t.cells.get((y, 1))) and c[0] == PLACE]
+            shown = lambda: "\n".join(told() if pictures else t.rows())
+            t.until(lambda: len(shown()) > 10, 20)
+            check(RULE, f"a folded part is closed at first, {how}", "The title" in shown() and "secret" not in shown(), shown()[:200])
+            t.press("f")
+            t.until(lambda: len(labels(t)) == 2, 20)
+            check(RULE, f"its title gets a letter as a link does, {how}", len(labels(t)) == 2, labels(t))
+            t.press("a")
+            check(RULE, f"the letter opens it, {how}", t.until(lambda: "secret" in shown() and "deeper" not in shown(), 20), shown()[:200])
+            t.press("f")
+            t.until(lambda: len(labels(t)) == 3, 20)
+            t.press("b")
+            check(RULE, f"a part in a part opens too, {how}", t.until(lambda: "deeper" in shown(), 20), shown()[:200])
+            t.press("fa")
+            check(RULE, f"the same letter closes it, {how}", t.until(lambda: "secret" not in shown() and "The title" in shown(), 20), shown()[:200])
+            self.quit(f"folded parts {how}", t)
+            t = self.start("untitled.html", pictures=pictures)
+            check(RULE, f"a part without a title says that it is there, {how}", t.until(lambda: "Details" in shown() and "secret" not in shown(), 20), shown()[:200])
+            t.press("f")
+            check(RULE, f"it gets a letter too, {how}", t.until(lambda: len(labels(t)) == 1, 20), labels(t))
+            t.press("a")
+            check(RULE, f"the letter opens it, without a title {how}", t.until(lambda: "secret" in shown(), 20), shown()[:200])
+            t.press("fa")
+            check(RULE, f"and closes it again, without a title {how}", t.until(lambda: "secret" not in shown(), 20), shown()[:200])
+            self.quit(f"a part without a title {how}", t)
+        # Each child once looked through all the others for a title, which grows with the square of their number.
+        (self.folder / "long.html").write_text("<!doctype html><title>Long</title><details open>" + "<p>w" * 40000 + "</details>")
+        # Started without the picture of our painter, which would take longer than what is asked here.
+        t = Terminal(self.folder, [self.engine, "long.html"], pictures=False)
+        check(RULE, "a long part without a title opens soon", t.until(lambda: "words only" in t.status(), 10), t.status())
+        self.quit("a long part", t)
+        said = self.pages.program.run("text", str(self.folder / "folded.html")) or ""
+        check(RULE, "text prints what folds", "secret" in said and "deeper" in said, said)
+
+    def step_skipped(self):
+        t = self.start("framed.html")
+        self.says("a page in the page is named as skipped", t, "frame")
+        self.quit("a page in the page", t)
 
     def step_no_pictures(self):
         t = self.start(pictures=False)
@@ -755,7 +801,7 @@ def main():
     site = f"http://127.0.0.1:{server.server_address[1]}"
     with tempfile.TemporaryDirectory(dir=HERE / "tmp") as folder:
         folder = pathlib.Path(folder).resolve()
-        for name, text in ("one.html", ONE.replace("WEB", site)), ("two.html", TWO), ("many.html", MANY), ("hostile.html", HOSTILE):
+        for name, text in ("one.html", ONE.replace("WEB", site)), ("two.html", TWO), ("many.html", MANY), ("folded.html", FOLDED), ("untitled.html", UNTITLED), ("framed.html", FRAMED), ("hostile.html", HOSTILE):
             (folder / name).write_text(text)
         Image.linear_gradient("L").convert("RGB").save(folder / "picture.png")
         os.mkfifo(folder / "pipe.html")

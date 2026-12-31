@@ -16,7 +16,7 @@ use crate::layout::{is_vertical, scrolls};
 use crate::parse::names as n;
 use crate::parse::tree::Tree;
 use crate::style::Styles;
-use crate::style::properties::{Auto, BackgroundBox, BlendMode, BorderCollapse, ClipMargin, Computed, Display, Float, Image, Isolation, Overflow, Position, Px, Repeat, TransformStyle, Visibility};
+use crate::style::properties::{Auto, BackgroundBox, BlendMode, BorderCollapse, ClipMargin, Computed, Display, Float, Image, Isolation, MaskComposite, Overflow, Paint, Position, Px, Repeat, TransformStyle, Visibility};
 use crate::style::values::{Color, Ink, Length};
 use brush::{Brush, Map, mask_of, mixed};
 use image::Picture;
@@ -371,20 +371,42 @@ impl<'a> Scene<'a> {
         Map::NONE.over(matrix).rect(flat.grown([more; 4]))
     }
 
+    /// Whether the mask of a box can be cut. None if it has no mask.
+    fn mask(&self, p: &Paint) -> Option<bool> {
+        let is_there = |image: &Image| match image {
+            Image::Gradient(_) => true,
+            // A drawing in SVG has a size, but nothing of it is painted.
+            Image::Url(url) => self.picture(url, (1.0, 1.0), (1.0, 1.0)).is_some(),
+            _ => false,
+        };
+        let has_mask = p.mask_image.iter().any(|image| *image != Image::None);
+        // What several of them leave of each other needs the size and the place of each, and those are not known.
+        let is_plain = p.mask_image.len() < 2 || p.mask_composite.iter().all(|way| *way == MaskComposite::Add);
+        has_mask.then(|| is_plain && p.mask_image.iter().any(is_there))
+    }
+
+    /// Whether anything stands in this box that somebody could miss.
+    fn holds_something(&self, id: BoxId) -> bool {
+        let own = &self.boxes.boxes[id];
+        matches!(own.kind, Kind::Text(_) | Kind::Generated(_) | Kind::Replaced(_)) || own.children.iter().any(|child| self.holds_something(*child))
+    }
+
     /// All of a layer, in the order that CSS 2 gives in its appendix E.
     fn emit(&mut self, layer: usize, layers: &[Layer], of: &[usize], cuts: &[(usize, usize)]) {
         let own = &layers[layer];
         let Some(first) = own.pieces.iter().copied().find(|piece| self.pieces[*piece].id == own.id) else { return };
         let style = self.style(first);
         let p = &style.paint;
-        if p.opacity == 0.0 {
+        // A mask that cannot be cut is left out, and a box that only it gives a shape goes with it, so that nothing covers the page.
+        let is_masked = self.mask(p);
+        if p.opacity == 0.0 || is_masked == Some(false) && !self.holds_something(own.id) {
             return;
         }
         let is_apart = p.opacity < 1.0
             || p.filter.is_some()
             || p.clip_path.is_some()
             || p.mix_blend_mode != BlendMode::Normal
-            || p.mask_image.iter().any(|image| *image != Image::None)
+            || is_masked == Some(true)
             || p.isolation == Isolation::Isolate && self.has_blend(layer, layers);
         let start = self.ops.len();
         if is_apart {
@@ -659,7 +681,7 @@ impl<'a> Scene<'a> {
             clip.masks.push(Rc::new(mask));
         }
         let mut alpha = None;
-        if p.mask_image.iter().any(|image| *image != Image::None) {
+        if self.mask(p) == Some(true) {
             let mut mask = Canvas::new(top.area, [0; 4]);
             let whole = Clip { area: top.area, masks: Vec::new() };
             let mut brush = Brush { canvas: &mut mask, clip: &whole, map };

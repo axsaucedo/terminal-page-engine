@@ -109,6 +109,7 @@ keywords! {
         Exclusion "exclusion", Hue "hue", Saturation "saturation", Color "color", Luminosity "luminosity", PlusLighter "plus-lighter",
     }
     Isolation { Auto "auto", Isolate "isolate", }
+    MaskComposite { Add "add" = "source-over", Subtract "subtract" = "source-out", Intersect "intersect" = "source-in", Exclude "exclude" = "xor", }
     TransformStyle { Flat "flat", Preserve3d "preserve-3d", }
     DecorationStyle { Solid "solid", Double "double", Dotted "dotted", Dashed "dashed", Wavy "wavy", }
     FontCaps {
@@ -349,6 +350,7 @@ properties! {
         BackdropFilter backdrop_filter: Option<Rc<str>> = None, "backdrop-filter", filters;
         ClipPath clip_path: Option<Rc<str>> = None, "clip-path", |c, x| functions(c, x, "url inset circle ellipse polygon path rect xywh shape border-box padding-box content-box margin-box fill-box stroke-box view-box");
         MaskImage mask_image: Vec<Image> = vec![Image::None], "mask-image", |c, x| c.list(|c| image_or_none(c, x));
+        MaskComposite mask_composite: Vec<MaskComposite> = vec![MaskComposite::Add], "mask-composite", |c, x| c.list(|c| MaskComposite::read(c, x));
         Clip clip: Auto<[Auto<Px>; 4]> = Auto::Auto, "clip", clip;
         MixBlendMode mix_blend_mode: BlendMode = BlendMode::Normal, "mix-blend-mode", BlendMode::read;
         Isolation isolation: Isolation = Isolation::Auto, "isolation", Isolation::read;
@@ -386,6 +388,7 @@ properties! {
         LineClamp line_clamp: Option<i32> = None, "-webkit-line-clamp", |c, x| if c.keyword("none") { Some(None) } else { x.integer(c).filter(|count| *count > 0).map(Some) };
     }
     own Extra extra {
+        AnimationName animation_name: Words = Words::of("none"), "animation-name", |c, _| Some(animation_names(c));
         TextDecorationLine text_decoration_line: Words = Words::of("none"), "text-decoration-line", |c, _| decoration_line(c);
         TextDecorationStyle text_decoration_style: DecorationStyle = DecorationStyle::Solid, "text-decoration-style", DecorationStyle::read;
         TextDecorationColor text_decoration_color: Ink = Ink::Current, "text-decoration-color", |c, x| x.ink(c);
@@ -1745,6 +1748,17 @@ fn functions(c: C, x: &Context, names: &str) -> Option<Option<Rc<str>>> {
     let mut text = String::new();
     computed_text(c, x, true, &mut text);
     Some(Some(text.into()))
+}
+
+/// Every word that may name an animation. The other words of the short form are among them, "infinite" for one.
+fn animation_names(c: C) -> Words {
+    let mut names: Vec<&str> = Vec::new();
+    while let Some(token) = c.next() {
+        if let Token::Ident(name) | Token::Text(name) = token {
+            names.push(name);
+        }
+    }
+    Words::of(&names.join(" "))
 }
 
 fn will_change(c: C) -> Option<Words> {

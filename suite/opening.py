@@ -11,7 +11,33 @@ from engine import DATA, DEFAULT, HERE, Server
 
 CHROMIUM, CURL, RULE = "Chromium run live", "curl run live", "our own rule"
 # What a person sees, as ADR-003 defines the command text. text.py judges the spaces and the lines.
-WORDS = "() => { for (const e of document.querySelectorAll('svg, select')) e.replaceChildren(); return document.body.innerText; }"
+# What text adds by the rule in adrs/engine.md is put into Chromium's page first: folded parts are open, and pictures, fields,
+# drawings and films give their words. The rest is Chromium's innerText.
+WORDS = """() => {
+  const name = e => e.getAttribute('aria-label') || e.getAttribute('title') || '';
+  // The element stays, because the spaces around it hang on it. The marks become a space where words stand on that side in the same line.
+  const put = (e, words) => { if (words.trim()) e.before(`\\uE000${words.replace(/\\s+/g, ' ').trim()}\\uE001`); };
+  for (const e of document.querySelectorAll('details')) e.open = true;
+  for (const e of document.querySelectorAll('svg')) {
+    if (e.parentElement?.closest('svg') || getComputedStyle(e).display === 'none') continue;
+    const texts = [...e.querySelectorAll('text, foreignObject')].filter(t => !t.parentElement.closest('text, foreignObject')).map(t => t.textContent.trim()).filter(Boolean).join(' ');
+    const title = [...e.children].find(c => c.localName === 'title');
+    put(e, texts || (e.getAttribute('aria-hidden') === 'true' ? '' : name(e) || (title ? title.textContent : '')));
+    e.replaceChildren();
+  }
+  for (const e of document.querySelectorAll('img, input, textarea, video, audio, iframe, embed')) {
+    if (getComputedStyle(e).display === 'none' || e.type === 'image') continue;
+    const is_field = e.matches('textarea') || e.matches('input') && !/^(hidden|checkbox|radio|range|color|file|submit|reset|button)$/.test(e.type);
+    put(e, e.matches('img') ? e.alt : is_field ? (e.type === 'password' ? '' : e.value) || e.placeholder : e.matches('input') ? (/^(submit|reset|button)$/.test(e.type) ? e.getAttribute('value') ?? {submit: 'Submit', reset: 'Reset'}[e.type] ?? '' : '') : e.matches('video') ? name(e) || 'video'
+      : e.matches('audio') ? (e.controls ? name(e) || 'audio' : '') : name(e));
+  }
+  for (const e of document.querySelectorAll('select')) {
+    if (getComputedStyle(e).display !== 'none') put(e, (e.multiple || e.size > 1 ? [...e.options] : [...e.selectedOptions]).map(o => o.textContent).join(' '));
+    e.replaceChildren();
+  }
+  return document.body.innerText.replace(/\\uE001\\uE000/g, ' ').replace(/(^|\\s)\\uE000/g, '$1').replace(/\\uE000/g, ' ')
+    .replace(/\\uE001(?=\\s|$)/g, '').replace(/\\uE001/g, ' ');
+}"""
 WRONG, COUNT = [], collections.Counter()
 
 

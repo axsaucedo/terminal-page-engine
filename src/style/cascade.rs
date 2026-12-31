@@ -6,18 +6,18 @@ use super::font::{Fonts, Load, Source, WebFont};
 use super::hints;
 use super::properties::{
     Border, BoxOrient, Computed, Content, Display, Family, Float, Font, LONGHANDS, Line, LineHeight, Overflow,
-    Position, Prop, Px, TextAlign, TextWrapMode, WhiteSpaceCollapse, WritingMode, font_size, word_size,
+    Position, Prop, Px, TextAlign, TextWrapMode, Visibility, WhiteSpaceCollapse, Words, WritingMode, font_size, word_size,
 };
 use super::selectors::{Facts, Key, Namespaces, Parser, Pseudo, Selector};
 use super::syntax::{Cursor, Item, Range, Sheet, Token};
 use super::values::{Color, Context, Length};
 use crate::load::{self, Page};
-use crate::parse::names as n;
+use crate::parse::names::{self as n, Name};
 use crate::parse::tree::{DOCUMENT, Data, NodeId, Ns};
 use crate::parse::url::{self, Url};
 use crate::pictures::{self, Pictures};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The styles of a page. An element that is not in the page has none.
@@ -141,6 +141,8 @@ struct Rules<'a> {
     blocks: Vec<Rc<Vec<Declaration>>>,
     layers: Vec<Layer>,
     registered: HashMap<Rc<str>, Registered>,
+    /// By the name of an animation: whether something clear as glass can be seen at its end, and whether it can at any time.
+    shows: HashMap<Rc<str>, (bool, bool)>,
     warnings: Vec<String>,
     /// The colour of the text of the body, once it is known.
     body_color: Cell<Option<Color>>,
@@ -157,6 +159,81 @@ struct Place<'a> {
 }
 
 const DEFAULT: &str = include_str!("default.css");
+
+/// The style for somebody who reads. A page that is almost blank without its scripts shows what it hides.
+pub fn compute_to_read(page: &mut Page, size: (u32, u32)) -> Styles {
+    let styles = compute(page, size);
+    if page.shows_hidden || !is_almost_blank(page, &styles) {
+        return styles;
+    }
+    page.shows_hidden = true;
+    let is_unseen = |node: NodeId| styles.get(node).is_some_and(|style| style.text.visibility != Visibility::Visible);
+    let lies_over = |node: &NodeId| {
+        let Some(style) = styles.get(*node) else { return false };
+        let is_clear = style.paint.opacity == 0.0;
+        match style.layout.position {
+            Position::Fixed => is_clear || style.layout.is_hidden || is_unseen(*node),
+            Position::Absolute => is_clear || style.layout.own_display == Display::None || is_unseen(*node) && !page.tree[*node].parent.is_some_and(is_unseen),
+            _ => false,
+        }
+    };
+    page.stays_hidden = page.tree.descendants(DOCUMENT).filter(lies_over).collect();
+    let count = page.warnings.len();
+    let mut styles = compute(page, size);
+    if !page.stays_hidden.is_empty() && is_almost_blank(page, &styles) {
+        page.lays_down = true;
+        styles = compute(page, size);
+    }
+    // Its style sheets were read twice, and what went wrong with them is said once.
+    page.warnings.truncate(count);
+    styles
+}
+
+/// Whether less than a tenth of the words can be seen, and a script is there that may show the others.
+fn is_almost_blank(page: &Page, styles: &Styles) -> bool {
+    let tree = &page.tree;
+    let is_one_of = |node: NodeId, names: &[Name]| tree.element(node).is_some_and(|e| e.ns == Ns::Html && names.contains(&e.name));
+    if !tree.descendants(DOCUMENT).any(|node| is_one_of(node, &[n::SCRIPT])) {
+        return false;
+    }
+    let (mut shown, mut hidden) = (0, 0);
+    let mut clear = HashSet::new();
+    for node in tree.descendants(DOCUMENT) {
+        let is_in_clear = tree[node].parent.is_some_and(|parent| clear.contains(&parent));
+        if is_in_clear || styles.get(node).is_some_and(|style| style.paint.opacity == 0.0) {
+            clear.insert(node);
+        }
+        let (Data::Text(text), Some(parent)) = (&tree[node].data, tree[node].parent) else { continue };
+        // Nobody misses the text of these.
+        if is_one_of(parent, &[n::SCRIPT, n::STYLE, n::TITLE, n::TEMPLATE, n::NOSCRIPT, n::OPTION, n::TEXTAREA]) {
+            continue;
+        }
+        let is_shown = styles.get(parent).is_some_and(|style| !clear.contains(&parent) && !style.layout.is_hidden && style.text.visibility == Visibility::Visible);
+        *(if is_shown { &mut shown } else { &mut hidden }) += text.split_whitespace().count();
+    }
+    hidden >= 100 && shown * 9 < hidden
+}
+
+/// Whether a style sheet hides something with this.
+fn hides(declaration: &Declaration) -> bool {
+    let Value::Tokens(tokens) = &declaration.value else { return false };
+    let is_word = |words: &[&str]| matches!(&**tokens, [Token::Ident(word)] if words.iter().any(|known| word.eq_ignore_ascii_case(known)));
+    match declaration.target {
+        Target::Prop(Prop::Display) => is_word(&["none"]),
+        Target::Prop(Prop::Visibility) => is_word(&["hidden", "collapse"]),
+        _ => is_clear(declaration),
+    }
+}
+
+/// Whether it makes something clear as glass.
+fn is_clear(declaration: &Declaration) -> bool {
+    let is_zero = |token: &Token| match token {
+        Token::Number(number) => number.value == 0.0,
+        Token::Percent(value) => *value == 0.0,
+        _ => false,
+    };
+    declaration.target == Target::Prop(Prop::Opacity) && matches!(&declaration.value, Value::Tokens(tokens) if matches!(&**tokens, [token] if is_zero(token)))
+}
 
 /// The style of every element of a page, for a window of this size.
 pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
@@ -175,6 +252,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             blocks: Vec::new(),
             layers: vec![Layer { name: "".into(), children: Vec::new(), rank: 0 }],
             registered: HashMap::new(),
+            shows: HashMap::new(),
             warnings: Vec::new(),
             body_color: Cell::new(None),
         };
@@ -416,7 +494,11 @@ impl<'a> Rules<'a> {
 
     fn declaration(&self, place: &Place, name: &str, value: Range, important: bool, out: &mut Vec<Declaration>) {
         let tokens = declarations::with_whole_urls(&place.sheet.tokens[value], place.base);
+        let count = out.len();
         declarations::read(&self.names, name, tokens, important, self.facts.quirks, &mut self.context(), out);
+        if self.page.shows_hidden && place.origin == Origin::Author && out[count..].iter().any(hides) {
+            out.truncate(count);
+        }
     }
 
     fn at_rule(
@@ -467,6 +549,23 @@ impl<'a> Rules<'a> {
                     _ => None,
                 });
                 self.fonts.web.extend(web_font(&descriptors.collect::<Vec<_>>()));
+            }
+            "keyframes" | "-webkit-keyframes" => {
+                let (Some(Token::Ident(name) | Token::Text(name)), mut shows) = (tokens.first(), (false, false)) else { return };
+                for item in sheet.items(block, false) {
+                    let Item::Rule { prelude, block } = item else { continue };
+                    let is_end = |token: &Token| matches!(token, Token::Percent(100.0)) || matches!(token, Token::Ident(word) if word.eq_ignore_ascii_case("to"));
+                    let is_end = sheet.tokens[prelude].iter().any(is_end);
+                    let mut found = Vec::new();
+                    for item in sheet.items(block, false) {
+                        if let Item::Declaration { name, value, .. } = item {
+                            self.declaration(place, &name, value, false, &mut found);
+                        }
+                    }
+                    let is_seen = found.iter().any(|declaration| declaration.target == Target::Prop(Prop::Opacity) && !is_clear(declaration));
+                    shows = (shows.0 || is_end && is_seen, shows.1 || is_seen);
+                }
+                self.shows.insert(name.clone(), shows);
             }
             "property" if selectors.is_none() => {
                 if let [Token::Ident(name)] = tokens
@@ -1026,6 +1125,13 @@ impl Rules<'_> {
         Rc::new(out)
     }
 
+    /// An animation whose frames are not there is taken for one that shows something, because a script may bring them.
+    fn is_faded_in(&self, names: &Words) -> bool {
+        let known: Vec<_> = names.0.split(' ').filter_map(|name| self.shows.get(name)).collect();
+        let is_shown = |(at_end, ever): &&(bool, bool)| *at_end || *ever && names.has("infinite");
+        if known.is_empty() { !names.has("none") && *names.0 != *"" } else { known.iter().any(is_shown) }
+    }
+
     /// What hangs on several properties at once, or on the parent.
     fn finish(&self, style: &mut Computed, parent: &Computed, is_root: bool, node: NodeId, pseudo: Option<Pseudo>) {
         let first = &self.first;
@@ -1035,6 +1141,10 @@ impl Rules<'_> {
             || parent.layout.is_hidden
             || style.text.writing_mode != outer_mode(parent)
         {
+            let stays_hidden = pseudo.is_none() && self.page.stays_hidden.contains(&node);
+            if stays_hidden && self.page.lays_down {
+                Rc::make_mut(&mut style.layout).position = Position::Static;
+            }
             let is_away = matches!(style.layout.position, Position::Absolute | Position::Fixed);
             let own = style.layout.display;
             let layout = Rc::make_mut(&mut style.layout);
@@ -1044,6 +1154,9 @@ impl Rules<'_> {
             }
             if own == Display::Contents && pseudo.is_none() && (is_root || is_without_box(self.facts, node)) {
                 layout.display = if is_root { Display::Block } else { Display::None };
+            }
+            if stays_hidden && !self.page.lays_down {
+                layout.display = Display::None;
             }
             let is_legend = pseudo.is_none() && self.facts.tree.element(node).is_some_and(|e| e.name == n::LEGEND);
             if is_away || layout.float != Float::None || is_root || parent.layout.blockifies || is_legend {
@@ -1104,6 +1217,10 @@ impl Rules<'_> {
                 overflow => overflow,
             };
             (layout.overflow_x, layout.overflow_y) = (fix(x, y), fix(y, x));
+        }
+        // Nothing moves here. What begins clear as glass and is faded in stands as it is at the end.
+        if style.paint.opacity == 0.0 && self.is_faded_in(&style.extra.animation_name) {
+            Rc::make_mut(&mut style.paint).opacity = 1.0;
         }
         let border = &style.border;
         let is_none = |line: Line| matches!(line, Line::None | Line::Hidden);

@@ -29,13 +29,13 @@ The program is called `page-engine`. The build downloads nothing and takes a min
 | `{` `}` | to the heading before, or the next one |
 | `10j`, `50%` | ten lines down, to the middle |
 | `g` `G` | to the start or the end |
-| `f` | puts letters on the links: type them to open one. A click does the same |
+| `f` | puts letters on the links and on the titles of folded parts: type them to open one, or to close a part again. A click does the same |
 | `H`, Backspace | back to the page before, where you were |
 | `/` `n` `N` | search, the next match, the one before |
 | `?` | names the keys |
 | `q`, `:q`, `ZZ` | quit |
 
-A page that fits into the window does not move, and the last line says so. A key that does nothing says so too. In tmux `Ctrl-B` belongs to tmux, so take `b`. The last line also says what is left out: `script`, `form` and `video` for what the page has and we do not run, and `1 missing` for a picture, a font or a style sheet that is not there. In a terminal without pictures neither a picture nor a font is loaded, so none counts as missing.
+A page that fits into the window does not move, and the last line says so. A key that does nothing says so too. In tmux `Ctrl-B` belongs to tmux, so take `b`. The last line also says what is skipped: `script`, `form`, `video`, `canvas`, `frame` and `drawing` for what the page has and we do not run or draw, `hidden parts shown` for a page that would be almost blank without its scripts, and `1 missing` for a picture, a font or a style sheet that is not there. In a terminal without pictures neither a picture nor a font is loaded, so none counts as missing.
 
 ## For scripts and agents
 
@@ -46,12 +46,21 @@ A page that fits into the window does not move, and the last line says so. A key
 
 These two also take a web address, and `-` for a page from a pipe. `--help` lists all options.
 
-## What it does not do
+## What it skips
 
-- **No scripts and no forms.** Fields are drawn and cannot be filled in.
+**What it does not know it skips, but never its words.** An unknown element shows its text, and an unknown property is left out.
+
+- **No scripts and no forms.** `noscript` is shown, fields show what stands in them, and nothing can be typed. A page that is almost blank without its scripts shows its hidden parts.
+- **No drawings (SVG), no canvas, no video.** Their words or their name stand in their place, if the page gives any.
+- **Nothing moves.** What an animation fades in is there from the start.
+- **Masks:** one gradient is cut. Any other leaves its frame out, so that it covers nothing.
+- **Not there:** masonry, subgrid, container rules, several columns of text, old encodings other than Windows-1252, and web addresses in other letters. A page that asks with `@supports` gets an honest answer.
 - **Nothing from the web in the viewer.** A page on your Mac loads no file from the web, and a link to the web only shows its address.
-- **No SVG.** The place of such a picture stays empty.
 - **Only on a Mac.** Letters and picture files come from macOS.
+
+## If you write pages for it
+
+One sentence for agents and people: **put all text into the page so that it can be read without scripts, and fold with `details`.**
 
 ## How it is checked
 

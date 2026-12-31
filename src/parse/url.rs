@@ -256,6 +256,7 @@ impl Url {
             parse(&self.pathname(), None).filter(|inner| self.scheme == "blob" && inner.scheme.starts_with("http"));
         inner.map_or("null".to_string(), |inner| inner.origin())
     }
+
 }
 
 impl Display for Url {
@@ -367,36 +368,11 @@ fn parse_host(text: &str, special: bool) -> Option<String> {
     if !special {
         return (!text.contains(is_forbidden_in_host)).then(|| encode(text, |_| false));
     }
-    let host = to_ascii(&String::from_utf8_lossy(&decode(text)))?;
+    let host = text.to_ascii_lowercase();
     if host.is_empty() || host.contains(|c: char| is_forbidden_in_host(c) || c.is_ascii_control() || c == '%') {
         return None;
     }
-    let parts: Vec<&str> = host.strip_suffix('.').unwrap_or(&host).split('.').collect();
-    let last = parts[parts.len() - 1];
-    let ends_in_number = !last.is_empty() && (last.bytes().all(|b| b.is_ascii_digit()) || ipv4_number(last).is_some());
-    if ends_in_number { ipv4(&parts) } else { Some(host) }
-}
-
-fn ipv4(parts: &[&str]) -> Option<String> {
-    let numbers: Vec<u64> = parts.iter().map(|part| ipv4_number(part)).collect::<Option<_>>()?;
-    let (last, first) = numbers.split_last()?;
-    // The last number fills all bytes that are left.
-    if first.len() > 3 || first.iter().any(|&n| n > 255) || *last >= 1 << (8 * (4 - first.len())) {
-        return None;
-    }
-    let number = first.iter().enumerate().fold(*last, |sum, (i, n)| sum + (n << (8 * (3 - i))));
-    Some(std::net::Ipv4Addr::from(number as u32).to_string())
-}
-
-/// Decimal, octal after a 0, or hexadecimal after 0x. A number too large for anything stays too large.
-fn ipv4_number(text: &str) -> Option<u64> {
-    let (digits, base) = match text.as_bytes() {
-        [] => return None,
-        [b'0', b'x' | b'X', ..] => (&text[2..], 16),
-        [b'0', _, ..] => (&text[1..], 8),
-        _ => (text, 10),
-    };
-    digits.chars().try_fold(0u64, |n, c| Some((n * base + u64::from(c.to_digit(base as u32)?)).min(1 << 40)))
+    Some(host)
 }
 
 /// The longest run of zeros, if it has two or more, becomes "::".
@@ -409,118 +385,4 @@ fn write_ipv6(address: Ipv6Addr) -> String {
         Some(start) => format!("[{}::{}]", hex(&parts[..start]), hex(&parts[start + run(start)..])),
         None => format!("[{}]", hex(&parts)),
     }
-}
-
-/// A host name in ASCII, with international names in Punycode. The mapping tables of UTS 46 are not here: capitals, wide
-/// letters and what counts for nothing are handled, spaces are refused, and nothing is put in normal form.
-fn to_ascii(host: &str) -> Option<String> {
-    let mut mapped = String::new();
-    for c in host.chars() {
-        match c {
-            '\u{AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}' | '\u{FE00}'..='\u{FE0F}' => {}
-            '\u{3002}' | '\u{FF61}' => mapped.push('.'),
-            '\u{FF01}'..='\u{FF5E}' => mapped.push((c as u8).wrapping_add(0x20).to_ascii_lowercase() as char),
-            'ẞ' => mapped.push('ß'),
-            '\u{FFFD}' | '\u{FDD0}'..='\u{FDEF}' => return None,
-            _ if c.is_whitespace() || u32::from(c) & 0xFFFE == 0xFFFE => return None,
-            _ => mapped.extend(c.to_lowercase()),
-        }
-    }
-    let label = |label: &str| {
-        // Longer than any real name, and Punycode takes the square of the length.
-        if label.len() > 1000 {
-            return label.is_ascii().then(|| label.to_string());
-        }
-        if let Some(code) = label.strip_prefix("xn--") {
-            let plain = punycode_decode(code)?;
-            return ((plain.is_empty() || !plain.is_ascii()) && punycode_encode(&plain)? == code)
-                .then(|| label.to_string());
-        }
-        if label.is_ascii() { Some(label.to_string()) } else { Some(format!("xn--{}", punycode_encode(label)?)) }
-    };
-    Some(mapped.split('.').map(label).collect::<Option<Vec<_>>>()?.join("."))
-}
-
-/// RFC 3492, section 6.1. Base 36, tmin 1, tmax 26, skew 38, damp 700.
-fn adapt(delta: u32, points: u32, first: bool) -> u32 {
-    let mut delta = if first { delta / 700 } else { delta / 2 };
-    delta += delta / points;
-    let mut k = 0;
-    while delta > 455 {
-        delta /= 35;
-        k += 36;
-    }
-    k + 36 * delta / (delta + 38)
-}
-
-fn threshold(k: u32, bias: u32) -> u32 {
-    k.saturating_sub(bias).clamp(1, 26)
-}
-
-fn punycode_encode(text: &str) -> Option<String> {
-    let mut out: String = text.chars().filter(char::is_ascii).collect();
-    let basic = out.len() as u32;
-    if basic > 0 {
-        out.push('-');
-    }
-    let (mut n, mut delta, mut bias, mut done) = (128, 0u32, 72, basic);
-    while let Some(next) = text.chars().map(u32::from).filter(|&c| c >= n).min() {
-        delta = delta.checked_add((next - n).checked_mul(done + 1)?)?;
-        n = next;
-        for c in text.chars().map(u32::from) {
-            if c < n {
-                delta = delta.checked_add(1)?;
-            }
-            if c == n {
-                let (mut q, mut k) = (delta, 36);
-                loop {
-                    let t = threshold(k, bias);
-                    let digit = if q < t { q } else { t + (q - t) % (36 - t) };
-                    out.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[digit as usize] as char);
-                    if q < t {
-                        break;
-                    }
-                    q = (q - t) / (36 - t);
-                    k += 36;
-                }
-                bias = adapt(delta, done + 1, done == basic);
-                delta = 0;
-                done += 1;
-            }
-        }
-        delta += 1;
-        n += 1;
-    }
-    Some(out)
-}
-
-fn punycode_decode(code: &str) -> Option<String> {
-    let (basic, rest) = code.rsplit_once('-').unwrap_or(("", code));
-    let mut out: Vec<char> = basic.chars().collect();
-    let (mut n, mut i, mut bias) = (128u32, 0u32, 72);
-    let mut digits = rest.bytes().peekable();
-    while digits.peek().is_some() {
-        let (before, mut weight, mut k) = (i, 1u32, 36);
-        loop {
-            let digit = match digits.next()? {
-                b @ b'a'..=b'z' => b - b'a',
-                b @ b'0'..=b'9' => b - b'0' + 26,
-                _ => return None,
-            } as u32;
-            i = i.checked_add(digit.checked_mul(weight)?)?;
-            let t = threshold(k, bias);
-            if digit < t {
-                break;
-            }
-            weight = weight.checked_mul(36 - t)?;
-            k += 36;
-        }
-        let length = out.len() as u32 + 1;
-        bias = adapt(i - before, length, before == 0);
-        n = n.checked_add(i / length)?;
-        i %= length;
-        out.insert(i as usize, char::from_u32(n)?);
-        i += 1;
-    }
-    Some(out.into_iter().collect())
 }
