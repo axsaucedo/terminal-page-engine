@@ -468,12 +468,21 @@ impl Work<'_> {
                 // Floats that would move down together with this box by its margin are not passed that way, so that margin does not count.
                 let tied = self.floats.guessed.map(|(least, _)| inner.at.top + least);
                 let tied = tied.filter(|tied| out.rise.is_none() && inner.at.margins.is_none() && self.floats.cleared_since(clears) >= *tied);
-                let wanted = tied.map_or(wanted, |tied| wanted.min(tied));
+                let mut wanted = tied.map_or(wanted, |tied| wanted.min(tied));
+                // Neither does its margin count if the box does not fit beside such floats, and goes below them.
+                let moving = self.floats.moving().filter(|_| is_context && tied.is_none() && out.rise.is_none() && inner.at.margins.is_none());
+                let is_apart = moving.is_some_and(|margins| {
+                    let start = inner.at.top + margins;
+                    open.sum() != out.open.sum() && self.floats.first(self.floats.first).end() <= start && self.beside(id, inner, &space, margin, start).0 > start
+                });
+                if is_apart {
+                    wanted = inner.at.top + out.open.sum();
+                }
                 let least = wanted.max(cleared);
-                if is_context && self.floats.end() > least {
+                if is_context && (is_apart || self.floats.end() > least) {
                     let (at, layout);
                     (at, room, layout) = self.beside(id, inner, &space, margin, least);
-                    (top, done) = (Some(at).filter(|at| *at > wanted), Some(layout));
+                    (top, done) = (Some(at).filter(|at| is_apart || *at > wanted), Some(layout));
                 } else if cleared > wanted || tied.is_some() {
                     top = Some(cleared);
                 }

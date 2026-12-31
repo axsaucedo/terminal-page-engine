@@ -58,6 +58,11 @@ impl Floats {
         self.guessed = Some((least.min(margins), most.max(margins)));
     }
 
+    /// What the open margins were taken for when the floats were placed that move with them. None if there are none.
+    pub fn moving(&self) -> Option<f32> {
+        self.guessed.filter(|_| self.all.len() > self.first).map(|(least, _)| least)
+    }
+
     fn lowest(&self) -> [f32; 2] {
         self.all.last().map_or([NOWHERE; 2], |area| area.lowest)
     }
