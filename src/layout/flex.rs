@@ -350,7 +350,13 @@ impl Work<'_> {
         // What the content asks for down a column does not hang on the height that the item has by its style.
         let along = Space { is_loose: !is_along && !is_across, ..space };
         let is_length = |size: &Size| matches!(size, Size::Length(_));
-        let base = self.resolved(id, &along, &frame, basis, is_along);
+        // A length that is given to a table does not count its captions, but the item does.
+        let captions = if is_along { 0.0 } else { self.caption_height(id, &along) };
+        let main_length = |work: &mut Self, size: &Size| {
+            let length = work.resolved(id, &along, &frame, size, is_along);
+            length.map(|length| if is_length(size) { length + captions } else { length })
+        };
+        let base = main_length(self, basis);
         // With a ratio the size across, or its limits, count for the content too.
         let known_ratio = known.and_then(|known| self.by_ratio(id, &frame, known, is_along));
         let ratio_limits = (
@@ -372,7 +378,7 @@ impl Work<'_> {
         let most = if is_content(main_most) && !is_along && is_across && !has_ratio {
             Some(self.least_content(id, &space, &frame, false))
         } else {
-            self.resolved(id, &along, &frame, main_most, is_along)
+            main_length(self, main_most)
         };
         let most = most.map(|most| if is_content(main_most) { clamp(most, ratio_limits) } else { most }).unwrap_or(f32::INFINITY);
         let least = match main_least {
@@ -390,16 +396,19 @@ impl Work<'_> {
                     }
                     None => clamp(content, ratio_limits),
                 };
-                let mut given = self.resolved(id, &along, &frame, main_size, is_along);
+                let mut given = main_length(self, main_size);
                 if given.is_none() && (is_length(main_size) || *main_size == Size::Stretch) && !is_along && has_ratio {
                     given = Some(self.natural_block(id, &along, &frame));
                 }
                 let given = given.map(|given| if is_length(main_size) { given } else { clamp(given, ratio_limits) });
                 given.map_or(content, |given| given.min(content)).min(most)
             }
-            least => self.resolved(id, &along, &frame, least, is_along).unwrap_or(0.0),
+            least => main_length(self, least).unwrap_or(0.0),
         }
         .max(edges.inline);
+        // No table is smaller than its content, whatever its style says.
+        let is_table = boxes.boxes[id].kind == Kind::Table;
+        let least = if is_table { least.max(self.least_content(id, &space, &frame, is_along)) } else { least };
         let limits = Axes::new((least, most), cross_limits);
         let hypothetical = clamp(base, limits.inline);
         let is_asked = !is_across && matches!(main_size, Size::Length(Length::Px(_)));
@@ -418,7 +427,7 @@ impl Work<'_> {
             is_definite: Axes::new(is_definite, is_stretched || known.is_some()),
             grow: style.flex.flex_grow,
             shrink: style.flex.flex_shrink,
-            asked: if is_asked { self.resolved(id, &space, &frame, main_size, is_along) } else { None },
+            asked: if is_asked { main_length(self, main_size) } else { None },
             base,
             hypothetical,
             is_open: false,

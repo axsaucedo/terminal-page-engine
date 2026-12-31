@@ -1140,6 +1140,23 @@ impl Work<'_> {
         })
     }
 
+    /// How much of the height of a table its captions take, with their margins. It is 0 for any other box.
+    pub fn caption_height(&mut self, id: BoxId, space: &Space) -> f32 {
+        let grid = self.grid(id);
+        if grid.captions.iter().all(Vec::is_empty) {
+            return 0.0;
+        }
+        let flow = Flow::of(self.style(id));
+        let layout = self.lay(id, &Space { forced: Axes::new(space.forced.inline, None), is_loose: true, ..*space });
+        let captions = layout.children.iter().filter(|child| grid.captions.iter().flatten().any(|caption| *caption == child.id));
+        captions
+            .map(|caption| {
+                let size = caption.layout.size.turned(Flow::of(self.style(caption.id)).is_across(flow));
+                size.block + flow.sides(caption.margin).block()
+            })
+            .sum()
+    }
+
     /// Whether the first line of a cell stands on the same height as those of its neighbours.
     fn stands_on_line(&self, id: BoxId) -> bool {
         !matches!(self.style(id).layout.vertical_align, VerticalAlign::Top | VerticalAlign::Middle | VerticalAlign::Bottom)
