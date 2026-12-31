@@ -42,6 +42,8 @@ def part(out, name, source, make):
     if (target / "made-from").exists() and (target / "made-from").read_text() == mark:
         print(name, "is there")
         return
+    if target.exists() and not (target / "made-from").exists():
+        sys.exit(f"{target} is there and setup.py did not make it, so it stays. Give another --out, or move it away")
     shutil.rmtree(new, ignore_errors=True)
     new.mkdir(parents=True)
     make(new)
