@@ -12,7 +12,8 @@ import argparse, base64, codecs, collections, fcntl, http.server, os, pathlib, p
 import threading, time, unicodedata
 
 import look
-from engine import DEFAULT, HERE, Program, Server
+from look import numbered
+from engine import CRASH, DEFAULT, HERE, Program, Server
 
 PAINTER, PROTOCOL, PLAIN, RULE = "our painter, asked through serve", "the protocols of the terminal", "our own text view", "our own rule"
 WRONG, COUNT = [], collections.Counter()
@@ -42,6 +43,7 @@ os.read(wire, 1)"""
 
 def check(truth, name, is_right, seen=""):
     COUNT[truth] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         print(f"wrong: {name} ({truth})\n  {str(seen)[:600]}", flush=True)
@@ -51,6 +53,7 @@ def check(truth, name, is_right, seen=""):
 class Terminal:
     def __init__(self, folder, words, size=(COLS, ROWS), pictures=True, stdin=None, env=None):
         self.size, self.shows = size, pictures
+        self.heard, self.may_break = "", "PAGE_ENGINE_PANIC" in (env or {})  # only that one start is meant to break
         self.images, self.said, self.cells, self.main = {}, {}, {}, ({}, [1, 1])
         self.at, self.ink, self.last, self.saved = [1, 1], (None, None), None, []
         self.modes, self.title, self.unknown, self.frames, self.rest = {"25": True, "7": True}, "before", [], [], ""
@@ -97,7 +100,12 @@ class Terminal:
                 return
             if not piece:
                 return
-            self.take(self.decoder.decode(piece))
+            text = self.decoder.decode(piece)
+            self.heard = self.heard[-100:] + text
+            if not self.may_break and (broke := CRASH.search(self.heard)):
+                print(f"no result: the viewer: {broke[0]}")
+                self.may_break = True  # once is enough
+            self.take(text)
 
     def until(self, is_there, seconds=WAIT):
         limit = time.time() + seconds
@@ -269,6 +277,7 @@ class Terminal:
         return self.code
 
     def close(self):
+        self.pump(0)  # it may have said something last
         if not self.has_ended():
             self.signal(signal.SIGKILL)
         self.told.close()
@@ -813,7 +822,9 @@ def main():
             try:
                 getattr(checks, name)()
             except Exception as error:  # so that one step that breaks does not hide the others
-                check(RULE, name, False, repr(error))
+                # What comes behind it in the step is not asked, so it is no case, which could be known and hide those.
+                WRONG.append(name)
+                print(f"no result: {name}: {error!r}"[:600], flush=True)
             print(f"{name[5:].replace('_', ' ')}: {len(WRONG) - before} wrong, {time.time() - start:.0f} seconds", flush=True)
         checks.pages.program.stop()
     print("\n".join(f"{n} checks by {truth}" for truth, n in COUNT.items()) + f"\n{len(WRONG)} wrong")

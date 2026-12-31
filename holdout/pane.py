@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT + "/suite", ROOT + "/.github/adrs/001-page-engine/research/spikes/pane"]
 from PIL import Image
 import reference
-from engine import DEFAULT, MAIN, serve
+from engine import DEFAULT, MAIN, ended, serve
 from look import BLOCKED, DEEP, DIM, DONE, ERROR, NEON, SPAN, TEXT, field, ink, table
 from show import MARKS, PLACE
 
@@ -31,6 +31,7 @@ class Terminal:
         self.size, self.cell, self.mode, self.neon = size, cell, mode, neon
         self.cells, self.at, self.fg, self.bg, self.modes, self.title = {}, [1, 1], None, None, {"25": True}, None
         self.images, self.part, self.files, self.wrong, self.frames, self.said, self.raw = {}, None, set(), [], [], [], b""
+        self.asked = None  # how it was told to end
         self.opened, self.code, self.slow, self.rest, self.everything, self.decoder = False, None, 0, "", "", codecs.getincrementaldecoder("utf-8")("replace")
         self.folder = f"{DIR}/temp"
         shutil.rmtree(self.folder, ignore_errors=True)
@@ -99,6 +100,7 @@ class Terminal:
 
     def quit(self, how="q"):
         """The exit code, or None if it goes on."""
+        self.asked = how
         if self.process and self.process.poll() is None:
             self.process.send_signal(how) if isinstance(how, int) else self.send(how)
         end = time.time() + 15
@@ -106,7 +108,12 @@ class Terminal:
             pass
         return self.code
 
-    def close(self):
+    def close(self, *right):
+        """Says so if the program did not end as it should. Only a check that wants another end than that of its key names it."""
+        if self.asked is None:  # one that hangs does not hear this
+            self.press("\x1b"), self.quit()
+        number = {"q": 0, "\x03": signal.SIGINT}.get(self.asked, self.asked)
+        ended("pane", "timeout" if self.code is None else self.code, *(right or ((128 + number, -number) if number else (0,))), said=self.everything)
         if self.process and self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait()
@@ -669,12 +676,12 @@ def safe():
     leaves("q", "q"), leaves("SIGTERM", signal.SIGTERM)
     t = Terminal(f"{DIR}/pages/not-here.html")
     check("a page that is not there never opens the pane", OWN, t.quit() == 2 and "not-here.html" in "".join(t.words()) and not t.opened, None, f"exit {t.code}")
-    t.close()
+    t.close(2)
     try:
         plain, text = (subprocess.run([*shlex.split(ARGS.engine), *words, own("story")], stdin=subprocess.DEVNULL, capture_output=True, timeout=60) for words in ([], ["text"]))
-        right = plain.returncode == text.returncode == 0 and plain.stdout == text.stdout and b"Chapter 9" in plain.stdout and b"\x1b" not in plain.stdout
+        right = all([ended("pane", done.returncode, said=done.stderr) for done in (plain, text)]) and plain.stdout == text.stdout and b"Chapter 9" in plain.stdout and b"\x1b" not in plain.stdout
     except (OSError, subprocess.TimeoutExpired):
-        right = False
+        right = ended("pane", "timeout")
     check("into a pipe goes the plain text, the same as from the command text", OWN, right)
 
 
@@ -781,6 +788,7 @@ def main():
             groups[GROUP]()
         except Exception as error:  # so that a program that does something odd in one group still gets its count in the others
             check("the group broke off here", OWN, False, None, repr(error))
+            ended("pane", "in the middle of a group")  # the rest of its cases did not run
     counts = [(n, [r for g, r in CHECKS if g == n]) for n in dict.fromkeys(g for g, _ in CHECKS)] + [("all", [r for _, r in CHECKS])]
     print(table("the pane", [(n, f"{sum(some)} of {len(some)}") for n, some in counts]))
     return not all(r for _, r in CHECKS)

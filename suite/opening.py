@@ -5,9 +5,10 @@
 Every check names its source of truth. CHROMIUM is Chromium 159 run live on the same address with scripts off: the words of its innerText,
 without white space, and the style sheets it asks for. CURL is /usr/bin/curl on the same address. RULE is only our own rule, ADR-001 or ADR-002.
 """
-import argparse, collections, gzip, http.server, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse
+import argparse, collections, gzip, http.server, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse
 
-from engine import DATA, DEFAULT, HERE, Server
+from engine import DATA, DEFAULT, HERE, Server, ended
+from look import numbered
 
 CHROMIUM, CURL, RULE = "Chromium run live", "curl run live", "our own rule"
 # What a person sees, as ADR-003 defines the command text. text.py judges the spaces and the lines.
@@ -43,6 +44,7 @@ WRONG, COUNT = [], collections.Counter()
 
 def check(truth, name, is_right, seen=""):
     COUNT[truth] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         print(f"wrong: {name} ({truth})\n  {str(seen)[:600]}")
@@ -104,6 +106,7 @@ def main():
 def checks(o, folder, site, tab):
     def run(*args, stdin=b"", timeout=60):
         done = subprocess.run([o.engine, *args], input=stdin, capture_output=True, timeout=timeout, cwd=folder)
+        ended(f"command {args}", done.returncode, 0, 1, 2, said=done.stderr)
         return done.returncode, done.stdout.decode(), done.stderr.decode()
 
     def fails(name, args, *words, stdin=b""):
@@ -268,8 +271,16 @@ def checks(o, folder, site, tab):
     for option, word in ("--help", "usage"), ("-h", "usage"), ("--version", "page-engine"):
         code, out, err = run(option)
         check(RULE, option, code == 0 and word in out and not err, (code, out, err))
+    for name in "before", "breaks", "after":
+        put(f"{name}.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'><rect width='30' height='20'/></svg>")
+    put("breaks.html", "<!doctype html>" + "".join(f"<p><img src={name}.svg></p>" for name in ("before", "breaks", "after")))
+    done = subprocess.run([o.engine, "boxes", "breaks.html", "img"], capture_output=True, text=True, timeout=60, cwd=folder, env={**os.environ, "PAGE_ENGINE_PANIC": "/breaks.svg"})
+    wide = [b["box"] and b["box"]["width"] for b in json.loads(done.stdout or "[]")]
+    check(RULE, "a picture that breaks the engine is named, and the others are there", done.returncode == 0 and done.stderr.count("\n") == 1 and "a picture broke the engine" in done.stderr
+          and len(wide) == 3 and wide[0] == wide[2] == 30, (done.returncode, wide, done.stderr))
     put("long.txt", "line\n" * 500_000)
     done = subprocess.run(["/bin/bash", "-c", '"$0" text long.txt | head -1; echo "${PIPESTATUS[0]}"', o.engine], capture_output=True, cwd=folder)
+    ended("a closed pipe", int(done.stdout.split()[-1]), said=done.stderr)
     check(RULE, "a closed pipe ends quietly", (done.stdout, done.stderr) == (b"line\n0\n", b""), done)
 
 

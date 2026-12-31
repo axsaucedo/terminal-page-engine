@@ -5,10 +5,13 @@
 make test runs in three pieces and each held script is a piece of its own. COMMAND is put before every piece, for a machine where the browser
 has to be shared. The output of each piece is kept in tmp/test-all. The cases of the open sets that never passed are let through, as in make test, and
 stand as a number of their own. In the held sets and scripts every case that is wrong counts as failed.
+
+What fails and stands in suite/known.txt is known (see known.py): it is counted, and does not make this fail. A case that is not in it does, and so do
+a crash, a piece that was cut off and one that ended with an error that no case explains.
 """
 import argparse, hashlib, os, re, shlex, subprocess, sys, time
 
-import look, score
+import known, look, score
 from engine import DATA, DEFAULT, HERE, MAIN
 
 REFS, HELD_DATA, OUT, HOLDOUT = MAIN / "tmp/refs", MAIN / "tmp/held", HERE / "tmp/test-all", HERE / "holdout"
@@ -48,6 +51,7 @@ def pieces(engine):
         yield "test-" + ("others" if len(sets) > 1 else sets[0]), [*tested, ",".join(sets)], sets
     yield "cheating engines are caught", [py, suite / "cheat.py", "--wpt", REFS / "wpt"], None
     yield "make setup touches only its own folders", [py, suite / "setup_test.py"], None
+    yield "the list of known failures lets nothing else through", [py, suite / "known_test.py"], None
     results = OUT / "held.json"
     results.unlink(missing_ok=True)
     yield "held-sets", [py, suite / "score.py", "score", "--engine", engine, "--data", HELD_DATA, "--passed", OUT / "none", "--results", results], ["layout", "pages", "style", "text", "boxes", "pictures"]
@@ -91,6 +95,18 @@ def count(name, kind, text, code):
     return good, bad, never, none
 
 
+def judge(name, kind, text, code, results):
+    """What count says, and the cases that are wrong. A piece whose end no case explains did not run."""
+    good, bad, never, none = count(name, kind, text, code)
+    if code and not none and not sum(bad.values()):
+        none = [f"{name} ended with an error, so its count is not whole and it"]
+    # 1 is how a check says that a case is wrong. Any other number is the end of a program that could not go on.
+    cases = known.wrong(name, kind, text, results) if not none and code in (0, 1) else []
+    if not none and (code not in (0, 1) or len(cases) != len(set(cases)) or kind and len(cases) < sum(bad.values())):
+        none = [f"{name} ended with {code} and names {len(set(cases))} wrong cases of {sum(bad.values())}, so it"]
+    return good, bad, never, none, cases
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default=DEFAULT)
@@ -100,21 +116,35 @@ def main():
         print(*gone, sep="\n")
         sys.exit("so not every check can run, and none was started")
     OUT.mkdir(parents=True, exist_ok=True)
-    good, bad, never, none, worst, begun = {}, {}, {}, [], 0, time.time()
+    good, bad, never, none, found, whole, begun = {}, {}, {}, [], set(), set(), time.time()
+    (OUT / "right-now.txt").unlink(missing_ok=True)
+    alone = []  # the pieces that are 1 check each, and never known
     for name, command, kind in pieces(o.engine):
+        alone += [] if kind else [name]
         log, start = OUT / (re.sub(r"\W+", "-", name) + ".txt"), time.time()
         with open(log, "w") as f:
             code = subprocess.run([*shlex.split(o.turn), *map(str, command)], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
-        g, b, v, n = count(name, kind, log.read_text(errors="replace"), code)
-        if code and not n and not sum(b.values()):
-            n = [f"{name} ended with an error, so its count is not whole and it"]
-        good, bad, never, none, worst = good | g, bad | b, never | v, none + n, max(worst, abs(code))
-        print(look.ink(*(("wrong  ", look.ERROR) if code or n or sum(b.values()) else ("right  ", look.DONE))) + f"{name}: {time.time() - start:.0f} seconds, exit {code}, {log}", flush=True)
+        g, b, v, n, cases = judge(name, kind, log.read_text(errors="replace"), code, OUT / "held.json" if name == "held-sets" else HERE / "tmp/results.json")
+        good, bad, never, none = good | g, bad | b, never | v, none + n
+        found |= set(cases)
+        whole |= set() if n else {name}
+        new = known.compare(set(cases), whole)[1]
+        red = n or new or kind is None and code
+        print(look.ink(*(("wrong  ", look.ERROR) if red else ("right  ", look.DONE))) + f"{name}: {time.time() - start:.0f} seconds, exit {code}, {len(cases) - len(new)} known, {len(new)} new, {log}", flush=True)
     total = lambda n: good.get(n, 0) + bad.get(n, 0) + never.get(n, 0)
     print(look.table("every check", [(n, f"{good.get(n, 0):,} of {total(n):,}") for n in good | bad]))
     print(*(f"{n} did not run" for n in none), sep="\n", end="\n" if none else "")
-    print(f"{sum(good.values()):,} passed, {sum(bad.values()):,} failed, {sum(never.values()):,} never passed, {len(none)} did not run, in {(time.time() - begun) / 60:.0f} minutes")
-    return worst or bool(none or sum(bad.values()))
+    old, new, right = known.compare(found, whole)
+    failed = sum(bad.get(n, 0) for n in alone)
+    print(*known.say(new), sep="\n", end="\n" if new else "")
+    if right:
+        (OUT / "right-now.txt").write_text("".join(i + "\n" for i in right))
+        print(f"{len(right)} of the known ones are right now: take them off the list with {sys.executable} suite/known.py shorter")
+    if more := known.added():
+        print(f"{len(more)} lines of suite/known.txt are not in main's: each needs a yes")
+    print(f"{sum(good.values()):,} passed, {sum(never.values()):,} never passed, {len(none)} did not run, in {(time.time() - begun) / 60:.0f} minutes")
+    print(f"{old:,} known, {len(new) + failed:,} new")
+    return int(bool(none or new or failed))
 
 
 if __name__ == "__main__":

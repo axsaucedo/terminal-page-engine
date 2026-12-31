@@ -12,7 +12,8 @@ Our program answers the request of pages.py with "words": true, and each element
 """
 import argparse, asyncio, collections, pathlib, random, re, subprocess, sys, tempfile
 
-from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
+from engine import DATA, DEFAULT, HERE, Program, ended, in_browser, serve
+from look import numbered
 from opening import WORDS
 
 WRONG, COUNT = [], collections.Counter()
@@ -85,6 +86,7 @@ EVERYTHING = """<!doctype html><meta charset=utf-8><body><div>one<p>two</p>three
 
 def check(name, is_right, seen):
     COUNT["Chromium run live"] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         print(f"wrong: {name}\n  " + "\n  ".join(seen[:6])[:1500])
@@ -169,7 +171,9 @@ def plain(o, folder, names):
         return await tab.evaluate(WORDS)
     right = asyncio.run(in_browser("chromium", names.values(), visit, size=(1000, 800), scripts=False))[0]
     for name, file in names.items():
-        ours = subprocess.run([o.engine, "text", folder / file], capture_output=True, text=True).stdout.split("\n")
+        done = subprocess.run([o.engine, "text", folder / file], capture_output=True, text=True)
+        ended(f"text of {name}", done.returncode, said=done.stderr)
+        ours = done.stdout.split("\n")
         # Our program ends the last line, and leaves out what could drive the terminal.
         want = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", right[file]).rstrip("\n").split("\n")
         while len(ours) > 1 and not ours[-1]:

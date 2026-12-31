@@ -15,6 +15,7 @@ import argparse, asyncio, collections, json, pathlib, random, re, sys, tempfile
 
 import pages
 from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
+from look import numbered
 
 WRONG, COUNT = [], collections.Counter()
 READ = """names => {
@@ -191,6 +192,7 @@ def random_page(rng, is_old=False):
 
 def check(name, is_right, seen="", show=True):
     COUNT[name.split()[0]] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         if show:

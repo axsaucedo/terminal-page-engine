@@ -257,7 +257,7 @@ def run(name, words, fill):
         counts[case.group][0] += not wrong
         counts[case.group][1] += 1
         kinds[wrong and wrong[0]] += 1
-        if wrong or not (args.fails or case.group in ("random", "mixed")):
+        if wrong or not args.fails:  # all of them, since known.py counts the lines
             title = " ".join(case.name.split())
             print(ink("FAIL", ERROR) if wrong else ink("ok  ", DONE), f"[live Chromium] {case.group}: {title}" + (f": {wrong[1]} ({file_of(n)})" if wrong else ""))
     good, total = map(sum, zip(*counts.values()))

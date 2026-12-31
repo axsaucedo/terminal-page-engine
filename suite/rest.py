@@ -105,7 +105,7 @@ def main():
                         faults.append(f"at {point[0]}, {point[1]} stands {at(*point[:2])}, not {point[2]}")
             if faults:
                 wrong += 1
-                print(look.ink("wrong: ", look.ERROR) + name)
+                print(look.ink("wrong: ", look.ERROR) + look.numbered(name))
                 print("  " + "; ".join(faults) + f"\n  text: {said[:200]!r}")
         program.stop()
     print(f"{count} checks by our own rule\n{wrong} wrong")

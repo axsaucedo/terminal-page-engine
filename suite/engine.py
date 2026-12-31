@@ -4,7 +4,7 @@ The program is one long-running process, "PROGRAM serve ROOT". It reads one JSON
 "tokens", "tree" and "url" are described in parsing.py, "boxes" in layout.py and pages.py, "style" in pages.py, "paint" in pictures.py.
 A request it cannot answer gets {"error": "..."}. The other commands are run as a person types them: "PROGRAM text PAGE".
 """
-import asyncio, functools, http.server, json, os, pathlib, re, shlex, subprocess, sys, threading
+import asyncio, functools, http.server, json, os, pathlib, re, shlex, subprocess, sys, threading, time
 from reference import browser_async
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -29,6 +29,33 @@ def sandbox(words, root, writes):
     return ["/usr/bin/sandbox-exec", "-p", rules, *words]
 
 
+AGAIN = ", asked once more"  # any other "no result" is the last word on a page, and never a known failure, see known.py
+
+
+# What a crash says, of Python or of the engine, which catches some of its own. Such a line is never known either.
+CRASH = re.compile(r"panicked at |Traceback \(most recent|has overflowed its stack|the engine broke|broke the engine")
+
+
+def ended(name, code, *right, said=b""):
+    """Whether a program ended as it should. Else it says so in a line of its own, since a check may show only the time that it took.
+    said is its stderr. The engine catches a crash of its own and ends as for a page that it refuses, or goes on without a style sheet, and only its words tell."""
+    broke = CRASH.search(said if isinstance(said, str) else said.decode("utf-8", "replace"))
+    if broke or code not in (right or (0,)):
+        print(f"no result: {name}: " + (broke[0] if broke else f"exit {code}"))
+    return not broke and code in (right or (0,))
+
+
+def quickest(name, enough, *command):
+    """Whether a program ended as it should each time, and its times: up to three until one is under enough, because the machine is shared."""
+    is_done, times = True, []
+    while len(times) < 3 and not (times and times[-1] < enough):
+        start = time.time()
+        done = subprocess.run(command, capture_output=True, timeout=60)
+        times.append(time.time() - start)
+        is_done &= ended(name, done.returncode, said=done.stderr)
+    return is_done, times
+
+
 class Program:
     """Our engine. It is started again after a crash, a timeout or a line that is not JSON."""
     mute = set()  # programs that never answered a whole set. The next set tries them once and not three times
@@ -49,7 +76,7 @@ class Program:
 
     def ask(self, request, timeout):
         """The answer, or None. A timeout on a busy machine is asked once more, of a fresh process, before it counts."""
-        for _ in range(2):
+        for last in False, True:
             if self.given_up():
                 return None
             hung = threading.Event()
@@ -67,20 +94,20 @@ class Program:
                 self.failures, self.answered = 0, True
                 return None if isinstance(answer, dict) and "error" in answer else answer
             except (OSError, ValueError):
-                self.failed(request.get("page") or request["kind"], "timeout" if hung.is_set() else "crash or bad line")
+                self.failed(request.get("page") or request["kind"], "timeout" if hung.is_set() else "crash or bad line", last or not hung.is_set())
                 self.stop()
                 if not hung.is_set():
                     return None
 
     def run(self, *arguments, timeout=60):
         """What a command prints, or None if it fails."""
-        for _ in range(2):
+        for last in False, True:
             if self.given_up():
                 return None
             try:
                 done = subprocess.run([*self.command, *arguments], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
             except subprocess.TimeoutExpired:
-                self.failed(" ".join(arguments[:2]), "timeout")
+                self.failed(" ".join(arguments[:2]), "timeout", last)
                 continue
             except OSError as error:
                 self.failed(" ".join(arguments[:2]), str(error))
@@ -88,13 +115,14 @@ class Program:
             if done.returncode:
                 self.failed(" ".join(arguments[:2]), f"exit {done.returncode}")
                 return None
+            ended(" ".join(arguments[:2]), 0, said=done.stderr)
             self.failures, self.answered = 0, True
             return done.stdout.decode("utf-8", "replace")
 
-    def failed(self, what, why):
+    def failed(self, what, why, last=True):
         self.failures += 1
         over = self.given_up()
-        print(f"no result: {what}: {why}" + (", and the rest is not asked" if over else ""), file=sys.stderr)
+        print(f"no result: {what}: {why}" + (", and the rest is not asked" if over else "" if last else AGAIN), file=sys.stderr)
         if over and not self.answered:
             Program.mute.add(tuple(self.words[:2]))
 
@@ -136,13 +164,13 @@ async def in_browser(engine, jobs, visit, css="", size=(800, 600), scripts=True,
                 await tab.add_init_script("{const s = new CSSStyleSheet(); s.replaceSync(%s); document.adoptedStyleSheets = [s];}" % json.dumps(css))
             while queue:
                 job = queue.pop()
-                for _ in range(2):  # a timeout on a busy machine is asked once more
+                for more in AGAIN, "":  # a timeout on a busy machine is asked once more
                     try:
                         results[job] = await visit(tab, job)
                         break
                     except Exception as error:
                         results[job] = None
-                        print("no result:", job, str(error).splitlines()[0][:100], file=sys.stderr)
+                        print("no result:", job, str(error).splitlines()[0][:100] + more, file=sys.stderr)
         await asyncio.gather(worker(), worker())
         version = browser.version
     return results, version

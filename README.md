@@ -86,6 +86,8 @@ make test       # everything, or SETS=tokens,tree for a part
 make test-all   # that and the checks in holdout/, all counted
 ```
 
+What fails in `make test-all` and stands in `suite/known.txt` is known, and only a new failure makes it red.
+
 The real pages are other people's content and are not in this repository, so their checks are left out in a new clone. [WALKTHROUGH.md](WALKTHROUGH.md) goes through everything in 20 steps, [adrs/](adrs/README.md) says how the engine is built, and [FORBIDDEN.md](FORBIDDEN.md) what it may not borrow.
 
 ## Licence

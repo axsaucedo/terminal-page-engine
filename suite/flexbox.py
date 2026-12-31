@@ -6,10 +6,10 @@ app, shop and tools   written pages as people make them, each at three widths: e
 random                random flexboxes nested in blocks and in each other with a fixed seed
 deep                  40 flexboxes inside each other in many orders of row and column, each page in under half a second (RULE)
 """
-import argparse, pathlib, random, subprocess, sys, tempfile, time
+import argparse, pathlib, random, sys, tempfile
 
 from blocks import COUNT, RULE, WRONG, check, compare
-from engine import DEFAULT, HERE
+from engine import DEFAULT, HERE, quickest
 
 # No text: the lines have their own checks.
 RESET = "<!doctype html><style>* { box-sizing: border-box; margin: 0 } b, i, img, a, span { display: block; min-width: 0 }"
@@ -85,14 +85,8 @@ def deep(o, folder):
     files = {f"deep {order} {item}": deep_page(orders[order], items[item]) for order in orders for item in items}
     compare(o, folder, files)
     for name in files:
-        times = []
-        for _ in range(3):  # the best of three, because the machine is shared
-            start = time.time()
-            code = subprocess.run([o.engine, "boxes", folder / f"{name.replace(' ', '-')}.html", "body"], capture_output=True, timeout=60).returncode
-            times.append(time.time() - start)
-            if times[-1] < .5:
-                break
-        check(RULE, f"{name}: in under half a second", code == 0 and min(times) < .5, times)
+        is_done, times = quickest(name, .5, o.engine, "boxes", folder / f"{name.replace(' ', '-')}.html", "body")
+        check(RULE, f"{name}: in under half a second", is_done and min(times) < .5, times)
 
 
 def main():

@@ -8,10 +8,10 @@ random                        random grids nested in blocks, flexboxes and each 
 deep                          20 grids inside each other, and 10 grids and 10 flexboxes in turn, each page in under a second and within the work limit (RULE)
 many                          2,000 items in one grid in under half a second (RULE)
 """
-import argparse, pathlib, random, subprocess, sys, tempfile, time
+import argparse, pathlib, random, sys, tempfile
 
 from blocks import COUNT, RULE, WRONG, check, compare
-from engine import DEFAULT, HERE
+from engine import DEFAULT, HERE, quickest
 
 # No text: the lines have their own checks.
 RESET = "<!doctype html><style>* { box-sizing: border-box; margin: 0 } b, i, img, a, span { display: block; min-width: 0 }"
@@ -131,12 +131,8 @@ def random_page(rng):
 
 def seconds(o, page, *selector):
     """The best of three, because the machine is shared, and whether the program was content with the page."""
-    times = []
-    for _ in range(3):
-        start = time.time()
-        code = subprocess.run([o.engine, "boxes", page, *selector], capture_output=True, timeout=60).returncode
-        times.append(time.time() - start)
-    return code == 0, min(times)
+    is_done, times = quickest(page.stem, 0, o.engine, "boxes", page, *selector)
+    return is_done, min(times)
 
 
 def deep(o, folder):
