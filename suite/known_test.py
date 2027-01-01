@@ -1,5 +1,6 @@
 """What make test-all may call known: only what stands in the list, and never a crash. All outputs here are made up."""
 import contextlib, io, json, pathlib, sys, tempfile
+from unittest import mock
 
 import engine, everything, known, pane
 
@@ -79,6 +80,15 @@ def main():
         check("one that ends with 1 without a wrong case did not run", none(1, "ok   [1 ms] a\nall 1 of 1\n"))
         check("one without its last line did not run", none(0, text.replace("all 1 of 4\n", "")))
         check("one that counts more wrong cases than it names did not run", none(1, text.replace("1 of 4", "0 of 4")))
+        ran = pathlib.Path(folder) / "ran"
+        dead = "echo 'RuntimeError: chromium does not start, see x.log'; exit 1"
+        made = lambda engine: [("first", ["/bin/sh", "-c", dead], None), ("second", ["/bin/sh", "-c", f"touch {ran}"], None)]
+        with mock.patch.multiple(everything, missing=lambda: [], pieces=made, OUT=pathlib.Path(folder)), mock.patch.object(sys, "argv", ["everything.py"]):
+            try:
+                end = everything.main()
+            except SystemExit as e:
+                end = e.code
+        check("a browser that does not start ends the run at once, and red", "chromium does not start" in str(end) and not ran.exists())
     print(f"{len(wrong)} wrong")
     return bool(wrong)
 

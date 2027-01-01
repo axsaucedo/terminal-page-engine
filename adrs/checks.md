@@ -14,7 +14,7 @@ The layout score is the number of subtests passed out of 10,260 in 884 files of 
 
 ## A list of known failures that only gets shorter
 
-`make test-all` still runs what is red, and is green when nothing fails that isn't in `suite/known.txt`. One that is right again is named, and `suite/known.py shorter` takes it off the list, which never adds a line. A held check stands there by a code alone. A crash, a check that did not end and a piece that was cut off are never known.
+`make test-all` still runs what is red, and is green when nothing fails that isn't in `suite/known.txt`. One that is right again is named, and `suite/known.py shorter` takes it off the list, which never adds a line. A held check stands there by a code alone. A crash, a check that did not end and a piece that was cut off are never known. A browser that doesn't start ends the whole run at once, and red.
 
 ## Chromium is the reference, run live
 
