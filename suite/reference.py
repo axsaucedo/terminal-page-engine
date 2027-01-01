@@ -62,6 +62,7 @@ def address(name):
         end = time.monotonic() + 180  # a busy machine
         while not (found := running(name)):
             if time.monotonic() > end:
+                print("\n".join((PLACE / f"{name}.log").read_text(errors="replace").splitlines()[-60:]), file=sys.stderr, flush=True)
                 raise RuntimeError(f"{name} does not start, see {PLACE}/{name}.log")
             time.sleep(0.2)
     return found
