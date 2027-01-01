@@ -7,7 +7,7 @@ The first script that needs a browser starts it, and later ones connect to it. T
 uses the browsers and the others wait for their turn. A script started by the one that has the turn shares it. A browser that nobody has used
 for 20 minutes stops by itself, so a script that is killed leaves nothing behind for long.
 """
-import contextlib, faulthandler, fcntl, json, os, pathlib, re, signal, socket, subprocess, sys, time
+import contextlib, faulthandler, fcntl, json, os, pathlib, re, signal, socket, subprocess, sys, time, urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 MAIN = pathlib.Path(subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()).parent
@@ -47,7 +47,8 @@ def running(name):
     """Its address, if it answers."""
     try:
         address = json.loads((PLACE / f"{name}.json").read_text())["address"]
-        socket.create_connection(("127.0.0.1", int(address.split(":")[2].split("/")[0])), 5).close()
+        at = urllib.parse.urlsplit(address)  # its host is 127.0.0.1 or [::1], as the machine resolves localhost
+        socket.create_connection((at.hostname, at.port), 5).close()
         os.utime(PLACE / f"{name}.json")
         return address
     except (OSError, ValueError, LookupError):
