@@ -4,6 +4,7 @@ use super::brush::{Brush, Map, mask_of, pixel};
 use super::image::{Picture, Tiles, fitted as fit, gradient, through};
 use super::raster::{Cap, Clip, Join, MOST_SOFT, P, Path, Pixel, Shape, Source, blur, dashed};
 use super::{Scene, is_seen, shrunk};
+use crate::text::instead;
 use crate::layout::geometry::Flow;
 use crate::layout::transform::Rect;
 use crate::layout::tree::{Drawn, Kind};
@@ -501,6 +502,11 @@ impl Scene<'_> {
         }
         let boxed = &self.boxes.boxes[own.id];
         let Some((node, element)) = boxed.node.and_then(|node| Some((node, self.tree.element(node)?))) else { return };
+        if self.styles.pictures.of(node).flatten().is_none()
+            && let Some(words) = instead::words(self.tree, node)
+        {
+            self.label(brush, &words, style, room);
+        }
         if element.ns == Ns::Svg {
             let is_open = style.layout.overflow_x == Overflow::Visible;
             super::svg::draw(self.tree, self.styles, node, brush, room, is_open);
@@ -526,7 +532,10 @@ impl Scene<'_> {
             return;
         }
         let size = brush.map.size();
-        let Some(picture) = self.picture(url, (place.width() * size, place.height() * size), usual) else { return };
+        let Some(picture) = self.picture(url, (place.width() * size, place.height() * size), usual) else {
+            // A drawing in SVG is there but not painted.
+            return self.label(brush, self.tree.attr(node, n::ALT).unwrap_or(""), style, room);
+        };
         let Some(back) = brush.map.inverse() else { return };
         let shrink = shrink(&picture, place.width() * size, place.height() * size);
         let pick = through(back, |x, y| {

@@ -10,6 +10,7 @@ import argparse, collections, gzip, http.server, json, os, re, shlex, shutil, ss
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/suite")
+from engine import ended
 from look import DONE, ERROR, ink, table
 
 DIR = ROOT + "/tmp/opening"
@@ -102,9 +103,11 @@ def run(args, stdin=b"", env=None):
     for attempt in range(2):  # a timeout on a busy machine is asked once more before it counts
         try:
             done = subprocess.run(command, input=stdin, capture_output=True, timeout=90, cwd=DIR, env=os.environ | {"no_proxy": "127.0.0.1"} | (env or {}))
+            ended("opening", done.returncode, 0, 1, 2, said=done.stderr)
             return Result(done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace"))
         except subprocess.TimeoutExpired:
             result = Result("timeout", "", "")
+    ended("opening", "timeout")
     return result
 
 
@@ -384,10 +387,14 @@ def commands():
     def head():
         put("long.html", b"<p>word</p>\n" * 420_000)
         process = subprocess.Popen([*shlex.split(ARGS.engine), "text", "long.html"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=DIR)
+        timer = threading.Timer(90, process.kill)
+        timer.start()
         first = process.stdout.read(5)
         process.stdout.close()
         err = process.stderr.read()
-        code = process.wait(90)
+        code = process.wait()
+        timer.cancel()
+        ended("opening", code, 0, -13, 141, said=err)
         return "" if b"word" in first and not err and code in (0, -13, 141) else f"exit {code}, first {first!r}, stderr {err[-150:]!r}"
     check(OWN, "text PAGE | head ends quietly", head)
 

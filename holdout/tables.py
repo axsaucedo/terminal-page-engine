@@ -7,10 +7,10 @@ Groups: real, rules, random, mixed, text. No group: all of them. "mixed" puts ta
 Pages stay in tmp/tables/pages. The options, the engines and how a page is judged are those of flex.py.
 Source of truth: live Chromium, scripts off, on every check.
 """
-import random, sys
+import sys
 
 import flex
-from blocks import FITS, KEYWORDS, add, rules
+from blocks import KEYWORDS, add, rules
 from flow import ALIGN, ARIAL, FLAT, styled
 
 # --- 1. whole documents, as a person or an agent writes them ---
@@ -96,7 +96,7 @@ TABLES = [
     ("absolute parts", "<table border=1><tr style='$1'><td>X<td style='$2'>XX<td>XXX</table>", "~position:absolute", "~float:left", "position:absolute~", "~position:sticky;left:0", "~display:block", "~display:none", "display:none~", "display:contents~", "display:block~", "~display:contents"),
     ("overflow in parts", "<table style='$1;width:80px'><tr><td style='$2'>XXXXXX<td><div style='$3'>XXXXXXX XX</div></table>", "~~overflow:auto", "~overflow:hidden~", "table-layout:fixed~overflow:hidden~", "table-layout:fixed~~overflow:auto", "table-layout:fixed~overflow:hidden;text-overflow:ellipsis;white-space:nowrap~overflow:hidden;height:15px", "overflow:auto~max-width:30px;overflow:hidden~"),
     ("a table that scrolls", f"[overflow:auto;width:$1;height:$2;padding:5px|<table style='$3'>{THREE}</table>]", "100px~40px~", "100px~auto~width:100%", "100px~40px~width:300px;margin:9px", "300px~200px~height:100%", "min-content~auto~", "max-content~auto~width:50%"),
-    ("sections in odd order", f"<table border=1>$</table>", "<tfoot><tr><td>X<tbody><tr><td>XX<thead><tr><td>XXX", "<tbody><tr><td>X<thead><tr><td>XX<thead><tr><td>XXX<tfoot><tr><td>X X<tfoot><tr><td>X", "<tr><td>X<col width=90><tr><td>X", "<tfoot><tbody><thead>", "<thead><tr><td rowspan=5>X<tbody><tr><td>X"),
+    ("sections in odd order", "<table border=1>$</table>", "<tfoot><tr><td>X<tbody><tr><td>XX<thead><tr><td>XXX", "<tbody><tr><td>X<thead><tr><td>XX<thead><tr><td>XXX<tfoot><tr><td>X X<tfoot><tr><td>X", "<tr><td>X<col width=90><tr><td>X", "<tfoot><tbody><thead>", "<thead><tr><td rowspan=5>X<tbody><tr><td>X"),
     ("*visibility: collapse", f"<style>$1{{visibility:collapse}}</style><table style='$2'><colgroup><col><col></colgroup><col><thead>{NINE}<tbody><tr><td colspan=2>XXXX<td rowspan=2>X<br>X<br>X<tr><td>X<td>XX</table>", *(f"{p}~{t}" for p in ("tr:nth-child(2)", "col:nth-child(2)", "thead", "tbody", "colgroup", "td:first-child", "table") for t in ("", "width:300px;height:250px;border-spacing:7px"))),
     ("cells of another direction", "<table border=1 style='$1'><tr><td style='writing-mode:$2'>XX XXX<td>X XX<tr style='writing-mode:$2'><td>XXX<td>X</table>", *(f"{t}~{w}" for t in ("", "width:200px;height:200px", "writing-mode:vertical-lr") for w in ("vertical-rl", "vertical-lr;direction:rtl", "horizontal-tb"))),
     ("right to left by attribute", "<table dir=rtl border=1 width=$><col width=50><tr><td>X<td colspan=2>XX<tr><td dir=ltr>X X<td>X<td>XXX</table>", "auto", "300"),

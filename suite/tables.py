@@ -8,10 +8,10 @@ random           plain random tables with a fixed seed
 text             the words of the same pages, against innerText
 long             5,000 rows of 5 cells in under a second (RULE)
 """
-import argparse, pathlib, random, re, subprocess, sys, tempfile, time
+import argparse, pathlib, random, re, subprocess, sys, tempfile
 
 from blocks import CHROMIUM, COUNT, RULE, WRONG, check, compare
-from engine import DEFAULT, HERE
+from engine import DEFAULT, HERE, ended, quickest
 from reference import browser
 
 REPORT = """<!doctype html><title>Report</title><style>
@@ -204,7 +204,9 @@ def text(o, folder, files):
             right = clean(tab.evaluate("document.body.innerText"))
             path = folder / f"{name.replace(' ', '-')}.html"
             path.write_text(page)
-            ours = clean(subprocess.run([o.engine, "text", path], capture_output=True, text=True, timeout=60).stdout)
+            done = subprocess.run([o.engine, "text", path], capture_output=True, text=True, timeout=60)
+            ended(f"text of {name}", done.returncode, said=done.stderr)
+            ours = clean(done.stdout)
             check(CHROMIUM, f"text of {name}", right == ours, next(((a, b) for a, b in zip(right, ours) if a != b), (len(right), len(ours))))
         context.close()
 
@@ -212,12 +214,8 @@ def text(o, folder, files):
 def long(o, folder):
     page = "<!doctype html><table border=1>" + "".join(f"<tr><td>{i}<td>name {i % 97}<td>some words in a cell<td align=right>{i * 37 % 1000}<td>ok" for i in range(5000)) + "</table>"
     (folder / "long.html").write_text(page)
-    times = []
-    for _ in range(3):  # the best of three, because the machine is shared
-        start = time.time()
-        code = subprocess.run([o.engine, "boxes", folder / "long.html", "table"], capture_output=True, timeout=60).returncode
-        times.append(time.time() - start)
-    check(RULE, "long: 5,000 rows of 5 cells in under a second", code == 0 and min(times) < 1, times)
+    is_done, times = quickest("5,000 rows", 1, o.engine, "boxes", folder / "long.html", "table")
+    check(RULE, "long: 5,000 rows of 5 cells in under a second", is_done and min(times) < 1, times)
 
 
 def main():

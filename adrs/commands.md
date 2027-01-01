@@ -21,7 +21,7 @@ Why: a script can tell "nothing there" from "could not look" without reading wor
 
 ## Text is what a reader sees
 
-`text` follows Chromium's `innerText`: no `script`, `style` or hidden words, an empty line between paragraphs, a tab between the cells of a table row. Control characters other than newline and tab are left out.
+`text` follows Chromium's `innerText`, and adds the words of folded parts, pictures, drawings, fields and buttons: no `script`, `style` or hidden words, an empty line between paragraphs, a tab between the cells of a table row. Control characters other than newline and tab are left out.
 
 Why: a page must not be able to drive the terminal.
 
@@ -39,7 +39,7 @@ The page is laid out as wide as the window and painted into pictures 8 rows high
 
 - A change of size lays the page out again and keeps the place. A key that is pressed during a movement counts from where the movement goes.
 - Fixed and sticky boxes are painted once, where they stand at the top of the page, because each strip is sent once.
-- The last line shows the title, errors, what is typed in a search, and what is left out: `script`, `form`, `video` and the number of missing files.
+- The last line shows the title, errors, what is typed in a search, and what is left out: `script`, `form`, `video`, `canvas`, `frame`, `drawing`, the number of missing files, and `hidden parts shown` for a page that would be almost blank without its scripts.
 - `q`, control-C, a signal and a panic all put the terminal back as it was and remove the picture files.
 
 ## The viewer takes nothing from the web

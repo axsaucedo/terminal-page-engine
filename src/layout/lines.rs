@@ -244,8 +244,10 @@ impl Work<'_> {
         let mut beside = Beside { floats: std::mem::take(&mut self.floats), loose: &measured.loose, inner, top: base, height: 0.0, ends, placed: Vec::new(), pending: Vec::new(), own: None };
         loop {
             let indent = indent(style, inner.inline, is_first);
-            let (first, count_before) = (beside.placed.len(), beside.floats.count());
+            let first = beside.placed.len();
             (beside.height, beside.own) = (0.0, None);
+            // The floats that keep their place when the line is laid out once more.
+            let mut kept = (first, beside.floats.count());
             let (line, height) = loop {
                 beside.top = base + top;
                 beside.ends = beside.floats.sides(beside.top, beside.height, ends);
@@ -287,6 +289,8 @@ impl Work<'_> {
                 {
                     (top, beside.height) = (below - base, 0.0);
                     beside.pending.clear();
+                    // The line went down because of them, so they don't come along.
+                    kept = (beside.placed.len(), beside.floats.count());
                     continue;
                 }
                 let start = if inner.flow.is_rtl { ends.1 - right } else { left - ends.0 };
@@ -304,9 +308,10 @@ impl Work<'_> {
                     out.children.truncate(before.0);
                     out.waiting.truncate(before.1);
                     (out.baselines, around) = (before.2, before.3);
-                    beside.placed.truncate(first);
-                    beside.floats.truncate(count_before);
+                    beside.placed.truncate(kept.0);
+                    beside.floats.truncate(kept.1);
                     beside.pending.clear();
+                    beside.own = beside.own.filter(|own| *own < kept.0);
                     beside.height = height;
                     continue;
                 }

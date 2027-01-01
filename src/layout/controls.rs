@@ -2,10 +2,12 @@
 
 use super::geometry::Flow;
 use super::tree::{Builder, Children, Kind, flat};
+use crate::style::values::Color;
+use crate::text::instead;
 use crate::parse::names as n;
 use crate::parse::tree::{NodeId, Ns, Tree};
 use crate::pictures::Natural;
-use crate::style::properties::{Align, AlignWord, BoxSizing, Computed, Display, LineHeight, Overflow, Size, Visibility};
+use crate::style::properties::{TextWrapMode, WhiteSpaceCollapse, Align, AlignWord, BoxSizing, Computed, Display, LineHeight, Overflow, Size, Visibility};
 use crate::style::values::Length;
 use std::rc::Rc;
 
@@ -156,8 +158,11 @@ impl Builder<'_> {
         };
         let as_it_is = |_: &mut Computed| {};
         match control {
-            Control::Field(count) => part(self, "", Some(letters(count)), None, &as_it_is),
-            Control::Date(width, more, height) => part(self, "", Some(width + more * metrics.zero_width as f32), Some(line + height), &as_it_is),
+            Control::Field(count) => {
+                let (words, is_hint) = instead::field(self.tree, node).unwrap_or_default();
+                part(self, &words, Some(letters(count)), None, &|style| typed(style, is_hint, false));
+            }
+            Control::Date(width, more, height) => part(self, &instead::field(self.tree, node).unwrap_or_default().0, Some(width + more * metrics.zero_width as f32), Some(line + height), &as_it_is),
             Control::File => part(self, "", Some((metrics.zero_width * 34.0).ceil() as f32), None, &|style| pad(style, 3.0, [0.0; 2])),
             Control::Words => {
                 let usual = match &*kind_of(self.tree, node) {
@@ -174,7 +179,11 @@ impl Builder<'_> {
                 // The 16 are for a bar to scroll with.
                 let width = (metrics.letter.0 * count(n::COLS).unwrap_or(20) as f64).ceil() as f32 + if is_hidden { 0.0 } else { 16.0 };
                 let height = count(n::ROWS).unwrap_or(2) as f32 * super::lines::line_height(&around, &metrics);
-                part(self, "", Some(width), Some(height), &|style| Rc::make_mut(&mut style.flex).align_content = Align::NORMAL);
+                let (words, is_hint) = instead::field(self.tree, node).unwrap_or_default();
+                part(self, &words, Some(width), Some(height), &|style| {
+                    Rc::make_mut(&mut style.flex).align_content = Align::NORMAL;
+                    typed(style, is_hint, true);
+                });
             }
             Control::Menu => {
                 // The arrow stands in the room at the end.
@@ -219,4 +228,16 @@ fn pad(style: &mut Computed, block: f32, [start, end]: [f32; 2]) {
     let sides = Flow::of(style).edges(super::geometry::Sides { inline_start: start, inline_end: end, block_start: block, block_end: block });
     let layout = Rc::make_mut(&mut style.layout);
     [layout.padding_top, layout.padding_right, layout.padding_bottom, layout.padding_left] = sides.map(Length::Px);
+}
+
+/// How the words in a field look: a hint is grey, and what is too long is cut.
+fn typed(style: &mut Computed, is_hint: bool, wraps: bool) {
+    let text = Rc::make_mut(&mut style.text);
+    text.white_space_collapse = WhiteSpaceCollapse::Preserve;
+    text.text_wrap_mode = if wraps { TextWrapMode::Wrap } else { TextWrapMode::Nowrap };
+    if is_hint {
+        text.color = Color::rgba(117, 117, 117, 1.0);
+    }
+    let layout = Rc::make_mut(&mut style.layout);
+    (layout.overflow_x, layout.overflow_y) = (Overflow::Clip, Overflow::Clip);
 }

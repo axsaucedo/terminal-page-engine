@@ -122,6 +122,16 @@ impl Tree {
     }
 
     /// The value of an attribute without a namespace: `tree.attr(node, names::HREF)`.
+    /// Opens a details element, or closes it again.
+    pub fn fold(&mut self, id: NodeId) {
+        let Data::Element(element) = &mut self[id].data else { return };
+        let count = element.attrs.len();
+        element.attrs.retain(|attr| attr.name != n::OPEN);
+        if element.attrs.len() == count {
+            element.attrs.push(Attr { ns: AttrNs::None, name: n::OPEN, value: String::new() });
+        }
+    }
+
     pub fn attr(&self, id: NodeId, name: Name) -> Option<&str> {
         let mut attrs = self.element(id)?.attrs.iter();
         attrs.find(|attr| attr.name == name && attr.ns == AttrNs::None).map(|attr| attr.value.as_str())

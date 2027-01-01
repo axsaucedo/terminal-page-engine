@@ -354,51 +354,28 @@ impl Support<'_, '_> {
             return Some(false);
         }
         if self.names.find(&name).is_none() {
-            return Some(is_known_elsewhere(&name, &value, &(self.context)()));
+            let plain = name.to_ascii_lowercase();
+            let plain = plain.strip_prefix("-webkit-").unwrap_or(&plain);
+            return Some(IDLE.split_ascii_whitespace().any(|idle| idle == plain));
+        }
+        if is_only_read(&name, &value) {
+            return Some(false);
         }
         Some(declarations::read(self.names, &name, value, false, false, &mut (self.context)(), &mut Vec::new()))
     }
 }
 
-/// The properties that Chromium takes and this program does not, with the words each one takes. Measured in Chromium itself.
-/// A page asks for them to choose between two styles, so the answer must be the same.
-const ELSEWHERE: &str = include_str!("elsewhere.txt");
+/// Properties that change nothing on a page that stands still. To know them is to leave them out, so the answer is yes.
+const IDLE: &str = "accent-color animation caret-color cursor overscroll-behavior pointer-events resize scroll-behavior scroll-margin scroll-padding
+    scroll-snap-align scroll-snap-type scrollbar-color scrollbar-gutter scrollbar-width touch-action transition user-select";
 
-fn is_known_elsewhere(name: &str, value: &[Token], x: &Context) -> bool {
+/// What is read and then not done. A page has other rules for programs without it, and those are the ones for us.
+fn is_only_read(name: &str, value: &[Token]) -> bool {
+    let is_word = |token: &Token, word: &str| matches!(token, Token::Ident(ident) if ident.eq_ignore_ascii_case(word));
     let name = name.to_ascii_lowercase();
-    let Some(line) = ELSEWHERE.lines().find(|line| line.split(' ').next() == Some(&name)) else { return false };
-    if declarations::wide(value).is_some() || declarations::has_var(value) {
-        return true;
-    }
-    let takes = |word: &str| line.split(' ').skip(1).any(|known| known == word);
-    let mut c = Cursor::new(value);
-    if takes("<color>") && x.color(&mut c).is_some() && c.is_done() {
-        return true;
-    }
-    match value {
-        [Token::Ident(word)] => {
-            takes(&word.to_ascii_lowercase()) || takes(if word.starts_with("--") { "<dashed>" } else { "<name>" })
-        }
-        [Token::Function(name), ..] => {
-            let name = name.to_ascii_lowercase();
-            takes(&format!("{name}()"))
-                || (matches!(name.as_str(), "calc" | "min" | "max" | "clamp") && takes("<length>"))
-        }
-        [Token::Number(number)] => {
-            takes("<number>")
-                || (number.value == 0.0 && (takes("<length>") || takes("<zero>")))
-                || (number.is_integer && takes("<integer>"))
-        }
-        [Token::Dimension(_, unit)] => match unit.to_ascii_lowercase().as_str() {
-            "s" | "ms" => takes("<time>"),
-            "deg" | "rad" | "turn" | "grad" => takes("<angle>"),
-            _ => takes("<length>"),
-        },
-        [Token::Percent(_)] => takes("<percent>"),
-        [Token::Text(_)] => takes("<text>"),
-        [Token::Url(_)] => takes("<url>"),
-        // Several words are too many ways to list. If the first one fits, the rest most likely does.
-        [first, rest @ ..] if !rest.is_empty() => is_known_elsewhere(&name, std::slice::from_ref(first), x),
-        _ => false,
-    }
+    let name = name.strip_prefix("-webkit-").unwrap_or(&name);
+    name.starts_with("container")
+        || matches!(name, "columns" | "column-count" | "column-width")
+        || name == "mask-composite" && !value.iter().any(|token| is_word(token, "add") || is_word(token, "source-over"))
+        || value.iter().any(|token| is_word(token, "subgrid"))
 }

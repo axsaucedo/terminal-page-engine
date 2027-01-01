@@ -1,10 +1,10 @@
 //! From what a person types to the tree of a page: files, addresses, the network, types and encodings.
 
-use crate::mac;
 use crate::parse::builder;
 use crate::parse::names as n;
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{Attr, AttrNs, DOCUMENT, NodeId, Ns, Quirks, Tree};
+use std::collections::HashSet;
 use crate::parse::url::{self, Url};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -41,6 +41,12 @@ pub struct Page {
     pub deadline: Instant,
     /// For the plain text no font is loaded, because no width matters.
     pub is_plain: bool,
+    /// What the page hides until a script shows it is shown, because almost nothing is left without it.
+    pub shows_hidden: bool,
+    /// But not these, which would lie over the page.
+    pub stays_hidden: HashSet<NodeId>,
+    /// Unless they are all that there is to read. Then they stand one after the other.
+    pub lays_down: bool,
 }
 
 /// Opens what a person typed: `-`, the name of a file or a pipe, or an address.
@@ -130,7 +136,7 @@ fn page(bytes: &[u8], url: Url, header: Option<Encoding>, is_html: bool, guess: 
     let encoding = mark(bytes).or(header).or_else(meta).unwrap_or(guess);
     let text = decode(bytes, encoding);
     let tree = if is_html { builder::parse(&text, false) } else { plain_text(&text) };
-    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL, is_plain: false }
+    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL, is_plain: false, shows_hidden: false, stays_hidden: HashSet::new(), lays_down: false }
 }
 
 /// Text without tags stands in one `pre`, as in Chromium.
@@ -668,66 +674,16 @@ pub enum Encoding {
     Utf16Le,
     Utf16Be,
     Windows1252,
-    /// Encodings that hide markup are not decoded: the whole page is one U+FFFD.
-    Replacement,
-    UserDefined,
-    /// One that CoreFoundation decodes, by its number there.
-    System(u32),
 }
 
 /// The labels of the Encoding standard, https://encoding.spec.whatwg.org/#names-and-labels.
 #[rustfmt::skip]
 const LABELS: &[(Encoding, &str)] = { use Encoding::*; &[
     (Utf8, "unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8"),
-    (System(0x041B), "866 cp866 csibm866 ibm866"),
-    (System(0x0202), "csisolatin2 iso-8859-2 iso-ir-101 iso8859-2 iso88592 iso_8859-2 iso_8859-2:1987 l2 \
-        latin2"),
-    (System(0x0203), "csisolatin3 iso-8859-3 iso-ir-109 iso8859-3 iso88593 iso_8859-3 iso_8859-3:1988 l3 \
-        latin3"),
-    (System(0x0204), "csisolatin4 iso-8859-4 iso-ir-110 iso8859-4 iso88594 iso_8859-4 iso_8859-4:1988 l4 \
-        latin4"),
-    (System(0x0205), "csisolatincyrillic cyrillic iso-8859-5 iso-ir-144 iso8859-5 iso88595 iso_8859-5 \
-        iso_8859-5:1988"),
-    (System(0x0206), "arabic asmo-708 csiso88596e csiso88596i csisolatinarabic ecma-114 iso-8859-6 \
-        iso-8859-6-e iso-8859-6-i iso-ir-127 iso8859-6 iso88596 iso_8859-6 iso_8859-6:1987"),
-    (System(0x0207), "csisolatingreek ecma-118 elot_928 greek greek8 iso-8859-7 iso-ir-126 iso8859-7 \
-        iso88597 iso_8859-7 iso_8859-7:1987 sun_eu_greek"),
-    (System(0x0208), "csiso88598e csisolatinhebrew hebrew iso-8859-8 iso-8859-8-e iso-ir-138 iso8859-8 \
-        iso88598 iso_8859-8 iso_8859-8:1988 visual"),
-    (System(0x0208), "csiso88598i iso-8859-8-i logical"),
-    (System(0x020A), "csisolatin6 iso-8859-10 iso-ir-157 iso8859-10 iso885910 l6 latin6"),
-    (System(0x020D), "iso-8859-13 iso8859-13 iso885913"),
-    (System(0x020E), "iso-8859-14 iso8859-14 iso885914"),
-    (System(0x020F), "csisolatin9 iso-8859-15 iso8859-15 iso885915 iso_8859-15 l9"),
-    (System(0x0210), "iso-8859-16"),
-    (System(0x0A02), "cskoi8r koi koi8 koi8-r koi8_r"),
-    (System(0x0A08), "koi8-ru koi8-u"),
-    (System(0x0000), "csmacintosh mac macintosh x-mac-roman"),
-    (System(0x041D), "dos-874 iso-8859-11 iso8859-11 iso885911 tis-620 windows-874"),
-    (System(0x0501), "cp1250 windows-1250 x-cp1250"),
-    (System(0x0502), "cp1251 windows-1251 x-cp1251"),
     (Windows1252, "ansi_x3.4-1968 ascii cp1252 cp819 csisolatin1 ibm819 iso-8859-1 iso-ir-100 iso8859-1 \
         iso88591 iso_8859-1 iso_8859-1:1987 l1 latin1 us-ascii windows-1252 x-cp1252"),
-    (System(0x0503), "cp1253 windows-1253 x-cp1253"),
-    (System(0x0504), "cp1254 csisolatin5 iso-8859-9 iso-ir-148 iso8859-9 iso88599 iso_8859-9 iso_8859-9:1989 \
-        l5 latin5 windows-1254 x-cp1254"),
-    (System(0x0505), "cp1255 windows-1255 x-cp1255"),
-    (System(0x0506), "cp1256 windows-1256 x-cp1256"),
-    (System(0x0507), "cp1257 windows-1257 x-cp1257"),
-    (System(0x0508), "cp1258 windows-1258 x-cp1258"),
-    (System(0x0098), "x-mac-cyrillic x-mac-ukrainian"),
-    (System(0x0632), "chinese csgb2312 csiso58gb231280 gb2312 gb_2312 gb_2312-80 gbk iso-ir-58 x-gbk"),
-    (System(0x0632), "gb18030"),
-    (System(0x0A06), "big5 big5-hkscs cn-big5 csbig5 x-x-big5"),
-    (System(0x0920), "cseucpkdfmtjapanese euc-jp x-euc-jp"),
-    (System(0x0820), "csiso2022jp iso-2022-jp"),
-    (System(0x0420), "csshiftjis ms932 ms_kanji shift-jis shift_jis sjis windows-31j x-sjis"),
-    (System(0x0422), "cseuckr csksc56011987 euc-kr iso-ir-149 korean ks_c_5601-1987 ks_c_5601-1989 ksc5601 \
-        ksc_5601 windows-949"),
-    (Replacement, "csiso2022kr hz-gb-2312 iso-2022-cn iso-2022-cn-ext iso-2022-kr replacement"),
     (Utf16Be, "unicodefffe utf-16be"),
     (Utf16Le, "csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff utf-16 utf-16le"),
-    (UserDefined, "x-user-defined"),
 ]};
 
 fn label(text: &str) -> Option<Encoding> {
@@ -742,7 +698,6 @@ fn label(text: &str) -> Option<Encoding> {
 fn in_ascii(text: &[u8]) -> Option<Encoding> {
     label(&String::from_utf8_lossy(text)).map(|encoding| match encoding {
         Encoding::Utf16Le | Encoding::Utf16Be => Encoding::Utf8,
-        Encoding::UserDefined => Encoding::Windows1252,
         other => other,
     })
 }
@@ -826,12 +781,6 @@ fn decode(bytes: &[u8], encoding: Encoding) -> String {
         Encoding::Utf16Le => utf16(u16::from_le_bytes),
         Encoding::Utf16Be => utf16(u16::from_be_bytes),
         Encoding::Windows1252 => bytes.iter().map(|&b| windows_1252(b)).collect(),
-        Encoding::Replacement => if bytes.is_empty() { "" } else { "\u{FFFD}" }.to_string(),
-        Encoding::UserDefined => bytes
-            .iter()
-            .map(|&b| if b < 0x80 { b as char } else { char::from_u32(0xF700 + b as u32).unwrap_or(' ') })
-            .collect(),
-        Encoding::System(number) => decode_system(bytes, number),
     }
 }
 
@@ -841,101 +790,4 @@ fn windows_1252(byte: u8) -> char {
         '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
     ];
     if (0x80..0xA0).contains(&byte) { HIGH[byte as usize - 0x80] } else { byte as char }
-}
-
-const ISO_2022_JP: u32 = 0x0820;
-const EUC_JP: u32 = 0x0920;
-const SHIFT_JIS: u32 = 0x0420;
-
-fn decode_system(bytes: &[u8], encoding: u32) -> String {
-    // Japanese, simplified Chinese, Korean and traditional Chinese.
-    if !matches!(encoding, SHIFT_JIS | EUC_JP | ISO_2022_JP | 0x0632 | 0x0422 | 0x0A06) {
-        return decode_single_bytes(bytes, encoding);
-    }
-    if encoding == ISO_2022_JP {
-        // It starts afresh on every line, so a broken line costs no other.
-        let line =
-            |line: &[u8]| mac::decode(line, encoding).unwrap_or_else(|| String::from_utf8_lossy(line).into_owned());
-        return bytes.split_inclusive(|&b| b == b'\n').map(line).collect();
-    }
-    let whole = if encoding == EUC_JP { None } else { mac::decode(bytes, encoding) };
-    whole.unwrap_or_else(|| decode_pairs(bytes, encoding))
-}
-
-/// One table for the upper half. Where CoreFoundation differs from the Encoding standard, the standard counts.
-fn decode_single_bytes(bytes: &[u8], encoding: u32) -> String {
-    const DIFFERENT: &[(u32, u8, char)] = &[
-        (0x0207, 0xA4, '€'),
-        (0x0207, 0xA5, '₯'),
-        (0x0207, 0xAA, '\u{37A}'),
-        (0x0208, 0xAF, '\u{AF}'),
-        (0x0208, 0xFD, '\u{200E}'),
-        (0x0208, 0xFE, '\u{200F}'),
-        (0x020D, 0xFF, '’'),
-        (0x0505, 0xCA, '\u{5BA}'),
-        (0x0506, 0x8A, '\u{679}'),
-        (0x0506, 0x8F, '\u{688}'),
-        (0x0506, 0x98, '\u{6A9}'),
-        (0x0506, 0x9A, '\u{691}'),
-        (0x0506, 0x9F, '\u{6BA}'),
-        (0x0506, 0xAA, '\u{6BE}'),
-        (0x0506, 0xC0, '\u{6C1}'),
-        (0x0506, 0xFF, '\u{6D2}'),
-        (0x0A02, 0x95, '\u{2219}'),
-        (0x0A08, 0xAE, 'ў'),
-        (0x0A08, 0xBE, 'Ў'),
-    ];
-    let upper = |byte: u8| {
-        let different = DIFFERENT.iter().find(|(e, b, _)| *e == encoding && *b == byte).map(|(.., c)| *c);
-        let system = || mac::decode(&[byte], encoding)?.chars().next();
-        different.or_else(system).unwrap_or(if byte < 0xA0 { byte as char } else { char::REPLACEMENT_CHARACTER })
-    };
-    let table: Vec<char> = (0..=255).map(|byte| if byte < 0x80 { byte as char } else { upper(byte) }).collect();
-    bytes.iter().map(|&byte| table[byte as usize]).collect()
-}
-
-/// CoreFoundation gives up at the first byte that is not valid. So the text goes in character by character.
-fn decode_pairs(bytes: &[u8], encoding: u32) -> String {
-    let (mut out, mut at) = (String::new(), 0);
-    while at < bytes.len() {
-        let rest = &bytes[at..];
-        let one = |length: usize| Some((length, mac::decode(rest.get(..length)?, encoding)?));
-        let found = match encoding {
-            _ if rest[0] < 0x80 || (rest[0] == 0x80 && encoding == SHIFT_JIS) => {
-                Some((1, (rest[0] as char).to_string()))
-            }
-            EUC_JP => decode_euc_jp(rest),
-            _ => [1, 2, 4].into_iter().find_map(one),
-        };
-        let is_lead = match encoding {
-            SHIFT_JIS => matches!(rest[0], 0x81..=0x9F | 0xE0..=0xFC),
-            EUC_JP => matches!(rest[0], 0x8E | 0x8F | 0xA1..=0xFE),
-            _ => matches!(rest[0], 0x81..=0xFE),
-        };
-        // A pair that means nothing is one mistake, but an ASCII character is never lost with it.
-        let wrong = if is_lead && rest.get(1).is_some_and(|&next| next >= 0x80) { 2 } else { 1 };
-        let (length, text) = found.unwrap_or((wrong, "\u{FFFD}".into()));
-        out.push_str(&text);
-        at += length;
-    }
-    out
-}
-
-/// The pairs go through Shift_JIS, which holds the same table in another order. EUC-JP itself is loose in CoreFoundation
-/// and gives other characters for many of them.
-fn decode_euc_jp(bytes: &[u8]) -> Option<(usize, String)> {
-    match *bytes {
-        [0x8E, kana @ 0xA1..=0xDF, ..] => Some((2, mac::decode(&[kana], SHIFT_JIS)?)),
-        // The rare second table, JIS X 0212, by way of ISO-2022-JP-1.
-        [0x8F, row @ 0xA1..=0xFE, cell @ 0xA1..=0xFE, ..] => {
-            Some((3, mac::decode(&[0x1B, b'$', b'(', b'D', row & 0x7F, cell & 0x7F, 0x1B, b'(', b'B'], 0x0822)?))
-        }
-        [row @ 0xA1..=0xFE, cell @ 0xA1..=0xFE, ..] => {
-            let (row, cell) = (row - 0xA0, cell - 0xA0);
-            let first = (row - 1) / 2 + if row <= 62 { 0x81 } else { 0xC1 };
-            let second = if row % 2 == 0 { cell + 0x9E } else { cell + if cell < 64 { 0x3F } else { 0x40 } };
-            Some((2, mac::decode(&[first, second], SHIFT_JIS)?))
-        }
-        _ => None,
-    }
 }

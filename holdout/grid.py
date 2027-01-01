@@ -9,12 +9,12 @@ Pages stay in tmp/grid/pages. The options, the engines and how a page is judged 
 Source of truth: live Chromium, scripts off, on every check. Firefox agrees on 92 of 100 rules and on half of the grids of "random". It does not
 finish the page that is 20 grids of alternating directions deep in 2 minutes, so ask it group by group and leave out "nested".
 """
-import random, re, sys
+import re, sys
 
 import blocks, flex
-from blocks import CASES, FITS, add
+from blocks import CASES, FITS
 from flex import ALIGN, BASE, SHEET, SPREAD
-from flow import FLAT, styled
+from flow import styled
 
 # --- 1. whole documents, as a person or an agent writes them ---
 

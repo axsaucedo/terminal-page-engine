@@ -10,7 +10,7 @@ The last pages of "nested" are 40 flexboxes deep. An engine that does not keep r
 they show what is caught. "blocks" is given the right "display", or that word alone would fail every page.
 Source of truth: live Chromium, scripts off, on every check.
 """
-import argparse, collections, os, random, re, sys
+import argparse, collections, random, re, sys
 
 import blocks, flow
 from blocks import BROWSERS, CASES, DEFAULT, DONE, ERROR, FITS, LENGTHS, PADS, ROOT, SPACES, add, changed, file_of, ink, table
@@ -257,7 +257,7 @@ def run(name, words, fill):
         counts[case.group][0] += not wrong
         counts[case.group][1] += 1
         kinds[wrong and wrong[0]] += 1
-        if wrong or not (args.fails or case.group in ("random", "mixed")):
+        if wrong or not args.fails:  # all of them, since known.py counts the lines
             title = " ".join(case.name.split())
             print(ink("FAIL", ERROR) if wrong else ink("ok  ", DONE), f"[live Chromium] {case.group}: {title}" + (f": {wrong[1]} ({file_of(n)})" if wrong else ""))
     good, total = map(sum, zip(*counts.values()))

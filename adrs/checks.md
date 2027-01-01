@@ -2,7 +2,7 @@
 
 Scope: `suite/`, `holdout/`, `Makefile`
 
-How we know that the engine is right. Every check drives the real program from outside, and every check names where its expected answer comes from: a published specification or its tests, a real program run live, or only our own rule. `make test` prints the count of each.
+How we know that the engine is right. Every check drives the real program from outside, and every check names where its expected answer comes from: a published specification or its tests, a real program run live, or only our own rule. `make test` prints the count of each, and `make test-all` runs the checks in `holdout/` too, one piece after the other, since there is one browser for all.
 
 ## The score is a count of published subtests
 
@@ -11,6 +11,10 @@ The layout score is the number of subtests passed out of 10,260 in 884 files of 
 ## Nothing may be lost
 
 `suite/passed/` lists every open check that passes. `make test` fails if one of them fails now, `make score` shows what is new and what is lost since the last commit, and `make accept` adds what passes. A timeout is asked once more, of a fresh process, before it counts.
+
+## A list of known failures that only gets shorter
+
+`make test-all` still runs what is red, and is green when nothing fails that isn't in `suite/known.txt`. One that is right again is named, and `suite/known.py shorter` takes it off the list, which never adds a line. A held check stands there by a code alone. A crash, a check that did not end and a piece that was cut off are never known. A browser that doesn't start ends the whole run at once, and red.
 
 ## Chromium is the reference, run live
 

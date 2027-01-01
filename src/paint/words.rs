@@ -193,24 +193,52 @@ impl Scene<'_> {
         if ink[3] > 0 {
             for (glyph, at) in &glyphs {
                 let (map, at) = if line.is_vertical { self.turned(&line, glyph, *at, map) } else { (map, *at) };
-                let Some((stamp, x, y)) = self.stamp(glyph, map, at, brush.area()) else { continue };
-                let area = stamp.mask.area;
-                let moved = Area { x0: area.x0 + x, x1: area.x1 + x, y0: area.y0 + y, y1: area.y1 + y };
-                match &stamp.colors {
-                    Some(colors) => {
-                        let wide = area.wide();
-                        let pick = |x: i32, y: i32| super::raster::faded(colors[(y - moved.y0) as usize * wide + (x - moved.x0) as usize], ink[3]);
-                        brush.canvas.fill(&Shape::Rect(moved), brush.clip, &Source::Each(&pick), &over);
-                    }
-                    None => {
-                        let mask = Mask { area: moved, cover: stamp.mask.cover.clone() };
-                        brush.put(&mask, &Source::Plain(ink));
-                    }
-                }
+                self.put(brush, glyph, map, at, ink);
             }
         }
         for decoration in decorations.iter().filter(|decoration| decoration.is_through) {
             self.decorate(brush, map, decoration, seen, &glyphs, only);
+        }
+    }
+
+    /// Words in a box that has no text of its own, from its upper left corner on, and cut where it ends.
+    pub fn label(&self, brush: &mut Brush, words: &str, style: &Computed, room: Rect) {
+        let metrics = self.styles.fonts.metrics(&style.font);
+        let (high, ink) = ((metrics.ascent + metrics.descent).ceil(), pixel(style.text.color));
+        let (mut left, mut top) = (0.0, 0.0);
+        for word in words.split_whitespace() {
+            let shaped = shape(&self.styles.fonts, &word.chars().chain([' ']).collect::<Vec<_>>(), style, None);
+            let wide: f64 = shaped.widths.iter().take(shaped.widths.len() - 1).sum();
+            if left > 0.0 && left + wide > room.width() {
+                (left, top) = (0.0, top + high);
+            }
+            if wide > room.width() || top + high > room.height() + 1.0 {
+                return;
+            }
+            let mut pens = vec![left];
+            shaped.widths.iter().for_each(|width| pens.push(pens[pens.len() - 1] + width));
+            for glyph in &shaped.glyphs {
+                let at = (room.left + pens[glyph.at] + glyph.off.0 as f64, room.top + top + metrics.ascent - glyph.off.1 as f64);
+                self.put(brush, glyph, brush.map, at, ink);
+            }
+            left = pens[pens.len() - 1];
+        }
+    }
+
+    fn put(&self, brush: &mut Brush, glyph: &Glyph, map: Map, at: P, ink: super::raster::Pixel) {
+        let Some((stamp, x, y)) = self.stamp(glyph, map, at, brush.area()) else { return };
+        let area = stamp.mask.area;
+        let moved = Area { x0: area.x0 + x, x1: area.x1 + x, y0: area.y0 + y, y1: area.y1 + y };
+        match &stamp.colors {
+            Some(colors) => {
+                let wide = area.wide();
+                let pick = |x: i32, y: i32| super::raster::faded(colors[(y - moved.y0) as usize * wide + (x - moved.x0) as usize], ink[3]);
+                brush.canvas.fill(&Shape::Rect(moved), brush.clip, &Source::Each(&pick), &over);
+            }
+            None => {
+                let mask = Mask { area: moved, cover: stamp.mask.cover.clone() };
+                brush.put(&mask, &Source::Plain(ink));
+            }
         }
     }
 

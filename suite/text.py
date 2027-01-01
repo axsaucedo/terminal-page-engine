@@ -5,14 +5,16 @@
 article  a real page with headings, links, bold words, code and long addresses, at three widths
 rules    short paragraphs for one rule each, many to a page
 random   random paragraphs with a fixed seed
-plain    the command text prints innerText with every space and empty line, for a page of all rules and for the real pages
+plain    the command text prints innerText, with the words that it adds by our rule, with every space and empty line, for a page of all rules and for the real pages
 
 Each compares the box of every element, and the place and size of every word on every line, which Chromium gives through Range.getClientRects.
 Our program answers the request of pages.py with "words": true, and each element then has a list of [left, top, width, height, word].
 """
 import argparse, asyncio, collections, pathlib, random, re, subprocess, sys, tempfile
 
-from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
+from engine import DATA, DEFAULT, HERE, Program, ended, in_browser, serve
+from look import numbered
+from opening import WORDS
 
 WRONG, COUNT = [], collections.Counter()
 ARTICLE, WIDTHS = "lua-manual", (400, 700, 1000)
@@ -74,7 +76,6 @@ RULES = {
 }
 
 # ADR-003 leaves the words of select and svg out on both sides.
-PLAIN = "() => { for (const e of document.querySelectorAll('svg, select')) e.replaceChildren(); return document.body.innerText; }"
 EVERYTHING = """<!doctype html><meta charset=utf-8><body><div>one<p>two</p>three<br>four <b>x </b> y<table><caption>cap</caption><tr><td>1<td>2<tr><td> <td>3<p>4</table>
 <span style="visibility: hidden">hid<b style="visibility: visible">seen</b></span> z<div style="display: flex"><i>f</i> <i>g</i></div><div style="display: inline-block">ib<p>q</p></div>w
 <details>loose<summary>s</summary>in</details><details open><summary>s</summary>in</details><ul><li>l<li>m</ul><button>btn<div>u</div></button><textarea>ta</textarea><input value=v><video>vv</video>
@@ -85,6 +86,7 @@ EVERYTHING = """<!doctype html><meta charset=utf-8><body><div>one<p>two</p>three
 
 def check(name, is_right, seen):
     COUNT["Chromium run live"] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         print(f"wrong: {name}\n  " + "\n  ".join(seen[:6])[:1500])
@@ -166,10 +168,12 @@ def plain(o, folder, names):
 
     async def visit(tab, name):
         await tab.goto(base + name)
-        return await tab.evaluate(PLAIN)
+        return await tab.evaluate(WORDS)
     right = asyncio.run(in_browser("chromium", names.values(), visit, size=(1000, 800), scripts=False))[0]
     for name, file in names.items():
-        ours = subprocess.run([o.engine, "text", folder / file], capture_output=True, text=True).stdout.split("\n")
+        done = subprocess.run([o.engine, "text", folder / file], capture_output=True, text=True)
+        ended(f"text of {name}", done.returncode, said=done.stderr)
+        ours = done.stdout.split("\n")
         # Our program ends the last line, and leaves out what could drive the terminal.
         want = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", right[file]).rstrip("\n").split("\n")
         while len(ours) > 1 and not ours[-1]:

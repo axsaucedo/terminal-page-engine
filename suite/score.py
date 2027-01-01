@@ -12,7 +12,8 @@
 import argparse, asyncio, collections, hashlib, json, os, pathlib, shlex, subprocess, sys, time
 
 import layout, look, pages, parsing, pictures
-from engine import DATA, DEFAULT, HERE, MAIN
+from engine import CRASH, DATA, DEFAULT, HERE, MAIN
+from reference import DEAD
 
 SPEC, LIVE, OURS = "a published specification or its tests", "a real program run live", "our own rule"
 SETS = {"tokens": SPEC, "tree": SPEC, "url": SPEC, "layout": SPEC, "pages": LIVE, "style": LIVE, "text": LIVE, "boxes": LIVE, "pictures": LIVE}
@@ -106,6 +107,7 @@ def own_checks(o, sets):
         page = str(HERE / ".github/adrs/001-page-engine/research/spikes/real-pages/reports/report-plain.html")
         todo["compare names broken boxes"] = [here + "/compare.py", "check"]
         todo["the viewer shows, scrolls, follows, searches and leaves the terminal as it was"] = [here + "/pane.py"]
+        todo["what the engine does not know is skipped, and never its words"] = [here + "/rest.py", "--engine", o.engine]
         todo["the look of compare"] = [here + "/look.py", "check", py, here + "/compare.py", page, "--engine", "chromium"]
     failed = []
     for name, command in todo.items():
@@ -114,6 +116,10 @@ def own_checks(o, sets):
         if done.returncode:
             failed.append(name)
             print(done.stdout + done.stderr)
+            if dead := DEAD.search(done.stderr):
+                sys.exit(f"{dead[1]}, so the checks end here")
+        else:  # a check can be right although the engine died behind its answer
+            print(*(line for line in (done.stdout + done.stderr).splitlines(True) if "no result: " in line or CRASH.search(line)), sep="", end="")
     return failed, len(todo)
 
 
@@ -197,6 +203,7 @@ def main():
     fair = True
     if "layout" in sets and any(kept["layout"]["results"].values()):
         fair = asyncio.run(layout.changed(o.engine, o.data / "layout"))
+        print(end="" if fair else look.ink("wrong  ", look.ERROR) + "the question with changed pages\n")
     print(f"{count} more checks by {OURS}, {len(failed)} wrong")
     print(look.ink("nothing is lost" if not lost else f"{lost} checks that passed fail now", look.DONE if not lost else look.ERROR))
     return bool(lost or failed or not fair)

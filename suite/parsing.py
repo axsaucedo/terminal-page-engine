@@ -13,7 +13,7 @@ Our program is one process for all cases, "CMD serve FOLDER" with an empty folde
 
 Keys that a case does not need are left out. On a crash, a hang or a line that is not JSON the case fails and the engine is started again.
 """
-import argparse, collections, glob, json, os, re, sys
+import argparse, collections, glob, json, os, re
 
 from engine import BROWSERS, DATA, DEFAULT, Program
 

@@ -9,6 +9,7 @@ use crate::parse::url::{self, Url};
 use crate::style::properties::{Content, ContentPart, Display, Image};
 use crate::style::{Styles, Screen};
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -139,6 +140,10 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32), with_grounds
     let texts: Vec<&str> = wanted.iter().map(|url| &**url).collect();
     let (from, root, deadline) = (&page.url, page.root.as_deref(), page.deadline);
     let load = |text: &str| {
+        // Only the check of a picture that breaks sets this to the end of its address, see suite/opening.py.
+        if std::env::var("PAGE_ENGINE_PANIC").is_ok_and(|end| text.ends_with(&end)) {
+            panic!("told to");
+        }
         let url: Url = url::parse(text, None).ok_or(format!("not a valid address: {text}"))?;
         let (url, _, bytes) = load::load_part(&url, from, root, deadline)?;
         let natural = natural(&bytes).ok_or_else(|| format!("not a picture: {}", short(&url.to_string())))?;
@@ -149,7 +154,8 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32), with_grounds
     let work = || {
         let mut out = Vec::new();
         while let Some((i, text)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, *texts.get(i)?))) {
-            out.push((i, load(text)));
+            // One that breaks takes no other with it, and is named.
+            out.push((i, catch_unwind(AssertUnwindSafe(|| load(text))).unwrap_or_else(|_| Err("a picture broke the engine".into()))));
         }
         out
     };

@@ -52,7 +52,7 @@ fn request(line: &[u8], root: &Path) -> Result<Json, String> {
         "url" => Ok(url(input()?, &request)),
         "style" => styles(&request, root),
         "boxes" => {
-            let (mut page, mut styles, view) = open(&request, root)?;
+            let (mut page, mut styles, view) = open(&request, root, style::compute)?;
             pictures::load(&mut page, &mut styles, view, false);
             boxes::all(&page.tree, &styles, view, matches!(request.get("words"), Some(Json::Bool(true))))
         }
@@ -130,7 +130,7 @@ fn url(input: &str, request: &Json) -> Json {
 }
 
 /// The page of a request, its styles, and the size of its window.
-fn open(request: &Json, root: &Path) -> Result<(load::Page, style::Styles, (u32, u32)), String> {
+fn open(request: &Json, root: &Path, compute: fn(&mut load::Page, (u32, u32)) -> style::Styles) -> Result<(load::Page, style::Styles, (u32, u32)), String> {
     let name = request.get("page").and_then(Json::as_str).ok_or("the request has no page")?;
     let size = |name: &str, usual: u32| match request.get(name) {
         Some(Json::Number(number)) => *number as u32,
@@ -140,7 +140,7 @@ fn open(request: &Json, root: &Path) -> Result<(load::Page, style::Styles, (u32,
     let mut page = load::open(root.join(name).as_os_str())?;
     page.root = Some(root);
     let view = (size("width", 1000), size("height", 800));
-    let styles = style::compute(&mut page, view);
+    let styles = compute(&mut page, view);
     Ok((page, styles, view))
 }
 
@@ -172,7 +172,7 @@ fn styles(request: &Json, root: &Path) -> Result<Json, String> {
         Some(Json::List(names)) => names.iter().filter_map(Json::as_str).map(String::from).collect(),
         _ => USUAL.map(String::from).to_vec(),
     };
-    let (page, styles, _) = open(request, root)?;
+    let (page, styles, _) = open(request, root, style::compute)?;
     // textAlign is text-align.
     let css_name = |name: &str| {
         name.chars().fold(String::new(), |out, c| {
@@ -254,7 +254,8 @@ fn paint(request: &Json, root: &Path) -> Result<Json, String> {
         Some(Json::Number(number)) => *number,
         _ => usual,
     };
-    let (mut page, mut styles, view) = open(request, root)?;
+    // As the viewer does.
+    let (mut page, mut styles, view) = open(request, root, style::compute_to_read)?;
     pictures::load(&mut page, &mut styles, view, true);
     let (boxes, flow, window) = layout::layout(&page.tree, &styles, (view.0 as f32, view.1 as f32))?;
     let placed = layout::place::found(&page.tree, &boxes, flow, &window);

@@ -10,10 +10,11 @@ random    random trees of nested blocks with a fixed seed, every number of every
 moved     the same with positions, insets, overflow, alignment and transforms
 deep      20,000 blocks beside and inside each other in under a second (RULE), and 1,400 levels
 """
-import argparse, asyncio, collections, json, pathlib, random, re, subprocess, sys, tempfile, time
+import argparse, asyncio, collections, json, pathlib, random, re, subprocess, sys, tempfile
 
 import pages
-from engine import DATA, DEFAULT, HERE, Program, in_browser, serve
+from look import numbered
+from engine import DATA, DEFAULT, HERE, Program, ended, in_browser, quickest, serve
 
 WRONG, COUNT = [], collections.Counter()
 RULE, CHROMIUM = "our own rule", "Chromium run live"
@@ -60,6 +61,7 @@ PLACED = """<!doctype html><title>Placed</title><style>
 
 def check(truth, name, is_right, seen=""):
     COUNT[truth] += 1
+    name = numbered(name)
     if not is_right:
         WRONG.append(name)
         print(f"wrong: {name} ({truth})\n  {str(seen)[:900]}")
@@ -173,6 +175,7 @@ def command(o, folder, right):
 
     def run(*args, stdin=b""):
         done = subprocess.run([o.engine, *args], input=stdin, capture_output=True, timeout=60)
+        ended(f"command {args}", done.returncode, 0, 1, 2, said=done.stderr)
         return done.returncode, done.stdout.decode(), done.stderr.decode()
 
     def fails(name, *args, word=""):
@@ -205,14 +208,10 @@ def deep(o, folder):
     many = "<!doctype html><style>div{margin:1px;padding:1px}</style>" + ("<div>" * 20 + "<div></div>" * 180 + "</div>" * 20) * 100
     (folder / "many.html").write_text(many)
     (folder / "deep.html").write_text("<!doctype html>" + "<a><div style='width: fit-content; margin: 1px'>" * 700)
-    times = []
-    for _ in range(3):  # the best of three, because the machine is shared
-        start = time.time()
-        code = subprocess.run([o.engine, "boxes", folder / "many.html", "body"], capture_output=True).returncode
-        times.append(time.time() - start)
-    check(RULE, "deep: 20,000 blocks in under a second", code == 0 and min(times) < 1, times)
-    code = subprocess.run([o.engine, "boxes", folder / "deep.html", "body"], capture_output=True, timeout=60).returncode
-    check(RULE, "deep: 1,400 levels", code == 0, code)
+    is_done, times = quickest("20,000 blocks", 1, o.engine, "boxes", folder / "many.html", "body")
+    check(RULE, "deep: 20,000 blocks in under a second", is_done and min(times) < 1, times)
+    done = subprocess.run([o.engine, "boxes", folder / "deep.html", "body"], capture_output=True, timeout=60)
+    check(RULE, "deep: 1,400 levels", ended("1,400 levels", done.returncode, said=done.stderr), done.returncode)
 
 
 def main():

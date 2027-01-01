@@ -455,7 +455,7 @@ def main():
         counts[case.group][0] += not wrong
         counts[case.group][1] += 1
         kinds[wrong and wrong[0]] += 1
-        if wrong or not (args.fails or case.group.startswith("random")):
+        if wrong or not args.fails:  # all of them, since known.py counts the lines
             print(ink("FAIL", ERROR) if wrong else ink("ok  ", DONE), f"[live Chromium] {case.group}: {case.name}" + (f": {wrong[1]} ({file_of(n)})" if wrong else ""))
     good, total = map(sum, zip(*counts.values()))
     print(table("blocks", [(g, f"{a} of {b}") for g, (a, b) in counts.items()] + [("all", f"{good} of {total}")]))

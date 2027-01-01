@@ -13,7 +13,7 @@ not about how letters are drawn. It fails by lines that stand more than a point 
 Source of truth: Chromium's pictures of the same pages, recorded, 900 CSS pixels wide, 2 pixels a point, the whole page.
 A wrong page leaves theirs, ours and the difference side by side in tmp/looks.
 """
-import argparse, asyncio, functools, io, os, pathlib, platform, shutil, sys, tempfile
+import argparse, asyncio, functools, io, pathlib, platform, shutil, sys, tempfile
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 

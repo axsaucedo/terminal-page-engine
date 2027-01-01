@@ -7,7 +7,7 @@
 The colours are copied by hand from phactory (src/draw.rs, src/look.rs) on 2026-12-24.
 Source of truth of the check: those values, which are the owner's own.
 """
-import os, pty, re, subprocess, sys
+import collections, os, pty, re, subprocess, sys
 
 NEON, DEEP = (184, 44, 255), (55, 13, 77)  # ph's shader looks for exactly these two and lights them up
 STOPS = [(168, 112, 255), (0, 176, 255), (255, 94, 135)]  # purple, blue, hot pink: for a terminal without the shader
@@ -21,6 +21,15 @@ def field(n):
     at = n % SPAN / SPAN * 3
     a, b = STOPS[int(at)], STOPS[(int(at) + 1) % 3]
     return tuple(round(p + (q - p) * (at % 1)) for p, q in zip(a, b))
+
+
+NAMES = collections.Counter()
+
+
+def numbered(name):
+    """A name that comes again in a script gets a number, so that of 2 with 1 name each is known for itself."""
+    NAMES[name] += 1
+    return name if NAMES[name] == 1 else f"{name} ({NAMES[name]})"
 
 
 def ink(text, colour, ground=None):

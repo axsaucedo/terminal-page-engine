@@ -6,7 +6,7 @@ The engine turns the bytes of a page into a tree, the tree into styles, the styl
 
 ## Own code, no crates
 
-Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for rare encodings, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
+Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for the strings that these take and give, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
 
 Why: building the hard part is the point of the project, and with no crates nothing can come in unseen.
 
@@ -34,10 +34,20 @@ Results are kept for the page, keyed by every input, and shared.
 
 Why: without kept results, nested flexboxes and grids cost exponential time.
 
+## What is not known is skipped, but never its words
+
+- An unknown element shows its text. An unknown property is left out, and the line stands.
+- What folds can be opened in the viewer, and `text` prints it.
+- A mask that we cannot cut is left out, so that it covers nothing.
+- A page that is almost blank without its scripts shows its hidden parts, and says so.
+- Text that an animation fades in is there from the start.
+
+Why: a reader who misses words cannot know it, and a plain page is still read.
+
 ## Styles
 
 - The standard decides, and a published test counts as its reading. Where neither is clear, Chromium decides.
-- `@supports` gives Chromium's answer, also for what is not built, so that a page takes the same branch in both. `src/style/elsewhere.txt` holds what Chromium knows and we do not.
+- `@supports` answers what we have and not what Chromium has, so that a page can take its own way out for a program without the feature. A few properties that change nothing on a still page count as known.
 - Media features have fixed values, whatever the terminal is: a light screen, 1 pixel per CSS pixel, a fine pointer, no scripting.
 - `src/style/default.css` is written from section 15 of the HTML standard. What that leaves out is measured from Chromium's computed values. No style sheet of a browser is read or copied.
 - Not built: `@container`, `@scope`, animations, `zoom`, `margin-trim`, anchor positioning, subgrid, grid lanes, automatic hyphens, columns, ruby, `::first-letter` and `::first-line`. They are skipped as unknown rules or values.
@@ -48,11 +58,11 @@ Core Text gives glyphs, widths, metrics and fallback fonts. Lines break as UAX 1
 
 ## Painting
 
-A scene is the list of all that is drawn, in its order, made once from the placed boxes. Any part of the page is painted from it. A shape becomes a mask, which says how much of each pixel it covers, and the mask is filled with a colour or a picture. SVG pictures are not painted: their place stays empty.
+A scene is the list of all that is drawn, in its order, made once from the placed boxes. Any part of the page is painted from it. A shape becomes a mask, which says how much of each pixel it covers, and the mask is filled with a colour or a picture. SVG pictures, canvas and video are not painted: their words or their name stand in their place, if the page gives any.
 
 ## Encodings
 
-The order is byte order mark, HTTP header, a `meta` in the head, then a guess: windows-1252 for a page from a server, and for a local file UTF-8 if the bytes are valid UTF-8.
+The order is byte order mark, HTTP header, a `meta` in the head, then a guess: windows-1252 for a page from a server, and for a local file UTF-8 if the bytes are valid UTF-8. Old encodings other than windows-1252 are not read, and neither are web addresses in other letters or as bare numbers.
 
 ## Hostile pages
 

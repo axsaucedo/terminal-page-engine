@@ -5,7 +5,7 @@
 The engine is asked as suite/parsing.py asks it, with {"kind": "tree"}. The damage is the same at every run.
 Source of truth: live Chromium, scripts off, on every check. Pages that are held back are only named by a number.
 """
-import argparse, collections, difflib, os, random, re, sys
+import argparse, difflib, os, random, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/suite")

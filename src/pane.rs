@@ -40,6 +40,8 @@ enum Next {
     /// Another page, and where this one stands.
     Open(Page, Anchor),
     Back(Page, Anchor),
+    /// The same page with this part of it opened, or closed again.
+    Fold(NodeId, Anchor),
     /// It cannot be laid out.
     Broken(String),
 }
@@ -68,6 +70,10 @@ pub fn run(name: &OsStr) -> Result<(), String> {
             Next::Again(anchor) => at = Some(anchor),
             Next::Open(next, anchor) => kept.history.push((Some(std::mem::replace(&mut page, next)), anchor)),
             Next::Back(old, anchor) => (page, at) = (old, Some(anchor)),
+            Next::Fold(node, anchor) => {
+                page.tree.fold(node);
+                at = Some(anchor);
+            }
             Next::Broken(why) => {
                 let old = std::iter::from_fn(|| kept.history.pop()).find_map(|(page, anchor)| Some((page?, anchor)));
                 let (old, anchor) = old.ok_or(why.clone())?;
@@ -87,7 +93,7 @@ fn show(tty: &mut Tty, page: &mut Page, at: Option<Anchor>, kept: &mut Kept) -> 
     let scale = if size.cell.1 >= 24 { 2.0 } else { 1.0 };
     let pixels = |cells: usize, cell: usize| ((cells * cell) as f64 / scale).max(1.0) as u32;
     let view = (pixels(size.cols, size.cell.0), pixels(size.rows - 1, size.cell.1));
-    let mut styles = style::compute(page, view);
+    let mut styles = style::compute_to_read(page, view);
     if !tty.shows {
         let (text, places) = match plain(&page.tree, &styles) {
             Ok(plain) => plain,
@@ -125,13 +131,15 @@ impl Facts {
         let title = if title.is_empty() { clean(&load::without_user(&page.url.to_string())) } else { title };
         let status = page.warnings.iter().find_map(|warning| warning.strip_prefix(load::ANSWERED)?.split(": ").next().map(clean));
         let mut parts: Vec<String> = status.into_iter().collect();
+        let has_drawing = tree.descendants(DOCUMENT).any(|node| tree.element(node).is_some_and(|e| e.ns == Ns::Svg && e.name == n::SVG));
         // Data in a script element is nothing that would run.
         let runs = |node: NodeId| tree.attr(node, n::TYPE).is_none_or(|kind| kind.trim().is_empty() || kind == "module" || kind.contains("javascript"));
-        for (word, is_there) in [("script", all(n::SCRIPT).any(runs)), ("form", all(n::FORM).next().is_some()), ("video", all(n::VIDEO).next().is_some())] {
+        for (word, is_there) in [("script", all(n::SCRIPT).any(runs)), ("form", all(n::FORM).next().is_some()), ("video", all(n::VIDEO).next().is_some()), ("canvas", all(n::CANVAS).next().is_some()), ("frame", all(n::IFRAME).next().is_some()), ("drawing", has_drawing)] {
             parts.extend(is_there.then(|| word.to_string()));
         }
         let warnings: HashSet<&String> = page.warnings.iter().chain(fonts).filter(|warning| !warning.starts_with(load::ANSWERED)).collect();
         let left_out = warnings.iter().filter(|warning| warning.contains(load::LEFT_OUT)).count();
+        parts.extend(page.shows_hidden.then(|| "hidden parts shown".to_string()));
         for (count, word) in [(left_out, "left out"), (warnings.len() - left_out, "missing")] {
             parts.extend((count > 0).then(|| format!("{count} {word}")));
         }
@@ -195,12 +203,25 @@ fn matches(text: &[char], needle: &[char]) -> Vec<usize> {
     out
 }
 
+/// The details element that this is the title of. One without a title is its own.
+fn folds(tree: &Tree, node: NodeId) -> Option<NodeId> {
+    let is = |node: NodeId, name| tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == name);
+    let title = |node: NodeId| tree.children(node).find(|child| is(*child, n::SUMMARY));
+    if is(node, n::DETAILS) {
+        return title(node).is_none().then_some(node);
+    }
+    tree[node].parent.filter(|parent| is(node, n::SUMMARY) && is(*parent, n::DETAILS) && title(*parent) == Some(node))
+}
+
 /// The link that each node stands in, by its number.
 fn links_around(tree: &Tree) -> Vec<Option<NodeId>> {
     let mut out: Vec<Option<NodeId>> = vec![None; tree.len()];
     for node in tree.descendants(DOCUMENT) {
         let is_link = tree.element(node).is_some_and(|e| e.ns == Ns::Html && e.name == n::A) && tree.attr(node, n::HREF).is_some();
-        out[node.index()] = if is_link { Some(node) } else { tree[node].parent.and_then(|parent| out[parent.index()]) };
+        // What stands in a part without a title does not close it.
+        let is_part = |parent: NodeId| tree.element(parent).is_some_and(|e| e.name == n::DETAILS) && out[parent.index()] == Some(parent);
+        let parent = tree[node].parent.and_then(|parent| if is_part(parent) { tree[parent].parent } else { Some(parent) });
+        out[node.index()] = if is_link || folds(tree, node).is_some() { Some(node) } else { parent.and_then(|parent| out[parent.index()]) };
     }
     out
 }
@@ -269,7 +290,9 @@ impl<'a> Picture<'a> {
                 let boxed = &out.scene.boxes.boxes[out.scene.pieces[piece].id];
                 if let Kind::Text(node) = boxed.kind { Some(node) } else { boxed.node }
             });
-            out.links.extend(node.and_then(|node| around[node.index()]).map(|link| (link, rect)));
+            // Of a part without a title only the word that stands for one is to be touched, and not all of its room.
+            let is_room = |link: &NodeId| own.text.is_none() && out.scene.tree.element(*link).is_some_and(|e| e.name == n::DETAILS);
+            out.links.extend(node.and_then(|node| around[node.index()]).filter(|link| !is_room(link)).map(|link| (link, rect)));
         }
         out
     }
@@ -643,7 +666,7 @@ struct Follow {
     links: Vec<(NodeId, Label)>,
 }
 
-const KEYS: &str = "j k line, space b page, d u half, { } heading, g G ends, f links, H back, / n N search, q quit";
+const KEYS: &str = "j k line, space b page, d u half, { } heading, g G ends, f links and folds, H back, / n N search, q quit";
 
 struct View<'a, S: Sheet> {
     tty: &'a mut Tty,
@@ -978,6 +1001,9 @@ impl<'a, S: Sheet> View<'a, S> {
     }
 
     fn open(&mut self, link: NodeId) -> Result<Option<Next>, String> {
+        if let Some(node) = folds(&self.page.tree, link) {
+            return Ok(Some(Next::Fold(node, self.sheet.anchor(self.to, self.high()))));
+        }
         let href = self.page.tree.attr(link, n::HREF).unwrap_or("");
         let Some(target) = url::parse(href, Some(&load::document_base(self.page))) else {
             self.fail(format!("not a valid address: {href}"));
