@@ -13,6 +13,7 @@ import argparse, asyncio, collections, hashlib, json, os, pathlib, shlex, subpro
 
 import layout, look, pages, parsing, pictures
 from engine import CRASH, DATA, DEFAULT, HERE, MAIN
+from reference import DEAD
 
 SPEC, LIVE, OURS = "a published specification or its tests", "a real program run live", "our own rule"
 SETS = {"tokens": SPEC, "tree": SPEC, "url": SPEC, "layout": SPEC, "pages": LIVE, "style": LIVE, "text": LIVE, "boxes": LIVE, "pictures": LIVE}
@@ -115,6 +116,8 @@ def own_checks(o, sets):
         if done.returncode:
             failed.append(name)
             print(done.stdout + done.stderr)
+            if dead := DEAD.search(done.stderr):
+                sys.exit(f"{dead[1]}, so the checks end here")
         else:  # a check can be right although the engine died behind its answer
             print(*(line for line in (done.stdout + done.stderr).splitlines(True) if "no result: " in line or CRASH.search(line)), sep="", end="")
     return failed, len(todo)

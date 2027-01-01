@@ -13,6 +13,7 @@ import argparse, hashlib, os, re, shlex, subprocess, sys, time
 
 import known, look, score
 from engine import DATA, DEFAULT, HERE, MAIN
+from reference import DEAD
 
 REFS, HELD_DATA, OUT, HOLDOUT = MAIN / "tmp/refs", MAIN / "tmp/held", HERE / "tmp/test-all", HERE / "holdout"
 # The last one measures time. Nothing runs beside it, or beside any other.
@@ -125,7 +126,7 @@ def main():
         with open(log, "w") as f:
             code = subprocess.run([*shlex.split(o.turn), *map(str, command)], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
         said = log.read_text(errors="replace")
-        if code and (dead := re.search(r"^RuntimeError: (\w+ does not start), see .*$", said, re.M)):  # each piece that needs it would wait 3 minutes
+        if code and (dead := DEAD.search(said)):
             sys.exit(f"{name}: {dead[1]}, so the run ends here, and this piece and all behind it did not run. See {log}")
         g, b, v, n, cases = judge(name, kind, said, code, OUT / "held.json" if name == "held-sets" else HERE / "tmp/results.json")
         good, bad, never, none = good | g, bad | b, never | v, none + n

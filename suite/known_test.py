@@ -1,8 +1,8 @@
 """What make test-all may call known: only what stands in the list, and never a crash. All outputs here are made up."""
-import contextlib, io, json, pathlib, sys, tempfile
+import contextlib, io, json, pathlib, subprocess, sys, tempfile, types
 from unittest import mock
 
-import engine, everything, known, pane
+import engine, everything, known, pane, score
 
 HELD = "ok   [1 ms] grid: one\nFAIL [2 ms] grid: two: it is 5\nFAIL [2 ms] alone: it is 7\nFAIL [2 ms] grid: two: again\nall 1 of 4\n"
 OWN = "right  the look\nwrong  grids equal\nwrong: random 5 (as Chromium)\n  it is 5\nwrong: large\n1 lines\n2 wrong\nright  the end\n"
@@ -89,6 +89,14 @@ def main():
             except SystemExit as e:
                 end = e.code
         check("a browser that does not start ends the run at once, and red", "chromium does not start" in str(end) and not ran.exists())
+        dies = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "RuntimeError: chromium does not start, see x.log\n"))
+        o = types.SimpleNamespace(sets="layout", data=pathlib.Path(folder), same=[], engine="e")
+        with mock.patch.object(score.subprocess, "run", dies), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                end = score.own_checks(o, ["layout"])
+            except SystemExit as e:
+                end = e.code
+        check("and so it does between the checks of 1 piece", "chromium does not start" in str(end) and dies.call_count == 1)
     print(f"{len(wrong)} wrong")
     return bool(wrong)
 
