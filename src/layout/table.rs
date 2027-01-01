@@ -1002,7 +1002,12 @@ impl Work<'_> {
         let mut block = self.block_size(id, &own_space, frame, Some(inline), Some(natural)).unwrap_or(natural).max(natural);
         let rows: Vec<usize> = all.clone().collect();
         let room = to_percent(&mut heights, &rows, block - gaps, known);
-        grow(&mut heights, &rows, room, known, false);
+        let is_body = |group: &&Group| {
+            let display = boxes.boxes[group.id].style.layout.display;
+            !matches!(display, Display::TableHeaderGroup | Display::TableFooterGroup)
+        };
+        let body: Vec<usize> = grid.groups.iter().filter(is_body).flat_map(|group| group.rows.clone()).collect();
+        grow(&mut heights, if body.is_empty() { &rows } else { &body }, room, known, false);
         let sizes: Vec<f32> = heights.iter().map(|row| row.size).collect();
         let mut is_gone = vec![false; heights.len()];
         let mut keeps_gap = Vec::new();
