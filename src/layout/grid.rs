@@ -911,7 +911,11 @@ impl<'a> Work<'a> {
         let style = self.style(item.id);
         let sizes = asked(style).turned(item.is_across);
         let [size, least, most] = if is_inline { sizes.inline } else { sizes.block };
-        if !is_of_area(size) {
+        // A picture that is a part of its area can shrink to nothing, also if only its most is such a part:
+        // https://drafts.csswg.org/css-sizing/#replaced-percentage-min-contribution
+        let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent | Size::Stretch);
+        let shrinks = is_inline && matches!(self.boxes.boxes[item.id].kind, Kind::Replaced(_)) && (is_part(size) || is_part(most));
+        if !is_of_area(size) && !shrinks {
             return self.asked_in(grid, item, is_inline, other, false);
         }
         let is_own_inline = is_inline != item.is_across;
@@ -938,11 +942,8 @@ impl<'a> Work<'a> {
         let scrolled = self.boxes.boxes[item.id].scrolled.turned(item.is_across);
         let is_scrolled = scrolls(style) && if is_inline { scrolled.inline } else { scrolled.block };
         let has_auto = tracks.iter().any(|track| track.least == Least::Auto);
-        // A picture that is a part of its area can shrink to nothing.
-        let is_part = |size: &Size| is_of_area(size) && !matches!(size, Size::Auto | Size::FitContent | Size::Stretch);
-        let shrinks = matches!(self.boxes.boxes[item.id].kind, Kind::Replaced(_)) && (is_part(size) || is_part(most));
         if is_scrolled
-            || is_inline && shrinks
+            || shrinks
             || !has_auto
             || tracks.len() > 1 && tracks.iter().any(|track| track.share().is_some())
         {

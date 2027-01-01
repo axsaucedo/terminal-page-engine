@@ -47,6 +47,8 @@ pub struct Content {
     chances: Vec<usize>,
     /// Whether a line may end before each character.
     pub breaks: Vec<bool>,
+    /// The innermost box around both sides of the place before the first character of each item. Its style says whether a line may end there.
+    pub shared: Vec<BoxId>,
     /// Where each character ends, as if all stood on one line. Tabs and atomic boxes are 0 wide here.
     pub ends: Vec<f64>,
     /// What each is wider because of the one before it, and because of the one after it.
@@ -168,6 +170,7 @@ impl Content {
                 (out.pairs[i - 1][1], out.pairs[i][0]) = (0.0, 0.0);
             }
         }
+        out.shared = shared;
         (out.levels, out.isolated) = out.levels(boxes, id);
         let own = &boxes.boxes[id].style.text;
         out.is_unmoved = matches!(own.text_align, TextAlign::Start | TextAlign::Left | TextAlign::WebkitLeft) || own.direction == Direction::Rtl && own.text_align == TextAlign::End;

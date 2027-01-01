@@ -604,6 +604,14 @@ impl Work<'_> {
                     if let Some(piece) = line.pieces.last_mut() {
                         (piece.from, piece.to) = (from, from);
                     }
+                    // Between two texts of which one does not wrap, what is around both says whether a line may end there if nothing else fits.
+                    let is_seam = |i: usize| !text[i].is_whitespace() && !matches!(text[i - 1], ' ' | '\t' | '\u{FFFC}') && !is_joined(text[i - 1], text[i]);
+                    if point.is_some() && from > 0 && from == item.from && from < item.to && is_seam(from)
+                        && (!last_wraps || style.text.text_wrap_mode == TextWrapMode::Nowrap)
+                        && may_split(self.style(content.shared[from]), for_width)
+                    {
+                        split = point;
+                    }
                     let before = width;
                     let (mut piece, mut reached) = ((from, before), before);
                     for i in from..item.to {
@@ -659,7 +667,7 @@ impl Work<'_> {
                             if end.is_none() && is_split && is_start && last_wraps {
                                 end = point;
                             }
-                            if end.is_none() && !is_split {
+                            if end.is_none() && (!is_split || !last_wraps) {
                                 end = split;
                             }
                             if end.is_none() && is_beside {
@@ -956,12 +964,12 @@ impl Work<'_> {
                     current = nodes[current].parent;
                 }
                 Part::Away => {
-                    // A box that was a block stands below what is on the line.
+                    // A box that was a block stands below what is on the line, and floats do not move it.
                     let is_block = !is_inline_level(boxed.style.layout.own_display);
                     if is_block && is_there {
                         below.push(out.waiting.len());
                     }
-                    let inline = start.inline + if is_block { 0.0 } else { at };
+                    let inline = if is_block { inner.origin.inline } else { start.inline + at };
                     let offset = Axes::new(inline, start.block).plus(nodes[current].moved);
                     out.waiting.push(Waiting { id: *own_id, offset, edge: Axes::default(), area: None, is_in_column: false });
                 }

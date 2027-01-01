@@ -366,8 +366,9 @@ impl Work<'_> {
         if align.word == AlignWord::LastBaseline { Align { word: AlignWord::Baseline, ..align } } else { align }
     }
 
-    /// Where an absolute box would stand among the blocks, from the start of the lines.
-    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner) -> (f32, Axes<Edge>) {
+    /// Where an absolute box would stand among the blocks, from the start of the lines. The room is what floats leave of a line there: its start and
+    /// its length.
+    fn static_place(&self, id: BoxId, around: Option<&Computed>, inner: &Inner, room: (f32, f32)) -> (f32, Axes<Edge>) {
         let style = self.style(id);
         let own = Flow::of(style);
         if !is_inline_level(style.layout.own_display) {
@@ -383,7 +384,7 @@ impl Work<'_> {
             TextAlign::Right | TextAlign::WebkitRight => Edge::End.flipped(inner.flow.is_rtl),
             _ => Edge::Start,
         };
-        (edge.along(inner.inline), Axes::default())
+        (room.0 + edge.along(room.1), Axes::default())
     }
 
     /// Blocks one below the other. The box around them is None for the window.
@@ -427,7 +428,14 @@ impl Work<'_> {
             }
             if is_away(self.style(id)) {
                 let gap = if out.rise.is_some() { out.open.sum() } else { 0.0 };
-                let (at, edge) = self.static_place(id, around_style, inner);
+                let mut room = (0.0, inner.inline);
+                if self.floats.count() > 0 && is_inline_level(self.style(id).layout.own_display) {
+                    let content = content_top(&out) + if out.rise.is_none() { self.guess(out.open, inner.at.margins) } else { 0.0 };
+                    let (first, last) = inner.ends();
+                    let (left, right) = self.floats.sides(content + out.block + gap, 0.0, (first, last));
+                    room = (if inner.flow.is_rtl { last - right } else { left - first }, right - left);
+                }
+                let (at, edge) = self.static_place(id, around_style, inner, room);
                 let offset = Axes::new(inner.origin.inline + at, start + gap);
                 out.waiting.push(Waiting { id, offset, edge, area: None, is_in_column: false });
                 continue;
@@ -468,12 +476,21 @@ impl Work<'_> {
                 // Floats that would move down together with this box by its margin are not passed that way, so that margin does not count.
                 let tied = self.floats.guessed.map(|(least, _)| inner.at.top + least);
                 let tied = tied.filter(|tied| out.rise.is_none() && inner.at.margins.is_none() && self.floats.cleared_since(clears) >= *tied);
-                let wanted = tied.map_or(wanted, |tied| wanted.min(tied));
+                let mut wanted = tied.map_or(wanted, |tied| wanted.min(tied));
+                // Neither does its margin count if the box does not fit beside such floats, and goes below them.
+                let moving = self.floats.moving().filter(|_| is_context && tied.is_none() && out.rise.is_none() && inner.at.margins.is_none());
+                let is_apart = moving.is_some_and(|margins| {
+                    let start = inner.at.top + margins;
+                    open.sum() != out.open.sum() && self.floats.first(self.floats.first).end() <= start && self.beside(id, inner, &space, margin, start).0 > start
+                });
+                if is_apart {
+                    wanted = inner.at.top + out.open.sum();
+                }
                 let least = wanted.max(cleared);
-                if is_context && self.floats.end() > least {
+                if is_context && (is_apart || self.floats.end() > least) {
                     let (at, layout);
                     (at, room, layout) = self.beside(id, inner, &space, margin, least);
-                    (top, done) = (Some(at).filter(|at| *at > wanted), Some(layout));
+                    (top, done) = (Some(at).filter(|at| is_apart || *at > wanted), Some(layout));
                 } else if cleared > wanted || tied.is_some() {
                     top = Some(cleared);
                 }
