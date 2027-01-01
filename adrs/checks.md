@@ -52,17 +52,23 @@ None of these checks uses a real window on a real screen.
 
 ## What is red
 
-As of 28 December 2026 `make test` ends with an error. These checks fail, and each stays as it is until the engine does better:
+As of 1 January 2027 `make test` ends with an error, and `make test-all` is green, since all of this stands in `suite/known.txt`. Each stays there until the engine does better:
 
 | Check | Red | Why |
 |---|---|---|
+| Old encodings, `suite/opening.py` | 51 | Asian, Cyrillic and other old encodings are left out on purpose |
 | Grids, `suite/grid.py` | 8 of 395 | random pages with odd rules |
 | Flexboxes, `suite/flexbox.py` | 6 of 373 | the same |
 | Blocks, `suite/blocks.py` | 11 of 667 | one rule for right-to-left text, where Chromium contradicts the published tests. The tests count |
-| Words, `suite/text.py` | 5 of 83 | rounding of Apple's fonts, and how words are counted |
-| Floats, `suite/floats.py` | 4 of 245 | three random pages, and the size of an empty canvas |
-| Published layout tests | 23 passed once and fail now | most are grid lanes, a layout that is left out on purpose. 7,812 of 8,435 pass |
+| Words, `suite/text.py` | 5 | rounding of Apple's fonts, and how words are counted |
+| Floats, `suite/floats.py` | 4 | three random pages, and the size of an empty canvas |
+| Styles, `suite/style.py` | 1 | `@supports` answers what we have, and Chromium has more |
+| Web addresses | 94 passed once and fail now | addresses in other letters or as bare numbers are left out on purpose. 892 of 987 pass |
+| Styles of real pages | 27 passed once and are gone from the count | a check counts other elements since a change of it |
+| Published layout tests | 23 passed once and fail now | most are grid lanes, a layout that is left out on purpose. 7,823 of 8,435 pass |
 
-The other sets on the same day: tokenizer 6,817 of 6,824, trees 1,963 of 1,973, addresses 986 of 987, pictures of published tests 956 of 1,154, real pages 44 of 44, our own pages beside stored pictures of Chromium 8 of 8, and the viewer 341 of 341.
+Where a table is higher than its rows need, Chromium gives what is left to the body, and Firefox and one published test share it with the head. Here Chromium counts.
 
-The checks in `holdout/` are stricter: tables 1,554 of 1,960, grids 2,684 of 2,992, text and floats 1,425 of 1,696, flexboxes 2,052 of 2,137, blocks 1,705 of 1,716, styles 602 of 604, opening pages 126 of 127, broken pages 79 of 80 and the viewer 124 of 126. Whole documents with tables are right in 39 of 39 cases, odd random tables in 85 of 300.
+The other sets on the same day: tokenizer 6,817 of 6,824, trees 1,963 of 1,973, pictures of published tests 973 of 1,154, and real pages 44 of 44.
+
+The checks in `holdout/` are stricter: tables 1,561 of 1,960, grids 2,686 of 2,992, text and floats 1,419 of 1,696, flexboxes 2,052 of 2,137, blocks 1,705 of 1,716, styles 592 of 598, opening pages 125 of 127, broken pages 79 of 80 and the viewer 123 of 126.

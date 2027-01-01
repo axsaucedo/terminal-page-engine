@@ -64,17 +64,17 @@ One sentence for agents and people: **put all text into the page so that it can 
 
 ## How it is checked
 
-`make test` compares the engine with published tests of the web standards and with a live Chromium. These are the counts of 28 December 2026:
+`make test` compares the engine with published tests of the web standards and with a live Chromium. These are the counts of 1 January 2027:
 
 | What | Right | Judged by |
 |---|---|---|
-| Layout | 7,812 of 8,435 | web-platform-tests |
+| Layout | 7,823 of 8,435 | web-platform-tests |
 | Broken HTML | 1,963 of 1,973 | web-platform-tests |
-| Painted pages | 956 of 1,154 | web-platform-tests, drawn by Chromium |
+| Painted pages | 973 of 1,154 | web-platform-tests, drawn by Chromium |
 | Real pages and reports | 44 of 44 checks | Chromium |
-| Keys, links and search | 341 of 341 | a script that plays the terminal |
+| Keys, links and search | all | a script that plays the terminal |
 
-**`make test` ends with an error.** 34 of the cases that we wrote differ from Chromium, and 23 published layout tests that passed once fail now. The other misses in the table are known and count as no error. [The list](adrs/checks.md#what-is-red) says how many in each set, and why. None of the checks uses a real window on a real screen.
+**`make test` ends with an error.** 86 of the cases that we wrote differ from Chromium, and 144 published cases that passed once fail now, 94 of them web addresses in other letters, which are left out on purpose. The other misses in the table are known and count as no error. [The list](adrs/checks.md#what-is-red) says how many in each set, and why. None of the checks uses a real window on a real screen.
 
 ## Working on it
 
