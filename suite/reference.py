@@ -102,7 +102,7 @@ def is_free():
 
 def keep(name):
     """Runs beside the browser and ends with it."""
-    server = subprocess.Popen([sys.executable, "-m", "playwright", "launch-server", "--browser", name], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    server = subprocess.Popen([sys.executable, "-m", "playwright", "launch-server", "--browser", name], stdout=subprocess.PIPE, text=True, start_new_session=True, env={**os.environ, "DEBUG": "pw:browser*,pw:server*"})
     # Python only starts the real server, so the whole group is told to stop. The server then closes its browser.
     stop = lambda *_: os.killpg(server.pid, signal.SIGTERM)
     signal.signal(signal.SIGTERM, stop)
