@@ -782,7 +782,7 @@ impl<'a> Scene<'a> {
             "inset" | "rect" | "xywh" => {
                 let cut = words.iter().position(|word| *word == "round").unwrap_or(words.len());
                 let sides = four(&words[..cut])?;
-                let get = |i: usize| length(&sides[i], if i % 2 == 0 { h } else { w }).unwrap_or(0.0);
+                let get = |i: usize| length(&sides[i], if i.is_multiple_of(2) { h } else { w }).unwrap_or(0.0);
                 let rect = match name.as_str() {
                     "inset" => Rect { left: room.left + get(3), top: room.top + get(0), right: room.right - get(1), bottom: room.bottom - get(2) },
                     "xywh" => Rect::new(room.left + length(&sides[0], w)?, room.top + length(&sides[1], h)?, length(&sides[2], w)?, length(&sides[3], h)?),

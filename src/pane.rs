@@ -920,7 +920,10 @@ impl<'a, S: Sheet> View<'a, S> {
         let next = if is_down { rows.filter(|row| *row > self.to).min() } else { rows.filter(|row| *row < self.to).max() };
         match next {
             Some(row) => self.scroll(row),
-            None => Ok(self.fail(if is_down { "no heading below" } else { "no heading above" })),
+            None => {
+                self.fail(if is_down { "no heading below" } else { "no heading above" });
+                Ok(())
+            }
         }
     }
 

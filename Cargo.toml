@@ -8,3 +8,12 @@ repository = "https://github.com/axsaucedo/terminal-page-engine"
 
 # No crates, ever: building the hard part is the point. See FORBIDDEN.md.
 [dependencies]
+
+# What clippy says of style alone. The loops and the types follow the rules of CSS that they stand for, and so do names such as BorderBox.
+# A comparison that is turned round says something else of a number that isn't one.
+[lints.clippy]
+collapsible_match = "allow"
+enum_variant_names = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+type_complexity = "allow"

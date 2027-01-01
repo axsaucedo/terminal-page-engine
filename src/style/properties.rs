@@ -1912,12 +1912,12 @@ fn track_list(c: C, x: &Context, is_subgrid: bool, may_repeat: bool) -> Option<V
         }
     }
     // Beside a repeat that fills the space every track must have a length on one side.
-    let is_fixed = |item: &TrackItem| match item {
-        TrackItem::Track(
-            Track::Is(Breadth::Length(_)) | Track::MinMax(Breadth::Length(_), _) | Track::MinMax(_, Breadth::Length(_)),
-        ) => true,
-        TrackItem::Names(_) => true,
-        _ => false,
+    let is_fixed = |item: &TrackItem| {
+        matches!(
+            item,
+            TrackItem::Track(Track::Is(Breadth::Length(_)) | Track::MinMax(Breadth::Length(_), _) | Track::MinMax(_, Breadth::Length(_)))
+                | TrackItem::Names(_)
+        )
     };
     let all_fixed = items
         .iter()

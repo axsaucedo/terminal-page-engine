@@ -217,7 +217,7 @@ impl Work<'_> {
         if let Some(known) = self.boxes.inline.borrow().get(&id) {
             return known.clone();
         }
-        let new = Rc::new(Content::measured(self.tree, self.boxes, id, &self.fonts));
+        let new = Rc::new(Content::measured(self.tree, self.boxes, id, self.fonts));
         self.boxes.inline.borrow_mut().insert(id, new.clone());
         new
     }
@@ -770,13 +770,13 @@ impl Work<'_> {
     fn hyphen(&self, style: &Computed) -> f32 {
         let faces = self.fonts.faces(&style.font);
         let c = if faces.first().is_some_and(|face| face.has('\u{2010}')) { '\u{2010}' } else { '-' };
-        let shaped = crate::text::shape::shape(&self.fonts, &[c], style, None);
+        let shaped = crate::text::shape::shape(self.fonts, &[c], style, None);
         ((shaped.widths[0] * 64.0).ceil() / 64.0) as f32
     }
 
     /// From a place on the line to the next stop of the tabs.
     fn tab(&self, style: &Computed, at: f32) -> f32 {
-        let space = crate::text::shape::shape(&self.fonts, &[' '], style, None).widths[0] as f32;
+        let space = crate::text::shape::shape(self.fonts, &[' '], style, None).widths[0] as f32;
         let step = match style.text.tab_size {
             TabSize::Spaces(count) => count * space,
             TabSize::Px(px) => px,

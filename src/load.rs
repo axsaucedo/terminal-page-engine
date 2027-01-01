@@ -490,7 +490,7 @@ fn data_address(url: &Url) -> Option<(Url, Option<String>, Vec<u8>)> {
 
 fn base64(text: &[u8]) -> Option<Vec<u8>> {
     let mut text: Vec<u8> = text.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
-    if text.len() % 4 == 0 {
+    if text.len().is_multiple_of(4) {
         let end = text.len() - text.iter().rev().take(2).take_while(|b| **b == b'=').count();
         text.truncate(end);
     }

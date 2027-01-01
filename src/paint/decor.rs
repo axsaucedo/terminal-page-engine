@@ -711,7 +711,7 @@ fn seen_along(brush: &Brush, rect: Rect, is_across: bool) -> P {
 
 /// One straight border, by the number of its side.
 pub fn side(brush: &mut Brush, rect: Rect, number: usize, line: Line, color: Color) {
-    let is_across = number % 2 == 0;
+    let is_across = number.is_multiple_of(2);
     let (length, width) = if is_across { (rect.width(), rect.height()) } else { (rect.height(), rect.width()) };
     let ink = Source::Plain(pixel(color));
     let part = |from: f64, to: f64| {

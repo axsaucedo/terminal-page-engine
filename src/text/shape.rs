@@ -208,7 +208,7 @@ fn piece(
             // Where a line may break the word, letters drawn as one come apart, and each then has its own width.
             let next = run.glyphs.get(i + 1).map_or(text.len(), |next| places[next.0] - from);
             if may_break && next == place - from + 2 && !is_joined(text[next - 2], text[next - 1]) {
-                let own = |c: char| used.font.shape(&c.encode_utf16(&mut [0; 2]).to_vec(), None, false, false).iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.1).sum::<f64>();
+                let own = |c: char| used.font.shape(c.encode_utf16(&mut [0; 2]), None, false, false).iter().flat_map(|run| &run.glyphs).map(|glyph| glyph.1).sum::<f64>();
                 out.pairs[place][1] += (advance - own(text[next - 2])) as f32;
                 out.pairs[place + 1][0] -= own(text[next - 1]) as f32;
                 continue;

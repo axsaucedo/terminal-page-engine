@@ -152,7 +152,7 @@ fn pair(a: u8, b: u8, earlier: u8, next: u8, flags: u32, in_number: bool) -> boo
         (b's', b) if is_word(b) => false,                                           // 29
         (a, b'O') if is_word(a) || a == b'U' => false,                              // 30
         (b'd', b) if is_word(b) || b == b'U' => false,                              // 30
-        (b'r', b'r') => flags % 2 == 0,                                             // 30a
+        (b'r', b'r') => flags.is_multiple_of(2),                                     // 30a
         (b'E', b'm') => false,                                                      // 30b
         _ => true,                                                                  // 31
     }

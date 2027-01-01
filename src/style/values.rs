@@ -1137,7 +1137,7 @@ pub fn old_color(text: &str) -> Option<Color> {
         digits.remove(0);
     }
     let mut digits: Vec<u32> = digits.into_iter().map(|c| c.to_digit(16).unwrap_or(0)).collect();
-    while digits.is_empty() || digits.len() % 3 != 0 {
+    while digits.is_empty() || !digits.len().is_multiple_of(3) {
         digits.push(0);
     }
     let size = digits.len() / 3;

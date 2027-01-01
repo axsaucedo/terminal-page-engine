@@ -356,7 +356,7 @@ impl<'a> Facts<'a> {
             && !value.is_empty()
             && !value.trim().split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
             || kind == "url" && !value.is_empty() && !value.contains(':');
-        Some(!(is_required && is_empty) && !is_wrong && self.range(node) != Some(false))
+        Some(!(is_wrong || is_required && is_empty) && self.range(node) != Some(false))
     }
 
     fn is_field(&self, node: NodeId) -> bool {
