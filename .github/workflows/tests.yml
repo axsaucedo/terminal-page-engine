@@ -1,0 +1,80 @@
+# The large runs of this project on GitHub's Macs. They start only when somebody asks for them, never by a push or a pull request:
+#   gh workflow run tests.yml --ref BRANCH -f run='["lint", "test"]'
+# Each entry is what make plays, on a Mac of its own. GitHub gives one account at most 5 Macs at once, and the others wait.
+name: tests
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: What make plays, each on a Mac of its own
+        default: '["lint", "test"]'
+permissions:
+  contents: read
+env:
+  # So that a new Rust or clippy changes no result.
+  RUSTUP_TOOLCHAIN: 1.95.0
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+jobs:
+  make:
+    runs-on: macos-26 # Apple silicon
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(inputs.run) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The programs that the checks call
+        run: |
+          rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
+          brew install --quiet ruff shellcheck tmux fzf neovim jq coreutils dust
+          npm install --global --silent ccusage@20.0.46
+          python3 -m pip install --quiet --break-system-packages pillow==12.3.0
+          ph=$(git ls-remote https://github.com/axsaucedo/phactory.git refs/heads/main | cut -f1)
+          [ -n "$ph" ] || { echo "GitHub names no main of ph"; exit 1; }
+          echo "ph=$ph" >> "$GITHUB_OUTPUT"
+        id: programs
+      # Some checks play inside of ph. It is built from its public main, and kept until that is another one.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ph
+        with:
+          path: ~/ph/target/release/ph
+          key: ph-${{ steps.programs.outputs.ph }}
+      - if: steps.ph.outputs.cache-hit != 'true'
+        run: |
+          git init --quiet ~/ph-source && cd ~/ph-source
+          git fetch --quiet --depth 1 https://github.com/axsaucedo/phactory.git ${{ steps.programs.outputs.ph }}
+          git checkout --quiet FETCH_HEAD
+          make build
+          mkdir -p ~/ph/target/release && cp target/release/ph ~/ph/target/release/
+      - run: echo "$HOME/ph/target/release" >> "$GITHUB_PATH"
+      # What make setup fetches and what was built, until the Makefile or a list of crates changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tmp
+            target
+            viewer/target
+            ~/.cargo/registry
+            ~/Library/Caches/ms-playwright
+          key: setup-${{ hashFiles('Makefile', '**/Cargo.lock') }}
+      - run: make setup
+      - name: The checks
+        shell: bash
+        env:
+          RUN: ${{ matrix.run }}
+        run: |
+          mkdir -p ~/said
+          began=$(date +%s); code=0
+          sh -c "make $RUN" 2>&1 | tee ~/said/said.txt || code=$?
+          printf '%s\n' "$RUN" "$code" "$(( $(date +%s) - began ))" > ~/said/how.txt
+          exit $code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: said-${{ strategy.job-index }}
+          path: ~/said
+          retention-days: 7
