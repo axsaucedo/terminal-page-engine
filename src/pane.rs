@@ -792,6 +792,7 @@ impl<'a, S: Sheet> View<'a, S> {
                 let anchor = self.sheet.anchor(self.to, self.high());
                 self.tty.measure(Duration::from_millis(500));
                 if self.tty.size != old {
+                    self.page.files.renew();
                     self.keep();
                     break Next::Again(anchor);
                 }

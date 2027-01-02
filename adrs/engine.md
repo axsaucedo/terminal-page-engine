@@ -62,7 +62,7 @@ A scene is the list of all that is drawn, in its order, made once from the place
 
 ## Files from the web
 
-One thread has all connections, and the files of a page share them, at most 16 files at once and 6 connections to a server. Each file is fetched once, however often the page is laid out. The page itself has 30 seconds, and all of its files together have 30 more.
+One thread has all connections, and the files of a page share them, at most 16 files at once and 6 connections to a server. Each file is fetched once, however often the page is laid out. The page itself has 30 seconds, and all of its files together have 30 more, and once more after a change of size.
 
 Why: on a busy Mac a new connection takes up to 9 seconds, and a page such as an article of Wikipedia has 30 files. A second attempt beside a slow one doesn't help, since all of them wait at the same time.
 

@@ -412,13 +412,15 @@ impl Files {
         }
     }
 
-    /// What came until now is seen by the layout that begins. One for another size may need other files, and these get their own time.
+    /// What came until now is seen by the layout that begins.
     pub fn take_news(&self) {
-        let mut known = self.known();
-        known.is_new = false;
-        if known.workers == 0 {
-            known.deadline = Instant::now() + TIME;
-        }
+        self.known().is_new = false;
+    }
+
+    /// A window of another size may need other files, and these get their own time. Not for each layout, since style sheets that import one more each would
+    /// never end.
+    pub fn renew(&self) {
+        self.known().deadline = Instant::now() + TIME;
     }
 
     /// Whether the page is worth another layout: all is there, or some of it and the last layout is a while ago.

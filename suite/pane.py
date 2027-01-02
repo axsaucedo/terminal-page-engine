@@ -8,7 +8,7 @@ Every check names its source of truth. PAINTER is our own painter, asked for the
 one with Chromium. PROTOCOL is the kitty graphics protocol and the control sequences of xterm. PLAIN is "page-engine text", which opening.py compares
 with Chromium. RULE is only our own rule, ADR-002.
 """
-import argparse, base64, codecs, collections, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios
+import argparse, base64, codecs, collections, contextlib, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios
 import threading, time, unicodedata
 
 import look
@@ -364,6 +364,25 @@ class Web(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Chain(http.server.BaseHTTPRequestHandler):
+    """A page whose style sheets import one more each, without end."""
+    asked = []
+
+    def do_GET(self):
+        self.asked.append(self.path)
+        number = int(re.sub(r"\D", "", self.path) or 0)
+        body = f"@import '/{number + 1}.css';" if number else "<!doctype html><title>Chain</title><style>@import '/1.css';</style><p>x"
+        time.sleep(0.2)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/css" if number else "text/html")
+        self.end_headers()
+        with contextlib.suppress(BrokenPipeError):  # the program left
+            self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
 class Far(http.server.BaseHTTPRequestHandler):
     """A page with a style sheet and 13 pictures. The names in WAITS are held back until their event is set."""
     protocol_version = "HTTP/1.1"
@@ -694,6 +713,18 @@ class Checks:
         self.says("it loads again", t, "loading")
         self.quit("q while it loads", t)
         page.set()
+        server.shutdown()
+
+    def step_chain(self):
+        server = Server(("127.0.0.1", 0), Chain)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        t = self.start(f"http://127.0.0.1:{server.server_address[1]}/")
+        self.says("style sheets without end: the page is there", t, "Chain")
+        t.until(lambda: False, 33)
+        count = len(Chain.asked)
+        t.until(lambda: False, 3)
+        check(RULE, "after 30 seconds no more is asked for", 10 < count == len(Chain.asked), (count, len(Chain.asked)))
+        self.quit("a chain", t)
         server.shutdown()
 
     def marked(self, t, top, where):
