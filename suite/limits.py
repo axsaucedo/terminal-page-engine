@@ -4,10 +4,11 @@
 
 sheets   at most 500 imports of style sheets, and a page with 100 of them has all
 blocks   blocks of CSS count 500 deep, and 40 in each other all do
+table    borders collapse in a table of at most 4 million places
 
 It needs no browser. A program that takes longer than 20 seconds is ended, and that is a failure.
 """
-import argparse, os, pathlib, subprocess, sys, tempfile, threading
+import argparse, json, os, pathlib, subprocess, sys, tempfile, threading
 
 from engine import DEFAULT, HERE
 
@@ -61,6 +62,13 @@ def blocks(o, folder):
     check("40 in each other all count", got[:3] == (0, b"seen\n", b""), got)
 
 
+def table(o, folder):
+    rows = "<tr>" + "<td colspan=1000>x" * 200 + "<tr><td>y" * 100
+    (folder / "table.html").write_text(f"{PAGE}<table style='border-collapse: collapse; border: 1px solid'>{rows}</table>")
+    got = run(o, folder, "boxes", "table.html", "td")
+    check("a table of 20 million places has all its cells, in less than 500 MB", got[0] == 0 and len(json.loads(got[1])) == 300 and got[3] < 500, (got[0], got[2], got[3]))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default=DEFAULT)
@@ -68,7 +76,7 @@ def main():
     o.engine = os.path.abspath(o.engine)
     (HERE / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=HERE / "tmp") as folder:
-        for part in sheets, blocks:
+        for part in sheets, blocks, table:
             part(o, pathlib.Path(folder))
     print(f"{COUNT} checks by our own rule\n" + (f"{len(WRONG)} wrong" if WRONG else "every limit holds"))
     return bool(WRONG)

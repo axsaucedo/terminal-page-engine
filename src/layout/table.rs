@@ -313,12 +313,18 @@ fn is_fixed(style: &Computed) -> bool {
     style.layout.table_layout == TableLayout::Fixed && !matches!(asked(style).inline[0], Size::Auto | Size::MaxContent)
 }
 
+/// The most places of a table, rows times columns, whose borders collapse.
+const MOST_PLACES: usize = 4_000_000;
+
 /// The widest border wins at each edge between two cells, and one that is hidden wins over all. Each side takes half of it.
 fn collapse(boxes: &BoxTree, id: BoxId, grid: &Grid, out: &mut HashMap<BoxId, [f32; 4]>) -> HashMap<BoxId, [Option<super::tree::Edge>; 4]> {
     let flow = Flow::of(&boxes.boxes[id].style);
     // What nothing starts in at the end is no part of the table.
     let columns = grid.is_merged.iter().rposition(|is_merged| !is_merged).map_or(0, |last| last + 1);
     let rows = grid.rows.len();
+    if rows * columns > MOST_PLACES {
+        return HashMap::new();
+    }
     let within = |c: &Range<usize>| c.start.min(columns)..c.end.min(columns);
     // A width of infinity stands for hidden.
     let sides = |id: BoxId| {

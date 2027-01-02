@@ -76,5 +76,6 @@ The order is byte order mark, HTTP header, a `meta` in the head, then a guess: w
 - The work limit is a count of layout calls and never a time, so a busy machine changes no result. A grid has at most 10,000 tracks in each direction.
 - A page has at most 500 imports of style sheets. The rest is left out, with a warning.
 - Rules and at-rules of a style sheet count 500 blocks deep. What stands deeper is left out.
+- Borders collapse in a table of at most 4 million places, rows times columns. In a larger one each cell draws its own.
 - The `curl` library reads neither `.curlrc` nor `.netrc`. It gets only http and https, also after a redirect, and with limits on time, redirects and size. An address with a name or password in it is refused.
 - A page from the network never loads a local file. A local page may load from the network for `text` and `boxes`, and never in the viewer.
