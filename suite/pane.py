@@ -380,8 +380,8 @@ class Far(http.server.BaseHTTPRequestHandler):
         if name in self.waits:
             self.waits[name].wait(WAIT)
         rest = "".join(f"<img src={n}.png width=20 height=20>" for n in range(12))
-        kind, body = {"page": ("text/html", f"<!doctype html><title>Far away</title><link rel=stylesheet href=far.css><h1>Far</h1><p>word one, word two<p>{rest}<img src=last.png>".encode() + b"<p>line" * 200),
-                      "far.css": ("text/css", b"body{background:#00f}")}.get(name, ("image/png", self.picture))
+        kind, body = {"page": ("text/html", f"<!doctype html><title>Far away</title><link rel=stylesheet href=far.css><h1>Far</h1><p>word one, word two<p>{rest}<img src=last.png>".encode() + b"".join(b"<p class=%s>row %d" % (b"gone" if n % 2 else b"stays", n) for n in range(200))),
+                      "far.css": ("text/css", b"body{background:#00f}.gone{display:none}")}.get(name, ("image/png", self.picture))
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
@@ -405,6 +405,16 @@ def labels(t):
                 out[word] = (y - 1, start - 1)
             x += 1
     return out
+
+
+def first_row(t):
+    """The number of the first "row 12" in the window, from the words that the program sends with its pictures, or from the screen."""
+    for y in range(1, t.size[1]):
+        cell = t.cells.get((y, 1))
+        text = t.said[cell[1]][cell[2]] if cell and cell[0] == PLACE else t.line(y)
+        if m := re.search(r"row (\d+)", text):
+            return int(m[1])
+    return -1
 
 
 class Checks:
@@ -660,6 +670,25 @@ class Checks:
         check(RULE, "each file is fetched once, also after a change of size", len(Far.asked) == 15 and set(Far.asked.values()) == {1}, Far.asked)
         check(RULE, "15 files share at most 6 connections", Far.opened[0] <= 6, Far.opened)
         self.quit("a page from far away", t)
+        for name, pictures in ("pictures", True), ("words only", False):
+            sheet.clear()
+            t = self.start(address, pictures=pictures)
+            self.says(f"{name}: without its style sheet", t, "1 loading")
+            t.press("50%")
+            t.pump(0.5)
+            t.press("/row 1\r")
+            self.says(f"{name}: a search", t, "of 111")
+            t.pump(0.5)
+            old = first_row(t)
+            t.press("1")
+            t.pump(0.3)
+            sheet.set()
+            self.says(f"{name}: with it, and without the matches that it hides", t, "of 55")
+            new = first_row(t)
+            check(RULE, f"{name}: the place stays, though every second row is gone", old > 10 and abs(new - old) <= 1, (old, new))
+            t.press("0G")
+            check(RULE, f"{name}: a number that was begun before goes on", t.until(lambda: first_row(t) < 10, 5), (first_row(t), t.status()))
+            self.quit(name, t)
         page.clear()
         t = self.start(address)
         self.says("it loads again", t, "loading")
@@ -785,7 +814,7 @@ class Checks:
             t = self.start("folded.html", pictures=pictures)
             told = lambda: [t.said.get(c[1], [""] * 8)[c[2]] for y in range(1, ROWS) if (c := t.cells.get((y, 1))) and c[0] == PLACE]
             shown = lambda: "\n".join(told() if pictures else t.rows())
-            t.until(lambda: len(shown()) > 10, 20)
+            t.until(lambda: "The title" in shown(), 20)
             check(RULE, f"a folded part is closed at first, {how}", "The title" in shown() and "secret" not in shown(), shown()[:200])
             t.press("f")
             t.until(lambda: len(labels(t)) == 2, 20)

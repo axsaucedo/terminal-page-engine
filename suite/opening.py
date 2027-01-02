@@ -218,6 +218,9 @@ def checks(o, folder, site, tab):
     check(RULE, "the password is not shown", "secret" not in err, err)
     routes["/spy"] = 200, html, f"<link rel=stylesheet href='{(folder / 'secret.css').as_uri()}'><p>x".encode()
     put("secret.css", "p{}")
+    put("shown.css", "p::before{content:'read '}")
+    routes["/base-spy"] = 200, html, f"<base href='file:///'><style>@import '{(folder / 'shown.css').as_uri()}';</style><p>x".encode()
+    shows("nor does one whose base says file", ["text", site + "/base-spy"], "x\n", "shown.css")
     shows("a page from the network names a local file", ["text", site + "/spy"], "x\n", "secret.css")
     routes["/braces/%7Ba,b%7D[1-3]"] = 200, html, b"braces"
     shows("braces are only characters", ["text", site + "/braces/{a,b}[1-3]"], "braces\n")

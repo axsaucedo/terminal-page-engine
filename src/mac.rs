@@ -825,8 +825,8 @@ unsafe fn start(all: *mut c_void, file: Fetch, done: Sender<Result<Vec<u8>, Fail
         }
         curl_easy_setopt(transfer, CALL + 11, on_body as extern "C" fn(*const u8, usize, usize, *mut Transfer) -> usize);
         curl_easy_setopt(transfer, CALL + 79, on_head as extern "C" fn(*const u8, usize, usize, *mut Transfer) -> usize);
-        // No signals, the time for all of it, wait for a connection that others can share, and no headers of a proxy.
-        for (option, value) in [(99, 1), (155, file.time.as_millis().max(1) as c_long), (237, 1), (265, 1)] {
+        // No signals, the time for all of it, wait for a connection that others can share, no headers of a proxy, and never wait for the thread of a slow name.
+        for (option, value) in [(99, 1), (155, file.time.as_millis().max(1) as c_long), (237, 1), (265, 1), (322, 1)] {
             curl_easy_setopt(transfer, option, value);
         }
         curl_multi_add_handle(all, transfer);
