@@ -144,6 +144,8 @@ struct Rules<'a> {
     /// By the name of an animation: whether something clear as glass can be seen at its end, and whether it can at any time.
     shows: HashMap<Rc<str>, (bool, bool)>,
     warnings: Vec<String>,
+    /// How many style sheets were imported.
+    imports: usize,
     /// The colour of the text of the body, once it is known.
     body_color: Cell<Option<Color>>,
 }
@@ -159,6 +161,9 @@ struct Place<'a> {
 }
 
 const DEFAULT: &str = include_str!("default.css");
+
+/// The most imports of a page.
+const MOST_IMPORTS: usize = 500;
 
 /// The style for somebody who reads. A page that is almost blank without its scripts shows what it hides.
 pub fn compute_to_read(page: &mut Page, size: (u32, u32)) -> Styles {
@@ -254,6 +259,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             registered: HashMap::new(),
             shows: HashMap::new(),
             warnings: Vec::new(),
+            imports: 0,
             body_color: Cell::new(None),
         };
         rules.sheet(DEFAULT, &page.url, Origin::Browser, 0, &mut Vec::new());
@@ -389,6 +395,13 @@ impl<'a> Rules<'a> {
         // One that leads back to itself is left out.
         let name = url.to_string();
         if chain.contains(&name) {
+            return;
+        }
+        self.imports += 1;
+        if self.imports > MOST_IMPORTS {
+            if self.imports == MOST_IMPORTS + 1 {
+                self.warnings.push(format!("more than {MOST_IMPORTS} imports of style sheets, the rest is left out"));
+            }
             return;
         }
         match load::style_sheet(&url, base, self.page) {

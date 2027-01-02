@@ -40,6 +40,8 @@ Why: checks that the builder can see get fitted to, and the gap between open and
 
 Nested flexboxes and grids are laid out, and the check fails if the number of layout calls grows faster than the square of the depth.
 
+`suite/limits.py` checks the limits of a page that `engine.md` names, and that an ordinary page stays below them. It needs no browser.
+
 ## Three kinds of commit are counted
 
 `make count` prints the commits that touch the product, its checks, or only records.
