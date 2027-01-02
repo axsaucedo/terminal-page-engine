@@ -456,7 +456,8 @@ impl<'a> Rules<'a> {
 
     /// What stands in a block or in a sheet. The selectors are those of the rule around it.
     fn body(&mut self, place: &Place, items: &[Item], selectors: &Option<Rc<[Selector]>>) {
-        if self.depth == MAX_DEPTH {
+        // The sheet itself is the first body, around all blocks.
+        if self.depth > MAX_DEPTH {
             return;
         }
         self.depth += 1;

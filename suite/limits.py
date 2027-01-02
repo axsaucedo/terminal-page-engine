@@ -61,6 +61,10 @@ def blocks(o, folder):
     (folder / "forty.html").write_text(f"{PAGE}<style>{'@media all {' * 40} .z {{ display: none }} {'}' * 40}</style>{WORDS}")
     got = run(o, folder, "text", "forty.html")
     check("40 in each other all count", got[:3] == (0, b"seen\n", b""), got)
+    for count, text in (500, b"seen\n"), (501, b"seen\n\nhidden\n"):  # the rule is a block too
+        (folder / "edge.html").write_text(f"{PAGE}<style>{'@media all {' * (count - 1)} .z {{ display: none }} {'}' * (count - 1)}</style>{WORDS}")
+        got = run(o, folder, "text", "edge.html")
+        check(f"a rule that is block {count} {'counts' if count == 500 else 'is left out'}", got[:3] == (0, text, b""), got)
 
 
 def table(o, folder):
