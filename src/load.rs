@@ -336,15 +336,15 @@ fn split_head(answer: &[u8]) -> (String, &[u8]) {
 
 /// The files of a page that come from the web. Each is fetched once, however often the page is laid out.
 pub struct Files {
-    deadline: Instant,
     /// Until then the pane waits for style sheets.
     first: Instant,
     state: Mutex<Known>,
     news: Condvar,
 }
 
-#[derive(Default)]
 struct Known {
+    /// Nothing is waited for any longer.
+    deadline: Instant,
     /// None is on its way.
     files: HashMap<String, Option<Result<Arc<Answer>, String>>>,
     queue: VecDeque<(String, Url)>,
@@ -356,7 +356,8 @@ struct Known {
 impl Files {
     fn new() -> Files {
         let now = Instant::now();
-        Files { deadline: now + TIME, first: now + FIRST, state: Mutex::default(), news: Condvar::new() }
+        let state = Known { deadline: now + TIME, files: HashMap::new(), queue: VecDeque::new(), workers: 0, is_new: false };
+        Files { first: now + FIRST, state: Mutex::new(state), news: Condvar::new() }
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
@@ -384,9 +385,10 @@ impl Files {
                 known.workers -= 1;
                 return;
             };
+            let deadline = known.deadline;
             drop(known);
             // One that breaks keeps nobody waiting.
-            let answer = catch_unwind(|| get(&url, self.deadline)).unwrap_or(Err(format!("the engine broke on this file: {url}")));
+            let answer = catch_unwind(|| get(&url, deadline)).unwrap_or(Err(format!("the engine broke on this file: {url}")));
             let mut known = self.known();
             known.files.insert(name, Some(answer.map(Arc::new)));
             known.is_new = true;
@@ -410,9 +412,13 @@ impl Files {
         }
     }
 
-    /// What came until now is seen by the layout that begins.
+    /// What came until now is seen by the layout that begins. One for another size may need other files, and these get their own time.
     pub fn take_news(&self) {
-        self.known().is_new = false;
+        let mut known = self.known();
+        known.is_new = false;
+        if known.workers == 0 {
+            known.deadline = Instant::now() + TIME;
+        }
     }
 
     /// Whether the page is worth another layout: all is there, or some of it and the last layout is a while ago.
@@ -428,12 +434,8 @@ impl Files {
 
 /// Fetches these in the background, all at once. Whoever needs one waits for it in load_part.
 pub fn ask(urls: impl Iterator<Item = Url>, page: &Page) {
-    let may_load = |url: &Url| matches!(url.scheme.as_str(), "http" | "https") && !is_left_out(&page.url);
-    urls.filter(may_load).for_each(|url| page.files.ask(&url));
-}
-
-fn is_left_out(from: &Url) -> bool {
-    from.scheme == "file" && IS_PANE.load(Relaxed)
+    let is_wanted = |url: &Url| matches!(url.scheme.as_str(), "http" | "https") && may_load(url, &page.url).is_ok();
+    urls.filter(is_wanted).for_each(|url| page.files.ask(&url));
 }
 
 /// A style sheet of the page, from a file or from a `style` element.
@@ -515,6 +517,8 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
 
 /// One style sheet, for a link or an `@import`, with its address after redirects. `from` is the page or the sheet that names it.
 pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), String> {
+    // A page can name any address as its base, and then the sheets in it seem to come from there.
+    may_load(url, &page.url)?;
     let (url, header, bytes) = load_part(url, from, page.root.as_deref(), &page.files, true)?;
     let kind = essence(header.as_deref().unwrap_or("")).to_ascii_lowercase();
     if !kind.is_empty() && kind != "text/css" && page.tree.quirks != Quirks::Yes {
@@ -526,10 +530,19 @@ pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), 
     Ok((url, decode(&bytes, encoding)))
 }
 
+/// A page from the web reads no file of this Mac, and in the pane a page from this Mac loads nothing from the web.
+fn may_load(url: &Url, from: &Url) -> Result<(), String> {
+    match url.scheme.as_str() {
+        "http" | "https" if from.scheme == "file" && IS_PANE.load(Relaxed) => Err(format!("{LEFT_OUT}: {url}")),
+        "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
+        _ => Ok(()),
+    }
+}
+
 /// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
 pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, files: &Arc<Files>, is_sheet: bool) -> Result<(Url, Option<String>, Vec<u8>), String> {
+    may_load(url, from)?;
     match url.scheme.as_str() {
-        "http" | "https" if is_left_out(from) => Err(format!("{LEFT_OUT}: {url}")),
         "http" | "https" => {
             let answer = files.get(url, is_sheet)?;
             match &answer.error {
@@ -538,7 +551,6 @@ pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, files: &Arc<Files>,
             }
         }
         "data" => data_address(url).ok_or_else(|| "a data address that is not valid".into()),
-        "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
         "file" => {
             let mut path = file_path(url)?;
             if let Some(root) = root.filter(|root| !path.starts_with(root)) {

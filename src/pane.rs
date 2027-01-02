@@ -25,11 +25,12 @@ const MOVES: Duration = Duration::from_millis(200);
 const DEEP: [u8; 3] = [55, 13, 77];
 const ERROR: [u8; 3] = [255, 92, 108];
 
-/// A place in a page that lasts when the window changes: a letter of a text, and how far below the top of the window it stands.
+/// A place in a page that lasts when the page is laid out again: letters of its texts, and how far below the top of the window each stands. The first that is
+/// still seen counts, because a style sheet that comes later may hide some.
 struct Anchor {
-    node: NodeId,
-    letter: usize,
-    below: f64,
+    letters: Vec<(NodeId, usize, f64)>,
+    /// The row, if none of them is seen.
+    row: f64,
 }
 
 /// What comes after a page.
@@ -54,8 +55,10 @@ struct Kept {
     /// What the status line has to say, and whether it is an error.
     says: Option<(String, bool)>,
     needle: String,
-    /// The match of the search that is marked, for the same page laid out again.
-    current: Option<usize>,
+    /// For the same page laid out again: the match of the search that is marked, of how many, and how far below the top of the window it stands.
+    current: Option<(usize, usize, f64)>,
+    /// And what was typed before a key.
+    before: String,
     /// The pictures of the layout before. They go once the next one is drawn, so that nothing blinks.
     gone: Vec<u32>,
 }
@@ -446,26 +449,25 @@ impl Sheet for Picture<'_> {
 
     fn anchor(&self, top: i64, high: i64) -> Anchor {
         let (top, end) = (top as f64, (top + high) as f64);
-        let mut best: Option<(f64, f64, NodeId, usize)> = None;
+        let mut letters: Vec<(f64, f64, NodeId, usize)> = Vec::new();
         for (piece, _, rect) in self.texts.iter().filter(|(.., rect)| rect.top >= top && rect.top < end && top > 0.0) {
             let own = &self.scene.pieces[*piece];
-            if let (Kind::Text(node), Some(text)) = (self.scene.boxes.boxes[own.id].kind, own.text)
-                && best.is_none_or(|best| (rect.top, rect.left) < (best.0, best.1))
-            {
-                best = Some((rect.top, rect.left, node, text.from));
+            if let (Kind::Text(node), Some(text)) = (self.scene.boxes.boxes[own.id].kind, own.text) {
+                letters.push((rect.top, rect.left, node, text.from));
             }
         }
-        match best {
-            Some((row, _, node, from)) => Anchor { node, letter: from - self.first_letter(node), below: row - top },
-            None => Anchor { node: DOCUMENT, letter: 0, below: -top },
-        }
+        letters.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+        Anchor { letters: letters.into_iter().map(|(row, _, node, from)| (node, from - self.first_letter(node), row - top)).collect(), row: top }
     }
 
     fn top_for(&self, anchor: &Anchor) -> f64 {
-        let at = self.first_letter(anchor.node) + anchor.letter;
-        let of_node = self.scene.pieces.iter().filter(|piece| self.scene.boxes.boxes[piece.id].kind == Kind::Text(anchor.node));
-        let line = of_node.filter(|piece| piece.text.is_some_and(|text| text.from <= at)).last();
-        line.map_or(0.0, |piece| self.cells(piece.matrix.map_or(piece.flat, |matrix| matrix.rect(piece.flat))).top) - anchor.below
+        let top = |(node, letter, below): &(NodeId, usize, f64)| {
+            let at = self.first_letter(*node) + letter;
+            let of_node = self.scene.pieces.iter().filter(|piece| self.scene.boxes.boxes[piece.id].kind == Kind::Text(*node));
+            let piece = of_node.filter(|piece| piece.text.is_some_and(|text| text.from <= at)).last()?;
+            Some(self.cells(piece.matrix.map_or(piece.flat, |matrix| matrix.rect(piece.flat))).top - below)
+        };
+        anchor.letters.iter().find_map(top).unwrap_or(anchor.row)
     }
 
     fn ready(&mut self, tty: &mut Tty, (from, to): (i64, i64), marked: &[Rect]) -> Result<(), String> {
@@ -646,12 +648,21 @@ impl Sheet for Text {
         found.into_iter().map(|at| self.parts(at, at + needle.len())).filter(|parts| !parts.is_empty()).collect()
     }
 
-    fn anchor(&self, top: i64, _: i64) -> Anchor {
-        Anchor { node: DOCUMENT, letter: self.lines.get(top as usize).map_or(0, |line| line.0), below: 0.0 }
+    fn anchor(&self, top: i64, high: i64) -> Anchor {
+        let first = |row: i64| self.lines.get(row as usize).map_or(self.text.len(), |line| line.0);
+        let (at, end) = (first(top), first(top + high));
+        // The element that the first row stands in or behind, and then those that begin in the window.
+        let before = self.places.iter().filter(|(_, from)| top > 0 && **from <= at).max_by_key(|(_, from)| **from);
+        let mut inside: Vec<_> = self.places.iter().filter(|(_, from)| top > 0 && **from > at && **from < end).collect();
+        inside.sort_by_key(|(_, from)| **from);
+        let below = |from: usize| (self.line_of(from) as i64 - top) as f64;
+        let letters = before.map(|(node, from)| (*node, at - from, 0.0)).into_iter().chain(inside.into_iter().map(|(node, from)| (*node, 0, below(*from))));
+        Anchor { letters: letters.collect(), row: top as f64 }
     }
 
     fn top_for(&self, anchor: &Anchor) -> f64 {
-        self.line_of(anchor.letter) as f64
+        let top = |(node, letter, below): &(NodeId, usize, f64)| Some(self.line_of(self.places.get(node)? + letter) as f64 - below);
+        anchor.letters.iter().find_map(top).unwrap_or(anchor.row)
     }
 
     fn ready(&mut self, _: &mut Tty, _: (i64, i64), _: &[Rect]) -> Result<(), String> {
@@ -758,9 +769,13 @@ impl<'a, S: Sheet> View<'a, S> {
         };
         self.to = (top.round() as i64).clamp(0, self.most());
         self.at = self.to;
-        if let Some(current) = self.kept.current.take() {
+        self.before = std::mem::take(&mut self.kept.before);
+        if let Some((current, count, below)) = self.kept.current.take() {
             self.found = self.sheet.find(&self.kept.needle);
-            self.current = Some(current).filter(|current| *current < self.found.len());
+            // Where a style sheet hides some of them, the one nearest to the old place.
+            let far = |i: &usize| (self.found[*i][0].top - self.to as f64 - below).abs();
+            let nearest = (0..self.found.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+            self.current = if self.found.len() == count { Some(current) } else { nearest };
         }
         let shown = Instant::now();
         self.tty.write(&format!("\x1b]2;{}\x1b\\", self.facts.title));
@@ -777,13 +792,13 @@ impl<'a, S: Sheet> View<'a, S> {
                 let anchor = self.sheet.anchor(self.to, self.high());
                 self.tty.measure(Duration::from_millis(500));
                 if self.tty.size != old {
-                    self.kept.current = self.current;
+                    self.keep();
                     break Next::Again(anchor);
                 }
             }
             // Not while somebody types or something moves.
             if is_still && self.typed.is_none() && self.follow.is_none() && self.page.files.has_news(shown) {
-                self.kept.current = self.current;
+                self.keep();
                 break Next::Again(self.sheet.anchor(self.to, self.high()));
             }
             let mut is_new = false;
@@ -807,6 +822,12 @@ impl<'a, S: Sheet> View<'a, S> {
         };
         self.kept.gone.extend(self.sheet.leave());
         Ok(next)
+    }
+
+    /// What the next layout of this page goes on with.
+    fn keep(&mut self) {
+        self.kept.before = std::mem::take(&mut self.before);
+        self.kept.current = self.current.map(|current| (current, self.found.len(), self.found[current][0].top - self.to as f64));
     }
 
     /// Fast, then settling. Returns whether the page stands elsewhere now.
