@@ -364,6 +364,34 @@ class Web(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Far(http.server.BaseHTTPRequestHandler):
+    """A page with a style sheet and 13 pictures. The names in WAITS are held back until their event is set."""
+    protocol_version = "HTTP/1.1"
+    asked, waits, opened = collections.Counter(), {}, [0]
+    picture = b""
+
+    def setup(self):
+        super().setup()
+        self.opened[0] += 1
+
+    def do_GET(self):
+        name = self.path.strip("/")
+        self.asked[name] += 1
+        if name in self.waits:
+            self.waits[name].wait(WAIT)
+        rest = "".join(f"<img src={n}.png width=20 height=20>" for n in range(12))
+        kind, body = {"page": ("text/html", f"<!doctype html><title>Far away</title><link rel=stylesheet href=far.css><h1>Far</h1><p>word one, word two<p>{rest}<img src=last.png>".encode() + b"<p>line" * 200),
+                      "far.css": ("text/css", b"body{background:#00f}")}.get(name, ("image/png", self.picture))
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 def labels(t):
     """What f wrote on the screen: the letters, and the row and the column where they begin."""
     out = {}
@@ -606,6 +634,39 @@ class Checks:
         self.says("a page from the web opens no file", t, "file:///etc/hosts")
         self.quit("an address", t)
 
+    def step_far(self):
+        server = Server(("127.0.0.1", 0), Far)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = f"127.0.0.1:{server.server_address[1]}/page"
+        has = lambda t, colour: int.from_bytes(bytes((*colour, 255)), sys.byteorder) in memoryview(t.screen() or b"").cast("I")
+        page, sheet, last = (Far.waits.setdefault(name, threading.Event()) for name in ("page", "far.css", "last.png"))
+        t = self.start(address)
+        self.says("the last line says what is loading, for an address without http", t, "loading", address)
+        ink = {t.cells[ROWS, x][1:] for x in range(2, 9)}
+        check(RULE, "it has the colours of phactory", ink == {(look.NEON, look.DEEP)}, ink)
+        page.set()
+        self.says("the page is there before its style sheet and a picture", t, "Far away", "loading")
+        check(RULE, "and is drawn", t.until(lambda: has(t, (255, 255, 255)), 20) and not has(t, (0, 0, 255)))
+        sheet.set()
+        check(RULE, "the style sheet comes in later", t.until(lambda: has(t, (0, 0, 255)), 20))
+        self.says("and one picture is still on its way", t, "1 loading")
+        t.press("/word\rn")
+        self.says("a search while it loads", t, "2 of 2")
+        last.set()
+        check(RULE, "the last picture comes in by itself", t.until(lambda: "loading" not in t.status(), 20), t.status())
+        self.says("and the match stays marked", t, "2 of 2")
+        t.resize((80, 30))
+        t.until(lambda: t.screen() is not None, 20)
+        check(RULE, "each file is fetched once, also after a change of size", len(Far.asked) == 15 and set(Far.asked.values()) == {1}, Far.asked)
+        check(RULE, "15 files share at most 6 connections", Far.opened[0] <= 6, Far.opened)
+        self.quit("a page from far away", t)
+        page.clear()
+        t = self.start(address)
+        self.says("it loads again", t, "loading")
+        self.quit("q while it loads", t)
+        page.set()
+        server.shutdown()
+
     def marked(self, t, top, where):
         """Whether the pixels that are not those of the page stand around this place, and are neon."""
         (tall, _), screen, stride, neon = self.pages.tall("one.html"), t.screen(), COLS * CELL[0] * 4, 0
@@ -813,6 +874,8 @@ def main():
         for name, text in ("one.html", ONE.replace("WEB", site)), ("two.html", TWO), ("many.html", MANY), ("folded.html", FOLDED), ("untitled.html", UNTITLED), ("framed.html", FRAMED), ("hostile.html", HOSTILE):
             (folder / name).write_text(text)
         Image.linear_gradient("L").convert("RGB").save(folder / "picture.png")
+        Image.new("RGB", (40, 40), (255, 0, 0)).save(folder / "red.png")
+        Far.picture = (folder / "red.png").read_bytes()
         os.mkfifo(folder / "pipe.html")
         for pages in "docs/walkthrough/pages", ".github/adrs/001-page-engine/research/spikes/real-pages/reports":
             shutil.copytree(HERE / pages, folder / "real", dirs_exist_ok=True)

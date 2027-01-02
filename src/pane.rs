@@ -13,7 +13,7 @@ use crate::parse::tree::{DOCUMENT, NodeId, Ns, Tree};
 use crate::parse::url;
 use crate::term::{In, PLACE, ROWS, Size, Tty, place};
 use crate::text::plain::plain;
-use crate::{neon, pictures, style};
+use crate::{neon, pictures, serve, style};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::sync::atomic::Ordering::Relaxed;
@@ -54,12 +54,47 @@ struct Kept {
     /// What the status line has to say, and whether it is an error.
     says: Option<(String, bool)>,
     needle: String,
+    /// The match of the search that is marked, for the same page laid out again.
+    current: Option<usize>,
+    /// The pictures of the layout before. They go once the next one is drawn, so that nothing blinks.
+    gone: Vec<u32>,
+}
+
+/// Opens a page from the web while the last line says so. None if the user has enough of it.
+fn load_from_web(tty: &mut Tty, name: &OsStr) -> Result<Option<Page>, String> {
+    let (shown, name, since) = (load::without_user(&name.to_string_lossy()), name.to_owned(), Instant::now());
+    // A page may nest deep.
+    let thread = std::thread::Builder::new().stack_size(serve::STACK).spawn(move || load::open(&name));
+    let thread = thread.map_err(|error| format!("no thread for the page: {error}"))?;
+    let mut said = None;
+    while !thread.is_finished() {
+        let seconds = since.elapsed().as_secs();
+        if said.replace(seconds) != Some(seconds) {
+            let time = if seconds < 2 { String::new() } else { format!(", {seconds} s") };
+            let line = fitting(&clean(&format!(" loading {shown}{time}")), tty.size.cols, true);
+            tty.write(&format!("\x1b[{};1H{}\x1b[K", tty.size.rows, label(&line, 0)));
+        }
+        if !tty.wait(10) {
+            return Ok(None);
+        }
+        while let Some(typed) = tty.next() {
+            if matches!(typed, In::Key(key) if key == "q" || key == "\x1b") {
+                return Ok(None);
+            }
+        }
+    }
+    thread.join().map_err(|_| "the engine broke on this page".to_string())?.map(Some)
 }
 
 pub fn run(name: &OsStr) -> Result<(), String> {
     load::IS_PANE.store(true, Relaxed);
-    let mut page = load::open(name)?;
-    let mut tty = Tty::open()?;
+    let (mut page, mut tty) = if load::is_on_web(name) {
+        let mut tty = Tty::open()?;
+        let Some(page) = load_from_web(&mut tty, name)? else { return Ok(()) };
+        (page, tty)
+    } else {
+        (load::open(name)?, Tty::open()?)
+    };
     let (mut kept, mut at) = (Kept::default(), None);
     if !tty.shows {
         kept.says = Some(("words only: this terminal shows no pictures".into(), false));
@@ -87,7 +122,10 @@ pub fn run(name: &OsStr) -> Result<(), String> {
 fn show(tty: &mut Tty, page: &mut Page, at: Option<Anchor>, kept: &mut Kept) -> Result<Next, String> {
     let size = tty.size;
     page.warnings.retain(|warning| warning.starts_with(load::ANSWERED));
-    page.deadline = Instant::now() + load::TIME_FOR_ALL;
+    page.files.take_news();
+    // A style sheet that came since may hide less, or more.
+    (page.shows_hidden, page.lays_down) = (false, false);
+    page.stays_hidden.clear();
     page.is_plain = !tty.shows;
     // A cell this high means that two pixels of the screen stand in one of the page. The terminal does not say.
     let scale = if size.cell.1 >= 24 { 2.0 } else { 1.0 };
@@ -138,9 +176,10 @@ impl Facts {
             parts.extend(is_there.then(|| word.to_string()));
         }
         let warnings: HashSet<&String> = page.warnings.iter().chain(fonts).filter(|warning| !warning.starts_with(load::ANSWERED)).collect();
-        let left_out = warnings.iter().filter(|warning| warning.contains(load::LEFT_OUT)).count();
+        let count = |word| warnings.iter().filter(|warning| warning.contains(word)).count();
+        let (left_out, later) = (count(load::LEFT_OUT), count(load::LATER));
         parts.extend(page.shows_hidden.then(|| "hidden parts shown".to_string()));
-        for (count, word) in [(left_out, "left out"), (warnings.len() - left_out, "missing")] {
+        for (count, word) in [(later, "loading"), (left_out, "left out"), (warnings.len() - left_out - later, "missing")] {
             parts.extend((count > 0).then(|| format!("{count} {word}")));
         }
         Facts { title, parts }
@@ -248,6 +287,8 @@ trait Sheet {
     fn row(&self, row: i64, marked: &[Rect], labels: &[Label]) -> String;
     /// Lets go of the pictures outside of these rows.
     fn forget(&mut self, tty: &mut Tty, rows: (i64, i64));
+    /// All pictures that are still in the terminal.
+    fn leave(&mut self) -> Vec<u32>;
 }
 
 /// Eight rows of the page as a picture in the terminal.
@@ -479,6 +520,10 @@ impl Sheet for Picture<'_> {
         });
         gone.drain(..).for_each(|id| tty.forget(id));
     }
+
+    fn leave(&mut self) -> Vec<u32> {
+        self.gone.drain(..).chain(self.strips.drain().map(|(_, strip)| strip.id)).collect()
+    }
 }
 
 impl Picture<'_> {
@@ -647,6 +692,10 @@ impl Sheet for Text {
     }
 
     fn forget(&mut self, _: &mut Tty, _: (i64, i64)) {}
+
+    fn leave(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
 }
 
 fn ink([red, green, blue]: [u8; 3]) -> String {
@@ -709,11 +758,17 @@ impl<'a, S: Sheet> View<'a, S> {
         };
         self.to = (top.round() as i64).clamp(0, self.most());
         self.at = self.to;
+        if let Some(current) = self.kept.current.take() {
+            self.found = self.sheet.find(&self.kept.needle);
+            self.current = Some(current).filter(|current| *current < self.found.len());
+        }
+        let shown = Instant::now();
         self.tty.write(&format!("\x1b]2;{}\x1b\\", self.facts.title));
         self.draw()?;
         let is_told_to_panic = std::env::var_os("PAGE_ENGINE_PANIC").is_some();
         let next = loop {
-            if !self.tty.wait(if self.at == self.to { 100 } else { 12 }) {
+            let is_still = self.at == self.to;
+            if !self.tty.wait(if !is_still { 12 } else if self.page.files.is_loading() { 20 } else { 100 }) {
                 break Next::Quit;
             }
             self.tty.tidy();
@@ -722,8 +777,14 @@ impl<'a, S: Sheet> View<'a, S> {
                 let anchor = self.sheet.anchor(self.to, self.high());
                 self.tty.measure(Duration::from_millis(500));
                 if self.tty.size != old {
+                    self.kept.current = self.current;
                     break Next::Again(anchor);
                 }
+            }
+            // Not while somebody types or something moves.
+            if is_still && self.typed.is_none() && self.follow.is_none() && self.page.files.has_news(shown) {
+                self.kept.current = self.current;
+                break Next::Again(self.sheet.anchor(self.to, self.high()));
             }
             let mut is_new = false;
             let mut next = None;
@@ -744,8 +805,7 @@ impl<'a, S: Sheet> View<'a, S> {
                 self.draw()?;
             }
         };
-        // All of its pictures go, and the next page brings its own.
-        self.sheet.forget(self.tty, (i64::MIN / 2, i64::MIN / 2 + 1));
+        self.kept.gone.extend(self.sheet.leave());
         Ok(next)
     }
 
@@ -794,6 +854,7 @@ impl<'a, S: Sheet> View<'a, S> {
         }
         self.tty.write(&(out + &self.status() + "\x1b[?2026l"));
         self.sheet.forget(self.tty, (at.min(self.to), at.max(self.to) + high));
+        self.kept.gone.drain(..).for_each(|id| self.tty.forget(id));
         Ok(())
     }
 

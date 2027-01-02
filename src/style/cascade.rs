@@ -272,10 +272,10 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
 
 /// The fonts are loaded when a text needs them, and the last ones only in the layout.
 fn font_loader(page: &Page) -> Load {
-    let (from, root, deadline) = (page.url.clone(), page.root.clone(), page.deadline);
+    let (from, root, files) = (page.url.clone(), page.root.clone(), page.files.clone());
     Box::new(move |url| {
         let url = url::parse(url, None).ok_or(format!("not a valid address: {url}"))?;
-        load::load_part(&url, &from, root.as_deref(), deadline).map(|(_, _, bytes)| bytes)
+        load::load_part(&url, &from, root.as_deref(), &files, false).map(|(_, _, bytes)| bytes)
     })
 }
 

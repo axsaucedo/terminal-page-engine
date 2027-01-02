@@ -1,10 +1,12 @@
 //! Every call into macOS stands here. No other file may hold `unsafe`.
 
-use std::ffi::c_void;
-use std::ptr::null;
+use std::ffi::{CStr, CString, c_char, c_long, c_void};
+use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 type Ref = *const c_void;
 type CFString = Ref;
@@ -668,6 +670,187 @@ pub fn picture_size(bytes: &[u8]) -> Option<(f64, f64)> {
         let is_turned = number(kCGImagePropertyOrientation).is_some_and(|way| way >= 5.0);
         Some(if is_turned { (size.1, size.0) } else { size })
     }
+}
+
+// The network, by the curl library of the system. One thread has all connections, so that the files of a page share them: to open one can take seconds.
+
+#[repr(C)]
+struct Told {
+    what: i32,
+    transfer: *mut c_void,
+    code: i32,
+}
+
+#[link(name = "curl")]
+unsafe extern "C" {
+    fn curl_easy_init() -> *mut c_void;
+    fn curl_easy_setopt(transfer: *mut c_void, option: i32, ...) -> i32;
+    fn curl_easy_getinfo(transfer: *mut c_void, what: i32, ...) -> i32;
+    fn curl_easy_cleanup(transfer: *mut c_void);
+    fn curl_easy_strerror(code: i32) -> *const c_char;
+    fn curl_slist_append(list: *mut c_void, text: *const c_char) -> *mut c_void;
+    fn curl_slist_free_all(list: *mut c_void);
+    fn curl_multi_init() -> *mut c_void;
+    fn curl_multi_setopt(all: *mut c_void, option: i32, ...) -> i32;
+    fn curl_multi_add_handle(all: *mut c_void, transfer: *mut c_void) -> i32;
+    fn curl_multi_remove_handle(all: *mut c_void, transfer: *mut c_void) -> i32;
+    fn curl_multi_perform(all: *mut c_void, running: *mut i32) -> i32;
+    fn curl_multi_poll(all: *mut c_void, more: *mut c_void, count: u32, millis: i32, ready: *mut i32) -> i32;
+    fn curl_multi_wakeup(all: *mut c_void) -> i32;
+    fn curl_multi_info_read(all: *mut c_void, left: *mut i32) -> *const Told;
+}
+
+/// A file to fetch, without following a redirect.
+pub struct Fetch {
+    pub address: String,
+    pub agent: &'static str,
+    pub accept: &'static str,
+    pub time: Duration,
+    /// No more bytes than these are taken, after unpacking and with the headers.
+    pub most: usize,
+}
+
+/// How a transfer ended that gave no answer.
+pub enum Failed {
+    TooLong,
+    Short,
+    Other(String),
+}
+
+struct Transfer {
+    answer: Vec<u8>,
+    most: usize,
+    has_body: bool,
+    error: [c_char; 256],
+    list: *mut c_void,
+    done: Sender<Result<Vec<u8>, Failed>>,
+}
+
+struct Net {
+    asks: Sender<(Fetch, Sender<Result<Vec<u8>, Failed>>)>,
+    /// The address of the handle for all transfers.
+    all: usize,
+}
+
+static NET: Mutex<Option<Net>> = Mutex::new(None);
+
+/// Headers and body as they come. It waits, and many threads may ask at once.
+pub fn fetch(file: Fetch) -> Result<Vec<u8>, Failed> {
+    let (done, answer) = channel();
+    {
+        let mut net = NET.lock().unwrap_or_else(PoisonError::into_inner);
+        if net.is_none() {
+            // SAFETY: the first call into the library, under the lock. The handle lives as long as the program.
+            let all = unsafe { curl_multi_init() } as usize;
+            if all == 0 {
+                return Err(Failed::Other("the network library does not start".into()));
+            }
+            let (asks, asked) = channel();
+            std::thread::spawn(move || transfer_all(all as *mut c_void, asked));
+            *net = Some(Net { asks, all });
+        }
+        if let Some(net) = &*net {
+            let _ = net.asks.send((file, done));
+            // SAFETY: the one call that the library allows from another thread.
+            unsafe { curl_multi_wakeup(net.all as *mut c_void) };
+        }
+    }
+    answer.recv().unwrap_or(Err(Failed::Other("the network broke".into())))
+}
+
+fn transfer_all(all: *mut c_void, asked: Receiver<(Fetch, Sender<Result<Vec<u8>, Failed>>)>) {
+    const MAX_HOST_CONNECTIONS: i32 = 7;
+    const DONE: i32 = 1;
+    const PRIVATE: i32 = 0x10_0015;
+    let mut count = 0;
+    // SAFETY: only this thread uses the handle, but for the wakeup. Each transfer is a box that start gives away and that comes back here once.
+    unsafe {
+        curl_multi_setopt(all, MAX_HOST_CONNECTIONS, 6 as c_long);
+        loop {
+            let first = if count == 0 { asked.recv().ok() } else { None };
+            for (file, done) in first.into_iter().chain(asked.try_iter()) {
+                count += start(all, file, done) as usize;
+            }
+            let (mut running, mut left) = (0, 0);
+            curl_multi_perform(all, &mut running);
+            while let Some(told) = curl_multi_info_read(all, &mut left).as_ref() {
+                if told.what != DONE {
+                    continue;
+                }
+                // What was told is gone once its transfer is.
+                let (transfer, code) = (told.transfer, told.code);
+                let mut own: *mut Transfer = null_mut();
+                curl_easy_getinfo(transfer, PRIVATE, &raw mut own);
+                curl_multi_remove_handle(all, transfer);
+                curl_easy_cleanup(transfer);
+                count -= 1;
+                let own = Box::from_raw(own);
+                curl_slist_free_all(own.list);
+                let why = if own.error[0] == 0 { curl_easy_strerror(code) } else { own.error.as_ptr() };
+                let _ = own.done.send(match code {
+                    0 => Ok(own.answer),
+                    23 if own.answer.len() > own.most => Ok(own.answer),
+                    28 => Err(Failed::TooLong),
+                    18 => Err(Failed::Short),
+                    _ => Err(Failed::Other(CStr::from_ptr(why).to_string_lossy().into_owned())),
+                });
+            }
+            if count > 0 {
+                curl_multi_poll(all, null_mut(), 0, 1000, null_mut());
+            }
+        }
+    }
+}
+
+/// Whether it runs. The library reads no settings of the owner, neither .curlrc nor .netrc.
+unsafe fn start(all: *mut c_void, file: Fetch, done: Sender<Result<Vec<u8>, Failed>>) -> bool {
+    const TEXT: i32 = 10_000;
+    const CALL: i32 = 20_000;
+    let texts = [&*file.address, file.agent, file.accept].map(|text| CString::new(text).unwrap_or_default());
+    let most = file.most;
+    // SAFETY: the options and the types of their values are those of curl.h. The library copies each text but the list, which the box keeps.
+    unsafe {
+        let transfer = curl_easy_init();
+        if transfer.is_null() {
+            return false;
+        }
+        let list = curl_slist_append(null_mut(), texts[2].as_ptr());
+        let own = Box::into_raw(Box::new(Transfer { answer: Vec::new(), most, has_body: false, error: [0; 256], list, done }));
+        for (option, text) in [(2, &texts[0]), (18, &texts[1]), (102, &CString::default()), (318, &c"http,https".to_owned())] {
+            curl_easy_setopt(transfer, TEXT + option, text.as_ptr());
+        }
+        // The list, where errors go, and what is handed to the two calls and back at the end.
+        for (option, value) in [(23, list), (10, (&raw mut (*own).error).cast()), (1, own.cast()), (29, own.cast()), (103, own.cast())] {
+            curl_easy_setopt(transfer, TEXT + option, value);
+        }
+        curl_easy_setopt(transfer, CALL + 11, on_body as extern "C" fn(*const u8, usize, usize, *mut Transfer) -> usize);
+        curl_easy_setopt(transfer, CALL + 79, on_head as extern "C" fn(*const u8, usize, usize, *mut Transfer) -> usize);
+        // No signals, the time for all of it, wait for a connection that others can share, and no headers of a proxy.
+        for (option, value) in [(99, 1), (155, file.time.as_millis().max(1) as c_long), (237, 1), (265, 1)] {
+            curl_easy_setopt(transfer, option, value);
+        }
+        curl_multi_add_handle(all, transfer);
+    }
+    true
+}
+
+extern "C" fn on_head(bytes: *const u8, size: usize, count: usize, own: *mut Transfer) -> usize {
+    // SAFETY: the library hands over what it has, and the box that start gave it.
+    let (bytes, own) = unsafe { (std::slice::from_raw_parts(bytes, size * count), &mut *own) };
+    // Some servers send more headers after the body.
+    if !own.has_body {
+        own.answer.extend_from_slice(bytes);
+    }
+    bytes.len()
+}
+
+extern "C" fn on_body(bytes: *const u8, size: usize, count: usize, own: *mut Transfer) -> usize {
+    // SAFETY: as in on_head.
+    let (bytes, own) = unsafe { (std::slice::from_raw_parts(bytes, size * count), &mut *own) };
+    own.has_body = true;
+    own.answer.extend_from_slice(bytes);
+    // Another number than it gave ends the transfer.
+    if own.answer.len() > own.most { 0 } else { bytes.len() }
 }
 
 // The terminal and the signals.

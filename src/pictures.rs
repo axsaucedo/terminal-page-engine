@@ -138,14 +138,15 @@ pub fn load(page: &mut Page, styles: &mut Styles, size: (u32, u32), with_grounds
     let mut seen = std::collections::HashSet::new();
     wanted.retain(|url| seen.insert(url.clone()));
     let texts: Vec<&str> = wanted.iter().map(|url| &**url).collect();
-    let (from, root, deadline) = (&page.url, page.root.as_deref(), page.deadline);
+    load::ask(texts.iter().filter_map(|text| url::parse(text, None)), page);
+    let (from, root, files) = (&page.url, page.root.as_deref(), &page.files);
     let load = |text: &str| {
         // Only the check of a picture that breaks sets this to the end of its address, see suite/opening.py.
         if std::env::var("PAGE_ENGINE_PANIC").is_ok_and(|end| text.ends_with(&end)) {
             panic!("told to");
         }
         let url: Url = url::parse(text, None).ok_or(format!("not a valid address: {text}"))?;
-        let (url, _, bytes) = load::load_part(&url, from, root, deadline)?;
+        let (url, _, bytes) = load::load_part(&url, from, root, files, false)?;
         let natural = natural(&bytes).ok_or_else(|| format!("not a picture: {}", short(&url.to_string())))?;
         Ok::<_, String>((natural, Arc::new(bytes)))
     };
