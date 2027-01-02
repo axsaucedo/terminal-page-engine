@@ -5,6 +5,7 @@
 sheets   at most 500 imports of style sheets, and a page with 100 of them has all
 blocks   blocks of CSS count 500 deep, and 40 in each other all do
 table    borders collapse in a table of at most 4 million places
+signs    control characters are escapes in the JSON of boxes
 
 It needs no browser. A program that takes longer than 20 seconds is ended, and that is a failure.
 """
@@ -69,6 +70,16 @@ def table(o, folder):
     check("a table of 20 million places has all its cells, in less than 500 MB", got[0] == 0 and len(json.loads(got[1])) == 300 and got[3] < 500, (got[0], got[2], got[3]))
 
 
+def signs(o, folder):
+    # The text of a box has at most 80 characters.
+    text = "a" + "".join(map(chr, [0x1b, 0x7f, *range(0x80, 0xa0)])) + "é"
+    (folder / "signs.html").write_text(f"{PAGE}<p id='{text}'>{text}")
+    code, out, err, _ = run(o, folder, "boxes", "signs.html", "p")
+    raw = [c for c in out.decode() if (c < " " and c != "\n") or "\x7f" <= c < "\xa0"]
+    box = json.loads(out)[0] if code == 0 else {}
+    check("control characters are written as escapes, and read back the same", not raw and box.get("id") == text and "\x9b" in box.get("text", ""), (code, raw, out, err))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default=DEFAULT)
@@ -76,7 +87,7 @@ def main():
     o.engine = os.path.abspath(o.engine)
     (HERE / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=HERE / "tmp") as folder:
-        for part in sheets, blocks, table:
+        for part in sheets, blocks, table, signs:
             part(o, pathlib.Path(folder))
     print(f"{COUNT} checks by our own rule\n" + (f"{len(WRONG)} wrong" if WRONG else "every limit holds"))
     return bool(WRONG)

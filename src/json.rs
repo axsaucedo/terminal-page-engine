@@ -247,15 +247,15 @@ impl Display for Json {
 fn write_string(f: &mut fmt::Formatter, text: &str) -> fmt::Result {
     f.write_char('"')?;
     let mut rest = text;
-    while let Some(run) = rest.bytes().position(|b| b == b'"' || b == b'\\' || b < b' ') {
+    while let Some((run, c)) = rest.char_indices().find(|(_, c)| matches!(c, '"' | '\\') || c.is_control()) {
         f.write_str(&rest[..run])?;
-        match rest.as_bytes()[run] {
-            b'"' => f.write_str("\\\"")?,
-            b'\\' => f.write_str("\\\\")?,
-            b'\n' => f.write_str("\\n")?,
-            control => write!(f, "\\u{control:04x}")?,
+        match c {
+            '"' => f.write_str("\\\"")?,
+            '\\' => f.write_str("\\\\")?,
+            '\n' => f.write_str("\\n")?,
+            control => write!(f, "\\u{:04x}", control as u32)?,
         }
-        rest = &rest[run + 1..];
+        rest = &rest[run + c.len_utf8()..];
     }
     f.write_str(rest)?;
     f.write_char('"')

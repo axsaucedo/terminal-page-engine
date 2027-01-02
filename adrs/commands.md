@@ -27,7 +27,7 @@ Why: a page must not be able to drive the terminal.
 
 ## A box is one line of JSON
 
-Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its content, where each run of white space is one space, and `box` with `x`, `y`, `width` and `height` in CSS pixels after transforms, from the top left of the page. `box` is `null` for an element that is not displayed. Each object stands on a line of its own inside the array, so `head` and `grep` work. An empty or invalid selector is exit 2 and never `[]`.
+Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its content, where each run of white space is one space, and `box` with `x`, `y`, `width` and `height` in CSS pixels after transforms, from the top left of the page. `box` is `null` for an element that is not displayed. Each object stands on a line of its own inside the array, so `head` and `grep` work. Control characters are written as escapes, also those from U+007F to U+009F. An empty or invalid selector is exit 2 and never `[]`.
 
 ## Serve is for programs
 
