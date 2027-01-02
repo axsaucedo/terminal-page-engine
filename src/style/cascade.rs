@@ -146,6 +146,8 @@ struct Rules<'a> {
     warnings: Vec<String>,
     /// How many style sheets were imported.
     imports: usize,
+    /// How many blocks are open around the one that is read.
+    depth: usize,
     /// The colour of the text of the body, once it is known.
     body_color: Cell<Option<Color>>,
 }
@@ -164,6 +166,9 @@ const DEFAULT: &str = include_str!("default.css");
 
 /// The most imports of a page.
 const MOST_IMPORTS: usize = 500;
+
+/// What stands in more blocks than this is left out.
+const MAX_DEPTH: usize = 500;
 
 /// The style for somebody who reads. A page that is almost blank without its scripts shows what it hides.
 pub fn compute_to_read(page: &mut Page, size: (u32, u32)) -> Styles {
@@ -260,6 +265,7 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             shows: HashMap::new(),
             warnings: Vec::new(),
             imports: 0,
+            depth: 0,
             body_color: Cell::new(None),
         };
         rules.sheet(DEFAULT, &page.url, Origin::Browser, 0, &mut Vec::new());
@@ -450,6 +456,10 @@ impl<'a> Rules<'a> {
 
     /// What stands in a block or in a sheet. The selectors are those of the rule around it.
     fn body(&mut self, place: &Place, items: &[Item], selectors: &Option<Rc<[Selector]>>) {
+        if self.depth == MAX_DEPTH {
+            return;
+        }
+        self.depth += 1;
         let mut block = Vec::new();
         for item in items {
             if let Item::Declaration { name, value, important } = item {
@@ -486,6 +496,7 @@ impl<'a> Rules<'a> {
             }
         }
         self.close(place, &mut block, selectors);
+        self.depth -= 1;
     }
 
     fn close(&mut self, place: &Place, block: &mut Vec<Declaration>, selectors: &Option<Rc<[Selector]>>) {

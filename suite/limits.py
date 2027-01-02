@@ -3,6 +3,7 @@
   limits.py [--engine PROGRAM]
 
 sheets   at most 500 imports of style sheets, and a page with 100 of them has all
+blocks   blocks of CSS count 500 deep, and 40 in each other all do
 
 It needs no browser. A program that takes longer than 20 seconds is ended, and that is a failure.
 """
@@ -50,6 +51,16 @@ def sheets(o, folder):
     check("a hundred imports all count", got[:3] == (0, b"seen\n", b""), got)
 
 
+def blocks(o, folder):
+    for name, start in {"@media": "@media all {", "@supports": "@supports(top:0){", "@layer": "@layer a {", "rules": "p {", "nested rules": "& {"}.items():
+        (folder / "deep.html").write_text(f"{PAGE}<style>{start * 1_000_000}</style><p>seen")
+        got = run(o, folder, "text", "deep.html")
+        check(f"{name} deeper than 500 is left out", got[:3] == (0, b"seen\n", b""), got)
+    (folder / "forty.html").write_text(f"{PAGE}<style>{'@media all {' * 40} .z {{ display: none }} {'}' * 40}</style>{WORDS}")
+    got = run(o, folder, "text", "forty.html")
+    check("40 in each other all count", got[:3] == (0, b"seen\n", b""), got)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default=DEFAULT)
@@ -57,7 +68,7 @@ def main():
     o.engine = os.path.abspath(o.engine)
     (HERE / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=HERE / "tmp") as folder:
-        for part in sheets,:
+        for part in sheets, blocks:
             part(o, pathlib.Path(folder))
     print(f"{COUNT} checks by our own rule\n" + (f"{len(WRONG)} wrong" if WRONG else "every limit holds"))
     return bool(WRONG)
