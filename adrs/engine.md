@@ -6,7 +6,7 @@ The engine turns the bytes of a page into a tree, the tree into styles, the styl
 
 ## Own code, no crates
 
-Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for the strings that these take and give, and the `curl` program. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
+Parser, styles, layout and painting are written here, in Rust, and `Cargo.toml` has no dependencies. From outside come Core Text for glyphs, widths and font metrics, ImageIO for decoding pictures, CoreFoundation for the strings that these take and give, and the `curl` library of the system. All these calls stand in `src/mac.rs`, the only file with `unsafe`. `FORBIDDEN.md` lists the crates and system parts that may not be used, and `make lint` enforces it.
 
 Why: building the hard part is the point of the project, and with no crates nothing can come in unseen.
 
@@ -54,11 +54,17 @@ Why: a reader who misses words cannot know it, and a plain page is still read.
 
 ## Text
 
-Core Text gives glyphs, widths, metrics and fallback fonts. Lines break as UAX 14 says, and as Chromium where the two differ. `src/text/break_table.rs` is made by `suite/linebreaks.py` from the Unicode data. Web fonts are always waited for, whatever `font-display` says.
+Core Text gives glyphs, widths, metrics and fallback fonts. Lines break as UAX 14 says, and as Chromium where the two differ. `src/text/break_table.rs` is made by `suite/linebreaks.py` from the Unicode data. Web fonts are always waited for, whatever `font-display` says, but in the viewer they come in later.
 
 ## Painting
 
 A scene is the list of all that is drawn, in its order, made once from the placed boxes. Any part of the page is painted from it. A shape becomes a mask, which says how much of each pixel it covers, and the mask is filled with a colour or a picture. SVG pictures, canvas and video are not painted: their words or their name stand in their place, if the page gives any.
+
+## Files from the web
+
+One thread has all connections, and the files of a page share them, at most 16 files at once and 6 connections to a server. Each file is fetched once, however often the page is laid out. The page itself has 30 seconds, and all of its files together have 30 more, and once more after a change of size.
+
+Why: on a busy Mac a new connection takes up to 9 seconds, and a page such as an article of Wikipedia has 30 files. A second attempt beside a slow one doesn't help, since all of them wait at the same time.
 
 ## Encodings
 
@@ -68,5 +74,8 @@ The order is byte order mark, HTTP header, a `meta` in the head, then a guess: w
 
 - Safe Rust outside `src/mac.rs`. Each page is laid out on its own thread with a large stack, and a panic there becomes one line of error.
 - The work limit is a count of layout calls and never a time, so a busy machine changes no result. A grid has at most 10,000 tracks in each direction.
-- `curl` runs with `-q`, so that no `.curlrc` is read, with only http and https, also after a redirect, and with limits on time, redirects and size. An address with a name or password in it is refused.
+- A page has at most 500 imports of style sheets. The rest is left out, with a warning.
+- Rules and at-rules of a style sheet count 500 blocks deep. What stands deeper is left out.
+- Borders collapse in a table of at most 4 million places, rows times columns. In a larger one each cell draws its own.
+- The `curl` library reads neither `.curlrc` nor `.netrc`. It gets only http and https, also after a redirect, and with limits on time, redirects and size. An address with a name or password in it is refused.
 - A page from the network never loads a local file. A local page may load from the network for `text` and `boxes`, and never in the viewer.

@@ -74,7 +74,7 @@ def drip(self):
     self.send_header("Content-Type", "text/html")
     self.end_headers()
     try:
-        for _ in range(25):
+        for _ in range(35):
             self.wfile.write(b"<p>drop")
             time.sleep(1)
     except OSError:
@@ -189,7 +189,7 @@ def same_requests(path, only=""):
 def like_curl(path):
     """What curl gets with the limits of ADR-001 is shown, and what curl refuses is refused."""
     address = path if "://" in path else BASE + path
-    curl = subprocess.run(["/usr/bin/curl", "-q", "-sL", "--compressed", "--max-time", "10", "--max-redirs", "10", "--max-filesize", "20000000", "--proto", "=http,https",
+    curl = subprocess.run(["/usr/bin/curl", "-q", "-sL", "--compressed", "--max-time", "30", "--max-redirs", "10", "--max-filesize", "20000000", "--proto", "=http,https",
                            "--proto-redir", "=http,https", "--", address], capture_output=True, env=os.environ | {"no_proxy": "127.0.0.1"})
     return refused(["text", address]) if curl.returncode else shows(["text", address], re.sub(r"<[^>]*>", " ", curl.stdout.decode()))
 
@@ -236,14 +236,15 @@ def network():
     check(OWN, "a 404 is shown and named", lambda: shows(["text", BASE + "/nowhere"], "gone away", ["404"]))
     check(OWN, "a 500 is shown and named", lambda: shows(["text", BASE + page("/broken", "<p>try later", status=500)], "try later", ["500"]))
     check(OWN, "a 404 without a body", lambda: blank(["text", BASE + page("/bare", "", status=404)], ["404"]))
-    ROUTES.update({"/slow": slow, "/drip": drip, "/stuck": lambda self: time.sleep(25), "/mute": lambda self: None})
+    ROUTES.update({"/slow": slow, "/drip": drip, "/stuck": lambda self: time.sleep(35), "/mute": lambda self: None})
     check(CURL, "an answer after 3 seconds", lambda: like_curl("/slow"))
 
     def limit(path):
         start = time.time()
-        return like_curl(path) or ("" if time.time() - start < 40 else "far more than 10 seconds")
-    check(CURL, "no answer within 10 seconds", lambda: limit("/stuck"))
-    check(CURL, "an answer that drips for 25 seconds", lambda: limit("/drip"))
+        # curl takes 30 seconds and then the program as long, so less than 59 means that it gave up early.
+        return like_curl(path) or ("" if 59 < time.time() - start < 80 else f"curl and the program took {time.time() - start:.0f} seconds, not 30 each")
+    check(CURL, "no answer within 30 seconds", lambda: limit("/stuck"))
+    check(CURL, "an answer that drips for 35 seconds", lambda: limit("/drip"))
     packed = gzip.compress(b"<p>was packed tight")
     check(CHROMIUM, "a gzip body", lambda: like_chromium(["text", BASE + page("/gzip", packed, Content_Encoding="gzip")], "/gzip"))
     check(CURL, "a body shorter than promised", lambda: like_curl(page("/short", "<p>half a", Content_Length=5000)))
@@ -346,8 +347,8 @@ def files():
         os.chmod(path, 0)
         return refused(["text", path], path)
     check(OWN, "a file that may not be read", locked)
-    check(OWN, "an address without a scheme", lambda: refused(["text", "example.com"], "https://example.com"))
-    check(OWN, "an address without a scheme, with a path", lambda: refused(["text", "example.com/a/b.html"], "https://example.com/a/b.html"))
+    check(OWN, "an address without a scheme", lambda: refused(["text", "example.invalid"], "cannot load https://example.invalid"))
+    check(OWN, "an address without a scheme, with a path", lambda: refused(["text", "example.invalid/a/b.html"], "cannot load https://example.invalid/a/b.html"))
     check(OWN, "a scheme we do not open", lambda: refused(["text", "ftp://127.0.0.1/x"], "ftp"))
     check(OWN, "a page of 5 MB from standard input", lambda: shows(["text", "-"], "word " * 420_000, stdin=b"<p>word</p>\n" * 420_000))
     check(OWN, "nothing on standard input", lambda: blank(["text", "-"]))

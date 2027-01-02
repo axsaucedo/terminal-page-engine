@@ -8,7 +8,7 @@ Every check names its source of truth. PAINTER is our own painter, asked for the
 one with Chromium. PROTOCOL is the kitty graphics protocol and the control sequences of xterm. PLAIN is "page-engine text", which opening.py compares
 with Chromium. RULE is only our own rule, ADR-002.
 """
-import argparse, base64, codecs, collections, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios
+import argparse, base64, codecs, collections, contextlib, fcntl, http.server, os, pathlib, pty, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios
 import threading, time, unicodedata
 
 import look
@@ -364,6 +364,53 @@ class Web(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Chain(http.server.BaseHTTPRequestHandler):
+    """A page whose style sheets import one more each, without end."""
+    asked = []
+
+    def do_GET(self):
+        self.asked.append(self.path)
+        number = int(re.sub(r"\D", "", self.path) or 0)
+        body = f"@import '/{number + 1}.css';" if number else "<!doctype html><title>Chain</title><style>@import '/1.css';</style><p>x"
+        time.sleep(0.2)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/css" if number else "text/html")
+        self.end_headers()
+        with contextlib.suppress(BrokenPipeError):  # the program left
+            self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class Far(http.server.BaseHTTPRequestHandler):
+    """A page with a style sheet and 13 pictures. The names in WAITS are held back until their event is set."""
+    protocol_version = "HTTP/1.1"
+    asked, waits, opened = collections.Counter(), {}, [0]
+    picture = b""
+
+    def setup(self):
+        super().setup()
+        self.opened[0] += 1
+
+    def do_GET(self):
+        name = self.path.strip("/")
+        self.asked[name] += 1
+        if name in self.waits:
+            self.waits[name].wait(WAIT)
+        rest = "".join(f"<img src={n}.png width=20 height=20>" for n in range(12))
+        kind, body = {"page": ("text/html", f"<!doctype html><title>Far away</title><link rel=stylesheet href=far.css><h1>Far</h1><p>word one, word two<p>{rest}<img src=last.png>".encode() + b"".join(b"<p class=%s>row %d" % (b"gone" if n % 2 else b"stays", n) for n in range(200))),
+                      "far.css": ("text/css", b"body{background:#00f}.gone{display:none}")}.get(name, ("image/png", self.picture))
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 def labels(t):
     """What f wrote on the screen: the letters, and the row and the column where they begin."""
     out = {}
@@ -377,6 +424,16 @@ def labels(t):
                 out[word] = (y - 1, start - 1)
             x += 1
     return out
+
+
+def first_row(t):
+    """The number of the first "row 12" in the window, from the words that the program sends with its pictures, or from the screen."""
+    for y in range(1, t.size[1]):
+        cell = t.cells.get((y, 1))
+        text = t.said[cell[1]][cell[2]] if cell and cell[0] == PLACE else t.line(y)
+        if m := re.search(r"row (\d+)", text):
+            return int(m[1])
+    return -1
 
 
 class Checks:
@@ -606,6 +663,70 @@ class Checks:
         self.says("a page from the web opens no file", t, "file:///etc/hosts")
         self.quit("an address", t)
 
+    def step_far(self):
+        server = Server(("127.0.0.1", 0), Far)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = f"127.0.0.1:{server.server_address[1]}/page"
+        has = lambda t, colour: int.from_bytes(bytes((*colour, 255)), sys.byteorder) in memoryview(t.screen() or b"").cast("I")
+        page, sheet, last = (Far.waits.setdefault(name, threading.Event()) for name in ("page", "far.css", "last.png"))
+        t = self.start(address)
+        self.says("the last line says what is loading, for an address without http", t, "loading", address)
+        ink = {t.cells[ROWS, x][1:] for x in range(2, 9)}
+        check(RULE, "it has the colours of phactory", ink == {(look.NEON, look.DEEP)}, ink)
+        page.set()
+        self.says("the page is there before its style sheet and a picture", t, "Far away", "loading")
+        check(RULE, "and is drawn", t.until(lambda: has(t, (255, 255, 255)), 20) and not has(t, (0, 0, 255)))
+        sheet.set()
+        check(RULE, "the style sheet comes in later", t.until(lambda: has(t, (0, 0, 255)), 20))
+        self.says("and one picture is still on its way", t, "1 loading")
+        t.press("/word\rn")
+        self.says("a search while it loads", t, "2 of 2")
+        last.set()
+        check(RULE, "the last picture comes in by itself", t.until(lambda: "loading" not in t.status(), 20), t.status())
+        self.says("and the match stays marked", t, "2 of 2")
+        t.resize((80, 30))
+        t.until(lambda: t.screen() is not None, 20)
+        check(RULE, "each file is fetched once, also after a change of size", len(Far.asked) == 15 and set(Far.asked.values()) == {1}, Far.asked)
+        check(RULE, "15 files share at most 6 connections", Far.opened[0] <= 6, Far.opened)
+        self.quit("a page from far away", t)
+        for name, pictures in ("pictures", True), ("words only", False):
+            sheet.clear()
+            t = self.start(address, pictures=pictures)
+            self.says(f"{name}: without its style sheet", t, "1 loading")
+            t.press("50%")
+            t.pump(0.5)
+            t.press("/row 1\r")
+            self.says(f"{name}: a search", t, "of 111")
+            t.pump(0.5)
+            old = first_row(t)
+            t.press("1")
+            t.pump(0.3)
+            sheet.set()
+            self.says(f"{name}: with it, and without the matches that it hides", t, "of 55")
+            new = first_row(t)
+            check(RULE, f"{name}: the place stays, though every second row is gone", old > 10 and abs(new - old) <= 1, (old, new))
+            t.press("0G")
+            check(RULE, f"{name}: a number that was begun before goes on", t.until(lambda: first_row(t) < 10, 5), (first_row(t), t.status()))
+            self.quit(name, t)
+        page.clear()
+        t = self.start(address)
+        self.says("it loads again", t, "loading")
+        self.quit("q while it loads", t)
+        page.set()
+        server.shutdown()
+
+    def step_chain(self):
+        server = Server(("127.0.0.1", 0), Chain)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        t = self.start(f"http://127.0.0.1:{server.server_address[1]}/")
+        self.says("style sheets without end: the page is there", t, "Chain")
+        t.until(lambda: False, 33)
+        count = len(Chain.asked)
+        t.until(lambda: False, 3)
+        check(RULE, "after 30 seconds no more is asked for", 10 < count == len(Chain.asked), (count, len(Chain.asked)))
+        self.quit("a chain", t)
+        server.shutdown()
+
     def marked(self, t, top, where):
         """Whether the pixels that are not those of the page stand around this place, and are neon."""
         (tall, _), screen, stride, neon = self.pages.tall("one.html"), t.screen(), COLS * CELL[0] * 4, 0
@@ -724,7 +845,7 @@ class Checks:
             t = self.start("folded.html", pictures=pictures)
             told = lambda: [t.said.get(c[1], [""] * 8)[c[2]] for y in range(1, ROWS) if (c := t.cells.get((y, 1))) and c[0] == PLACE]
             shown = lambda: "\n".join(told() if pictures else t.rows())
-            t.until(lambda: len(shown()) > 10, 20)
+            t.until(lambda: "The title" in shown(), 20)
             check(RULE, f"a folded part is closed at first, {how}", "The title" in shown() and "secret" not in shown(), shown()[:200])
             t.press("f")
             t.until(lambda: len(labels(t)) == 2, 20)
@@ -813,6 +934,8 @@ def main():
         for name, text in ("one.html", ONE.replace("WEB", site)), ("two.html", TWO), ("many.html", MANY), ("folded.html", FOLDED), ("untitled.html", UNTITLED), ("framed.html", FRAMED), ("hostile.html", HOSTILE):
             (folder / name).write_text(text)
         Image.linear_gradient("L").convert("RGB").save(folder / "picture.png")
+        Image.new("RGB", (40, 40), (255, 0, 0)).save(folder / "red.png")
+        Far.picture = (folder / "red.png").read_bytes()
         os.mkfifo(folder / "pipe.html")
         for pages in "docs/walkthrough/pages", ".github/adrs/001-page-engine/research/spikes/real-pages/reports":
             shutil.copytree(HERE / pages, folder / "real", dirs_exist_ok=True)

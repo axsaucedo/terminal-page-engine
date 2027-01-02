@@ -27,7 +27,7 @@ const HELP: &str = "usage: page-engine COMMAND [OPTIONS]
   boxes PAGE SELECTOR   print position and size of every match as JSON
   serve ROOT            answer requests, one line of JSON each
 
-  PAGE is a file, an http, https or file address, or - for HTML from standard input.
+  PAGE is a file, an http, https or file address, or - for HTML from standard input. A name such as example.com that is no file is opened with https.
 
   --width N             the width of the page in pixels, 1000 if not given
   --height N            the height of the window in pixels, 800 if not given

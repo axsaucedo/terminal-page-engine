@@ -240,7 +240,7 @@ printf '%s\n' 'no json' '{"kind": "url", "input": "x", "base": "https://a.exampl
 
 ```sh
 target/release/page-engine text tmp/nothere.html; echo "exit $?"
-target/release/page-engine text example.com/a.html; echo "exit $?"
+target/release/page-engine text example.invalid/a.html; echo "exit $?"
 target/release/page-engine text https://sqlite.org/nothere.html | head -n 1
 target/release/page-engine boxes docs/walkthrough/pages/cards.html h5; echo "exit $?"
 target/release/page-engine boxes docs/walkthrough/pages/cards.html 'h1,,h2'; echo "exit $?"
@@ -250,7 +250,7 @@ target/release/page-engine text docs/walkthrough/pages/cards.html --width 0; ech
 
 ![Seven mistakes, each with one line of answer and its exit code](docs/walkthrough/14-errors.svg)
 
-*File: `docs/walkthrough/14-errors.svg`. A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. Taken on 27 December 2026, since it asks a page of the web.*
+*File: `docs/walkthrough/14-errors.svg`. A terminal 110 columns wide. A rendering of the program's real output and not a photograph of a window. Taken on 2 January 2027, since it asks a page of the web.*
 
 - **Right:** exit 2 for what cannot be done and exit 1 for a selector that finds nothing. A page with status 404 is shown, with a note.
 - **Broken:** an empty answer with exit 0, or several lines of internals.

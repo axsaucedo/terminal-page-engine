@@ -144,6 +144,10 @@ struct Rules<'a> {
     /// By the name of an animation: whether something clear as glass can be seen at its end, and whether it can at any time.
     shows: HashMap<Rc<str>, (bool, bool)>,
     warnings: Vec<String>,
+    /// How many style sheets were imported.
+    imports: usize,
+    /// How many blocks are open around the one that is read.
+    depth: usize,
     /// The colour of the text of the body, once it is known.
     body_color: Cell<Option<Color>>,
 }
@@ -159,6 +163,12 @@ struct Place<'a> {
 }
 
 const DEFAULT: &str = include_str!("default.css");
+
+/// The most imports of a page.
+const MOST_IMPORTS: usize = 500;
+
+/// What stands in more blocks than this is left out.
+const MAX_DEPTH: usize = 500;
 
 /// The style for somebody who reads. A page that is almost blank without its scripts shows what it hides.
 pub fn compute_to_read(page: &mut Page, size: (u32, u32)) -> Styles {
@@ -254,6 +264,8 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
             registered: HashMap::new(),
             shows: HashMap::new(),
             warnings: Vec::new(),
+            imports: 0,
+            depth: 0,
             body_color: Cell::new(None),
         };
         rules.sheet(DEFAULT, &page.url, Origin::Browser, 0, &mut Vec::new());
@@ -272,10 +284,10 @@ pub fn compute(page: &mut Page, size: (u32, u32)) -> Styles {
 
 /// The fonts are loaded when a text needs them, and the last ones only in the layout.
 fn font_loader(page: &Page) -> Load {
-    let (from, root, deadline) = (page.url.clone(), page.root.clone(), page.deadline);
+    let (from, root, files) = (page.url.clone(), page.root.clone(), page.files.clone());
     Box::new(move |url| {
         let url = url::parse(url, None).ok_or(format!("not a valid address: {url}"))?;
-        load::load_part(&url, &from, root.as_deref(), deadline).map(|(_, _, bytes)| bytes)
+        load::load_part(&url, &from, root.as_deref(), &files, false).map(|(_, _, bytes)| bytes)
     })
 }
 
@@ -391,6 +403,13 @@ impl<'a> Rules<'a> {
         if chain.contains(&name) {
             return;
         }
+        self.imports += 1;
+        if self.imports > MOST_IMPORTS {
+            if self.imports == MOST_IMPORTS + 1 {
+                self.warnings.push(format!("more than {MOST_IMPORTS} imports of style sheets, the rest is left out"));
+            }
+            return;
+        }
         match load::style_sheet(&url, base, self.page) {
             Ok((url, css)) => {
                 chain.push(name);
@@ -437,6 +456,11 @@ impl<'a> Rules<'a> {
 
     /// What stands in a block or in a sheet. The selectors are those of the rule around it.
     fn body(&mut self, place: &Place, items: &[Item], selectors: &Option<Rc<[Selector]>>) {
+        // The sheet itself is the first body, around all blocks.
+        if self.depth > MAX_DEPTH {
+            return;
+        }
+        self.depth += 1;
         let mut block = Vec::new();
         for item in items {
             if let Item::Declaration { name, value, important } = item {
@@ -473,6 +497,7 @@ impl<'a> Rules<'a> {
             }
         }
         self.close(place, &mut block, selectors);
+        self.depth -= 1;
     }
 
     fn close(&mut self, place: &Place, block: &mut Vec<Declaration>, selectors: &Option<Rc<[Selector]>>) {

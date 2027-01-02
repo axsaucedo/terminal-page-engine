@@ -11,7 +11,7 @@ What a person or an agent can ask of the program. `page-engine --help` prints th
 | `page-engine serve ROOT` | one JSON request per line in, one line out |
 | `page-engine PAGE` | shows the page in the terminal, or prints its text if the output is no terminal |
 
-PAGE is a file, an http, https or file address, or `-` for HTML from standard input. `--width N` and `--height N` set the window, 1000 by 800 if not given.
+PAGE is a file, an http, https or file address, or `-` for HTML from standard input. A name such as `example.com` that is no file is opened with https, and one of this Mac such as `localhost:8000` with http. `--width N` and `--height N` set the window, 1000 by 800 if not given.
 
 ## Exit codes say what happened
 
@@ -27,7 +27,7 @@ Why: a page must not be able to drive the terminal.
 
 ## A box is one line of JSON
 
-Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its content, where each run of white space is one space, and `box` with `x`, `y`, `width` and `height` in CSS pixels after transforms, from the top left of the page. `box` is `null` for an element that is not displayed. Each object stands on a line of its own inside the array, so `head` and `grep` work. An empty or invalid selector is exit 2 and never `[]`.
+Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its content, where each run of white space is one space, and `box` with `x`, `y`, `width` and `height` in CSS pixels after transforms, from the top left of the page. `box` is `null` for an element that is not displayed. Each object stands on a line of its own inside the array, so `head` and `grep` work. Control characters are written as escapes, also those from U+007F to U+009F. An empty or invalid selector is exit 2 and never `[]`.
 
 ## Serve is for programs
 
@@ -38,6 +38,7 @@ Each match has `tag`, `id`, `class`, `text` with the first 80 characters of its 
 The page is laid out as wide as the window and painted into pictures 8 rows high. Each goes out once, by the kitty graphics protocol, and placeholder characters say where it stands. The program asks the terminal first what it can show. Without pictures it shows the text of the page with the same keys. `--help` lists the keys.
 
 - A change of size lays the page out again and keeps the place. A key that is pressed during a movement counts from where the movement goes.
+- While a page from the web loads, the last line says so, and `q` leaves. The page is drawn without its pictures and fonts, and after 600 ms also without its style sheets. It is laid out again when they are there, in its place, and the last line counts what is still loading.
 - Fixed and sticky boxes are painted once, where they stand at the top of the page, because each strip is sent once.
 - The last line shows the title, errors, what is typed in a search, and what is left out: `script`, `form`, `video`, `canvas`, `frame`, `drawing`, the number of missing files, and `hidden parts shown` for a page that would be almost blank without its scripts.
 - `q`, control-C, a signal and a panic all put the terminal back as it was and remove the picture files.

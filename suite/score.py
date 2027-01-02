@@ -78,7 +78,8 @@ def show(o, kept, sets, before):
 def own_checks(o, sets):
     """The checks of the suite itself and of the rules of this repository."""
     py, here = sys.executable, str(HERE / "suite")
-    todo = {"no forbidden dependency": [here + "/forbidden.py", str(HERE)], "the look": [here + "/look.py", "check", py, here + "/look.py"]}
+    todo = {"no forbidden dependency": [here + "/forbidden.py", str(HERE)], "the look": [here + "/look.py", "check", py, here + "/look.py"],
+            "the limits of a page": [here + "/limits.py"]}
     if "tree" in sets:
         todo["trees of real, damaged and deep pages equal Chromium's"] = [here + "/trees.py", "--pages", str(o.data / "pages")]
     if "url" in sets:

@@ -44,7 +44,7 @@ A page that fits into the window does not move, and the last line says so. A key
 ./target/release/page-engine boxes suite/looks/article.html h1    # where each match stands, as JSON
 ```
 
-These two also take a web address, and `-` for a page from a pipe. `--help` lists all options.
+These two also take a web address, with or without `https://`, and `-` for a page from a pipe. `--help` lists all options.
 
 ## What it skips
 

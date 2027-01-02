@@ -4,26 +4,33 @@ use crate::parse::builder;
 use crate::parse::names as n;
 use crate::parse::tokenizer::{State, Token, Tokenizer, normalize};
 use crate::parse::tree::{Attr, AttrNs, DOCUMENT, NodeId, Ns, Quirks, Tree};
-use std::collections::HashSet;
+use crate::mac::{self, Failed, Fetch};
 use crate::parse::url::{self, Url};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 20_000_000;
-const TIME: Duration = Duration::from_secs(10);
-/// For all files of one page together. A page with many dead links must still come up.
-pub const TIME_FOR_ALL: Duration = Duration::from_secs(30);
+/// For a page, and then once more for all of its files together. On a busy Mac a connection alone can take 10 seconds.
+const TIME: Duration = Duration::from_secs(30);
+/// How long the first picture of a page waits for its style sheets.
+const FIRST: Duration = Duration::from_millis(600);
+/// How many files are on their way at once.
+const AT_ONCE: usize = 16;
 const REDIRECTS: usize = 10;
 
 /// In the pane a page from this Mac loads nothing from the web.
 pub static IS_PANE: AtomicBool = AtomicBool::new(false);
 pub const LEFT_OUT: &str = "left out, because it is on the web";
+/// The pane shows a page without this file first, and again when it is there.
+pub const LATER: &str = "still loading";
 /// How the warning about an error page starts. The status follows.
 pub const ANSWERED: &str = "the server answered ";
 
@@ -37,8 +44,7 @@ pub struct Page {
     pub warnings: Vec<String>,
     /// Where addresses that start with / begin, for a page from a folder that stands for a server.
     pub root: Option<PathBuf>,
-    /// No file of the page is waited for any longer.
-    pub deadline: Instant,
+    pub files: Arc<Files>,
     /// For the plain text no font is loaded, because no width matters.
     pub is_plain: bool,
     /// What the page hides until a script shows it is shown, because almost nothing is left without it.
@@ -65,8 +71,7 @@ pub fn open(name: &OsStr) -> Result<Page, String> {
     if let Some(page) = open_file(Path::new(name), None) {
         return page;
     }
-    let small = text.trim_start().to_ascii_lowercase();
-    if ["http:", "https:", "file:"].iter().any(|scheme| small.starts_with(scheme)) {
+    if has_scheme(&text, &["http:", "https:", "file:"]) {
         let url = url::parse(&text, None).ok_or_else(|| format!("not a valid address: {}", without_user(&text)))?;
         return open_address(&url);
     }
@@ -79,8 +84,21 @@ pub fn open(name: &OsStr) -> Result<Page, String> {
     if text.contains("://") {
         return Err(format!("only http, https and file addresses can be opened: {}", without_user(&text)));
     }
-    let hint = web_address(&text).map_or(String::new(), |address| format!(". For a page on the web type {address}"));
-    Err(format!("no such file: {text}{hint}"))
+    match web_address(&text).and_then(|address| url::parse(&address, None)) {
+        Some(url) => open_address(&url).map_err(|why| format!("no such file: {text}, and on the web: {why}")),
+        None => Err(format!("no such file: {text}")),
+    }
+}
+
+fn has_scheme(text: &str, schemes: &[&str]) -> bool {
+    let small = text.trim_start().to_ascii_lowercase();
+    schemes.iter().any(|scheme| small.starts_with(scheme))
+}
+
+/// Whether what a person typed is likely to come from the web, which can take a while.
+pub fn is_on_web(name: &OsStr) -> bool {
+    let text = name.to_string_lossy();
+    !Path::new(name).exists() && (has_scheme(&text, &["http:", "https:"]) || web_address(&text).is_some())
 }
 
 pub fn open_address(url: &Url) -> Result<Page, String> {
@@ -136,7 +154,7 @@ fn page(bytes: &[u8], url: Url, header: Option<Encoding>, is_html: bool, guess: 
     let encoding = mark(bytes).or(header).or_else(meta).unwrap_or(guess);
     let text = decode(bytes, encoding);
     let tree = if is_html { builder::parse(&text, false) } else { plain_text(&text) };
-    Page { tree, url, encoding, warnings: Vec::new(), root: None, deadline: Instant::now() + TIME_FOR_ALL, is_plain: false, shows_hidden: false, stays_hidden: HashSet::new(), lays_down: false }
+    Page { tree, url, encoding, warnings: Vec::new(), root: None, files: Arc::new(Files::new()), is_plain: false, shows_hidden: false, stays_hidden: HashSet::new(), lays_down: false }
 }
 
 /// Text without tags stands in one `pre`, as in Chromium.
@@ -175,7 +193,7 @@ fn file_path(url: &Url) -> Result<PathBuf, String> {
     }
 }
 
-/// The whole address, if this looks like one that lacks its scheme.
+/// The whole address, if this looks like one without its scheme.
 fn web_address(text: &str) -> Option<String> {
     if text.starts_with('[') && url::parse(&format!("http://{text}"), None).is_some() {
         return Some(format!("http://{text}"));
@@ -231,9 +249,9 @@ struct Answer {
 
 /// Fetches an address and follows its redirects. Our own parser reads each new address, so the rules hold for all of them.
 fn get(url: &Url, deadline: Instant) -> Result<Answer, String> {
-    let (end, mut url) = (deadline.min(Instant::now() + TIME), url.clone());
-    if Instant::now() >= end {
-        return Err(format!("the files of the page take longer than 30 seconds: {url}"));
+    let mut url = url.clone();
+    if Instant::now() >= deadline {
+        return Err(format!("the files of the page take longer than {} seconds: {url}", TIME.as_secs()));
     }
     for _ in 0..=REDIRECTS {
         if !matches!(url.scheme.as_str(), "http" | "https") {
@@ -243,8 +261,8 @@ fn get(url: &Url, deadline: Instant) -> Result<Answer, String> {
             let shown = without_user(&url.to_string());
             return Err(format!("addresses with a name or a password in them are not supported: {shown}"));
         }
-        let time = end.saturating_duration_since(Instant::now());
-        let answer = curl(&url, time).map_err(|why| format!("cannot load {url}: {why}"))?;
+        let time = deadline.saturating_duration_since(Instant::now());
+        let answer = fetch(&url, time).map_err(|why| format!("cannot load {url}: {why}"))?;
         let (head, body) = split_head(&answer);
         if body.len() > LIMIT {
             return Err(format!("larger than 20 MB: {url}"));
@@ -276,45 +294,20 @@ fn get(url: &Url, deadline: Instant) -> Result<Answer, String> {
 }
 
 /// Headers and body as they come, for one address and without redirects.
-fn curl(url: &Url, time: Duration) -> Result<Vec<u8>, String> {
-    let too_long = || "it takes longer than 10 seconds".to_string();
+fn fetch(url: &Url, time: Duration) -> Result<Vec<u8>, String> {
+    let too_long = || format!("it takes longer than {} seconds", TIME.as_secs());
     if time.is_zero() {
         return Err(too_long());
     }
     let address = Url { fragment: None, ..url.clone() }.to_string();
-    let mut process = Command::new("/usr/bin/curl")
-        // The first option keeps curl from reading the settings of the owner.
-        .args(["-q", "-g", "-sS", "-i", "--compressed", "--suppress-connect-headers", "--proto", "=http,https"])
-        .args(["--max-time", &format!("{:.3}", time.as_secs_f64())])
-        .args(["-A", concat!("page-engine/", env!("CARGO_PKG_VERSION"))])
-        .args(["-H", "Accept: text/html,application/xhtml+xml,text/css,*/*;q=0.8", "--", &address])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("curl does not start: {}", reason(&error)))?;
-    // Headers have a limit of 300 KB in curl itself.
-    let (mut answer, enough) = (Vec::new(), LIMIT + 400_000);
-    let read = process.stdout.take().map(|out| out.take(enough as u64).read_to_end(&mut answer));
-    if answer.len() >= enough {
-        let _ = process.kill();
-        let _ = process.wait();
-        return Ok(answer);
-    }
-    let done = process.wait_with_output().map_err(|error| reason(&error))?;
-    if let Some(Err(error)) = read {
-        return Err(reason(&error));
-    }
-    match done.status.code() {
-        Some(0) => Ok(answer),
-        Some(28) => Err(too_long()),
-        Some(18) => Err("the answer is shorter than promised".into()),
-        _ => {
-            let text = String::from_utf8_lossy(&done.stderr);
-            let line = text.lines().next().unwrap_or("curl failed");
-            Err(line.split_once(") ").map_or(line, |(_, why)| why).to_string())
-        }
-    }
+    let agent = concat!("page-engine/", env!("CARGO_PKG_VERSION"));
+    let accept = "Accept: text/html,application/xhtml+xml,text/css,*/*;q=0.8";
+    // Headers have a limit of 300 KB in the library itself.
+    mac::fetch(Fetch { address, agent, accept, time, most: LIMIT + 400_000 }).map_err(|failed| match failed {
+        Failed::TooLong => too_long(),
+        Failed::Short => "the answer is shorter than promised".into(),
+        Failed::Other(why) => why,
+    })
 }
 
 /// The last block of headers, because a server may send some with "100 Continue" first, and the body.
@@ -340,6 +333,112 @@ fn split_head(answer: &[u8]) -> (String, &[u8]) {
 }
 
 // Files that belong to a page.
+
+/// The files of a page that come from the web. Each is fetched once, however often the page is laid out.
+pub struct Files {
+    /// Until then the pane waits for style sheets.
+    first: Instant,
+    state: Mutex<Known>,
+    news: Condvar,
+}
+
+struct Known {
+    /// Nothing is waited for any longer.
+    deadline: Instant,
+    /// None is on its way.
+    files: HashMap<String, Option<Result<Arc<Answer>, String>>>,
+    queue: VecDeque<(String, Url)>,
+    workers: usize,
+    /// Something came since the page was laid out.
+    is_new: bool,
+}
+
+impl Files {
+    fn new() -> Files {
+        let now = Instant::now();
+        let state = Known { deadline: now + TIME, files: HashMap::new(), queue: VecDeque::new(), workers: 0, is_new: false };
+        Files { first: now + FIRST, state: Mutex::new(state), news: Condvar::new() }
+    }
+
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ask(self: &Arc<Self>, url: &Url) {
+        let (name, mut known) = (url.to_string(), self.known());
+        if known.files.contains_key(&name) {
+            return;
+        }
+        known.files.insert(name.clone(), None);
+        known.queue.push_back((name, url.clone()));
+        if known.workers < AT_ONCE {
+            known.workers += 1;
+            let files = self.clone();
+            std::thread::spawn(move || files.work());
+        }
+    }
+
+    fn work(&self) {
+        loop {
+            let mut known = self.known();
+            let Some((name, url)) = known.queue.pop_front() else {
+                known.workers -= 1;
+                return;
+            };
+            let deadline = known.deadline;
+            drop(known);
+            // One that breaks keeps nobody waiting.
+            let answer = catch_unwind(|| get(&url, deadline)).unwrap_or(Err(format!("the engine broke on this file: {url}")));
+            let mut known = self.known();
+            known.files.insert(name, Some(answer.map(Arc::new)));
+            known.is_new = true;
+            self.news.notify_all();
+        }
+    }
+
+    /// The pane waits for a style sheet only at first, and for no other file.
+    fn get(self: &Arc<Self>, url: &Url, is_sheet: bool) -> Result<Arc<Answer>, String> {
+        self.ask(url);
+        let (name, mut known) = (url.to_string(), self.known());
+        loop {
+            if let Some(Some(answer)) = known.files.get(&name) {
+                return answer.clone();
+            }
+            let time = if !IS_PANE.load(Relaxed) { TIME } else if is_sheet { self.first.saturating_duration_since(Instant::now()) } else { Duration::ZERO };
+            if time.is_zero() {
+                return Err(format!("{LATER}: {url}"));
+            }
+            known = self.news.wait_timeout(known, time).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// What came until now is seen by the layout that begins.
+    pub fn take_news(&self) {
+        self.known().is_new = false;
+    }
+
+    /// A window of another size may need other files, and these get their own time. Not for each layout, since style sheets that import one more each would
+    /// never end.
+    pub fn renew(&self) {
+        self.known().deadline = Instant::now() + TIME;
+    }
+
+    /// Whether the page is worth another layout: all is there, or some of it and the last layout is a while ago.
+    pub fn has_news(&self, shown: Instant) -> bool {
+        let known = self.known();
+        known.is_new && (known.workers == 0 || shown.elapsed() > Duration::from_millis(500))
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.known().workers > 0
+    }
+}
+
+/// Fetches these in the background, all at once. Whoever needs one waits for it in load_part.
+pub fn ask(urls: impl Iterator<Item = Url>, page: &Page) {
+    let is_wanted = |url: &Url| matches!(url.scheme.as_str(), "http" | "https") && may_load(url, &page.url).is_ok();
+    urls.filter(is_wanted).for_each(|url| page.files.ask(&url));
+}
 
 /// A style sheet of the page, from a file or from a `style` element.
 pub struct Sheet {
@@ -394,26 +493,16 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
     let preferred =
         wanted.iter().filter(|node| !is_alternate(**node)).map(|node| title(*node)).find(|title| !title.is_empty());
     wanted.retain(|node| if title(*node).is_empty() { !is_alternate(*node) } else { Some(title(*node)) == preferred });
-    let load =
-        |node: NodeId| match tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK))
-        {
-            Some(href) => {
-                let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
-                style_sheet(&url, &page.url, page)
-            }
-            None => Ok((base.clone(), tree.text(node))),
-        };
-    // Two at a time.
-    let loaded: Vec<Result<(Url, String), String>> = std::thread::scope(|scope| {
-        let pairs = wanted.chunks(2).flat_map(|pair| {
-            let threads: Vec<_> = pair.iter().map(|node| scope.spawn(|| load(*node))).collect();
-            threads
-                .into_iter()
-                .map(|t| t.join().unwrap_or(Err("a style sheet broke the engine".into())))
-                .collect::<Vec<_>>()
-        });
-        pairs.collect()
-    });
+    let href = |node: NodeId| tree.attr(node, n::HREF).filter(|_| tree.element(node).is_some_and(|e| e.name == n::LINK));
+    ask(wanted.iter().filter_map(|node| url::parse(href(*node)?, Some(&base))), page);
+    let load = |node: &NodeId| match href(*node) {
+        Some(href) => {
+            let url = url::parse(href, Some(&base)).ok_or(format!("not a valid address: {href}"))?;
+            style_sheet(&url, &page.url, page)
+        }
+        None => Ok((base.clone(), tree.text(*node))),
+    };
+    let loaded: Vec<Result<(Url, String), String>> = wanted.iter().map(load).collect();
     let mut sheets = Vec::new();
     let mut warnings = Vec::new();
     for (node, result) in wanted.into_iter().zip(loaded) {
@@ -430,7 +519,9 @@ pub fn style_sheets(page: &mut Page) -> Vec<Sheet> {
 
 /// One style sheet, for a link or an `@import`, with its address after redirects. `from` is the page or the sheet that names it.
 pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), String> {
-    let (url, header, bytes) = load_part(url, from, page.root.as_deref(), page.deadline)?;
+    // A page can name any address as its base, and then the sheets in it seem to come from there.
+    may_load(url, &page.url)?;
+    let (url, header, bytes) = load_part(url, from, page.root.as_deref(), &page.files, true)?;
     let kind = essence(header.as_deref().unwrap_or("")).to_ascii_lowercase();
     if !kind.is_empty() && kind != "text/css" && page.tree.quirks != Quirks::Yes {
         return Err(format!("the server says it is {kind}: {url}"));
@@ -441,19 +532,27 @@ pub fn style_sheet(url: &Url, from: &Url, page: &Page) -> Result<(Url, String), 
     Ok((url, decode(&bytes, encoding)))
 }
 
-/// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
-pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, deadline: Instant) -> Result<(Url, Option<String>, Vec<u8>), String> {
+/// A page from the web reads no file of this Mac, and in the pane a page from this Mac loads nothing from the web.
+fn may_load(url: &Url, from: &Url) -> Result<(), String> {
     match url.scheme.as_str() {
         "http" | "https" if from.scheme == "file" && IS_PANE.load(Relaxed) => Err(format!("{LEFT_OUT}: {url}")),
+        "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
+        _ => Ok(()),
+    }
+}
+
+/// A file that a page or a style sheet names: its address after redirects, its type and its bytes.
+pub fn load_part(url: &Url, from: &Url, root: Option<&Path>, files: &Arc<Files>, is_sheet: bool) -> Result<(Url, Option<String>, Vec<u8>), String> {
+    may_load(url, from)?;
+    match url.scheme.as_str() {
         "http" | "https" => {
-            let answer = get(url, deadline)?;
-            match answer.error {
+            let answer = files.get(url, is_sheet)?;
+            match &answer.error {
                 Some(status) => Err(format!("the server answered {status}: {}", answer.url)),
-                None => Ok((answer.url, answer.content_type, answer.body)),
+                None => Ok((answer.url.clone(), answer.content_type.clone(), answer.body.clone())),
             }
         }
         "data" => data_address(url).ok_or_else(|| "a data address that is not valid".into()),
-        "file" if from.scheme != "file" => Err(format!("a page from the network may not load a local file: {url}")),
         "file" => {
             let mut path = file_path(url)?;
             if let Some(root) = root.filter(|root| !path.starts_with(root)) {
